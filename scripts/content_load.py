@@ -87,9 +87,9 @@ def validate(path):
     if sorted(lc) != sorted(concepts_in_topic):
         errs.append(f"lessons {lc} != concepts {concepts_in_topic}")
     for l in lessons:
-        for h in ("## แนวคิดหลัก", "## ตัวอย่าง", "## ข้อผิดพลาดที่พบบ่อย"):
-            if h not in l["body_md"]:
-                warns.append(f"lesson {l['concept']}: missing {h}")
+        for th, en in (("## แนวคิดหลัก", "## Key ideas"), ("## ตัวอย่าง", "## Example"), ("## ข้อผิดพลาดที่พบบ่อย", "## Common mistakes")):
+            if th not in l["body_md"] and en not in l["body_md"]:
+                warns.append(f"lesson {l['concept']}: missing {th} / {en}")
     return d, topic, errs, warns
 
 
