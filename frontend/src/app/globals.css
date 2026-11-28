@@ -17,8 +17,101 @@
   --color-brand-dark: #1e3a8a;
 }
 
+/*
+ * Display preferences (src/lib/preferences.ts) set data attributes on <html>.
+ *
+ * Themes work by redefining Tailwind's palette variables, so existing
+ * utilities (bg-white, text-slate-700, bg-blue-50 …) follow the theme with no
+ * dark: variants. Dark inverts the scales (50 ↔ 950); bg-black is left alone
+ * so overlays stay dark.
+ */
 html {
   color-scheme: light;
+}
+
+html[data-font-size="sm"] { font-size: 87.5%; }
+html[data-font-size="lg"] { font-size: 112.5%; }
+html[data-font-size="xl"] { font-size: 125%; }
+
+html[data-font="sarabun"] { --font-sans: var(--font-sarabun), ui-sans-serif, system-ui, sans-serif; }
+html[data-font="noto-sans"] { --font-sans: var(--font-noto-sans), ui-sans-serif, system-ui, sans-serif; }
+html[data-font="noto-serif"] { --font-sans: var(--font-noto-serif), ui-serif, Georgia, serif; }
+html[data-font="system"] { --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Leelawadee UI", Tahoma, sans-serif; }
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-white: oklch(17% 0.042 265);
+  --color-slate-50: oklch(12.9% 0.042 264.695);
+  --color-slate-100: oklch(20.8% 0.042 265.755);
+  --color-slate-200: oklch(27.9% 0.041 260.031);
+  --color-slate-300: oklch(37.2% 0.044 257.287);
+  --color-slate-400: oklch(55.4% 0.046 257.417);
+  --color-slate-500: oklch(70.4% 0.04 256.788);
+  --color-slate-600: oklch(80% 0.03 255);
+  --color-slate-700: oklch(86.9% 0.022 252.894);
+  --color-slate-800: oklch(92.9% 0.013 255.508);
+  --color-slate-900: oklch(96.8% 0.007 247.896);
+  --color-slate-950: oklch(98.4% 0.003 247.858);
+
+  --color-blue-50: oklch(28.2% 0.091 267.935);
+  --color-blue-100: oklch(37.9% 0.146 265.522);
+  --color-blue-200: oklch(42.4% 0.199 265.638);
+  --color-blue-300: oklch(48.8% 0.243 264.376);
+  --color-blue-400: oklch(54.6% 0.245 262.881);
+  --color-blue-600: oklch(70.7% 0.165 254.624);
+  --color-blue-700: oklch(80.9% 0.105 251.813);
+  --color-blue-800: oklch(88.2% 0.059 254.128);
+  --color-blue-900: oklch(93.2% 0.032 255.585);
+
+  --color-red-50: oklch(25.8% 0.092 26.042);
+  --color-red-100: oklch(39.6% 0.141 25.723);
+  --color-red-200: oklch(44.4% 0.177 26.899);
+  --color-red-300: oklch(50.5% 0.213 27.518);
+  --color-red-700: oklch(80.8% 0.114 19.571);
+  --color-red-800: oklch(88.5% 0.062 18.334);
+  --color-red-900: oklch(93.6% 0.032 17.717);
+
+  --color-green-50: oklch(26.6% 0.065 152.934);
+  --color-green-100: oklch(39.3% 0.095 152.535);
+  --color-green-200: oklch(44.8% 0.119 151.328);
+  --color-green-300: oklch(52.7% 0.154 150.069);
+  --color-green-700: oklch(87.1% 0.15 154.449);
+  --color-green-800: oklch(92.5% 0.084 155.995);
+  --color-green-900: oklch(96.2% 0.044 156.743);
+
+  --color-amber-50: oklch(27.9% 0.077 45.635);
+  --color-amber-200: oklch(47.3% 0.137 46.201);
+  --color-amber-700: oklch(87.9% 0.169 91.605);
+  --color-amber-800: oklch(92.4% 0.12 95.746);
+
+  --color-level-unassessed: #94a3b8;
+  --color-level-unassessed-bg: #1e293b;
+  --color-level-weak: #fca5a5;
+  --color-level-weak-bg: #450a0a;
+  --color-level-developing: #fcd34d;
+  --color-level-developing-bg: #422006;
+  --color-level-mastered: #86efac;
+  --color-level-mastered-bg: #052e16;
+}
+
+/* Warm, low-glare paper tones; accent colours stay as in light. */
+html[data-theme="sepia"] {
+  --color-white: #fbf6e9;
+  --color-slate-50: #f4ecd8;
+  --color-slate-100: #ede3cc;
+  --color-slate-200: #e2d5b8;
+  --color-slate-300: #cdbb98;
+  --color-slate-400: #a8936f;
+  --color-slate-500: #7d6a4c;
+  --color-slate-600: #66553d;
+  --color-slate-700: #544531;
+  --color-slate-800: #453928;
+  --color-slate-900: #3b2f22;
+  --color-slate-950: #2a2118;
+
+  --color-level-unassessed: #66553d;
+  --color-level-unassessed-bg: #ede3cc;
 }
 
 body {
@@ -30,6 +123,7 @@ body {
   outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
+html[data-theme="dark"] :focus-visible { outline-color: #60a5fa; }
 
 /* Long display math should scroll rather than overflow on mobile. */
 .katex-display {
@@ -49,3 +143,6 @@ body {
 .prose-lesson th { @apply bg-slate-100; }
 .prose-lesson code { @apply rounded bg-slate-100 px-1 py-0.5 text-sm; }
 .prose-lesson a { @apply text-blue-700 underline; }
+
+/* Mastery Map canvas follows the theme's card colour instead of React Flow's own. */
+.react-flow { --xy-background-color: var(--color-white); }

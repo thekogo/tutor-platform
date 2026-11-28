@@ -23,14 +23,16 @@ import {
 import { T } from "@/lib/terms";
 import { cn } from "@/lib/ui";
 import { LEVEL_CLASS, MasteryChip, MasteryLegend } from "./MasteryChip";
+import { useResolvedTheme } from "@/lib/use-preferences";
 import { routes } from "@/lib/routes";
 
-const LEVEL_FILL: Record<MasteryLevel, string> = {
-  unassessed: "#f1f5f9",
-  weak: "#fecaca",
-  developing: "#fde68a",
-  mastered: "#bbf7d0",
+// Mini-map fills and canvas dots are SVG attributes, which can't read the
+// theme's CSS variables, so they are picked per theme here.
+const LEVEL_FILL: Record<"light" | "dark", Record<MasteryLevel, string>> = {
+  light: { unassessed: "#f1f5f9", weak: "#fecaca", developing: "#fde68a", mastered: "#bbf7d0" },
+  dark: { unassessed: "#334155", weak: "#7f1d1d", developing: "#713f12", mastered: "#14532d" },
 };
+const DOT_COLOR = { light: "#e2e8f0", dark: "#334155" };
 
 function ConceptNodeView({ data }: NodeProps<ConceptNode>) {
   return (
@@ -60,7 +62,7 @@ function TopicGroupView({ data }: NodeProps<TopicGroupNode>) {
       className="h-full w-full rounded-2xl border-2 border-dashed"
       style={{ borderColor: `${data.color}88`, backgroundColor: `${data.color}0d` }}
     >
-      <span className="m-2 inline-block rounded px-2 py-0.5 text-xs font-semibold text-white" style={{ backgroundColor: data.color }}>
+      <span className="m-2 inline-block rounded px-2 py-0.5 text-xs font-semibold" style={{ backgroundColor: data.color, color: "#fff" }}>
         {data.name}
       </span>
     </div>
@@ -79,6 +81,7 @@ type Props = {
 
 export function MasteryMap({ course, mastery, preview = false, height = "calc(100dvh - 15rem)" }: Props) {
   const router = useRouter();
+  const mode = useResolvedTheme() === "dark" ? "dark" : "light";
   const selectId = useId();
   const [topicId, setTopicId] = useState<string>("");
   const graph = useMemo(
@@ -133,15 +136,16 @@ export function MasteryMap({ course, mastery, preview = false, height = "calc(10
             if (node.type === "concept") router.push(routes.concept(node.id));
           }}
           proOptions={{ hideAttribution: true }}
+          colorMode={mode}
           defaultEdgeOptions={{ style: { stroke: "#94a3b8", strokeWidth: 1.25 } }}
         >
-          <Background gap={24} color="#e2e8f0" />
+          <Background gap={24} color={DOT_COLOR[mode]} />
           {!preview && <Controls showInteractive={false} />}
           {!preview && (
             <MiniMap
               pannable
               zoomable
-              nodeColor={(n) => (n.type === "concept" ? LEVEL_FILL[(n as ConceptNode).data.level] : "transparent")}
+              nodeColor={(n) => (n.type === "concept" ? LEVEL_FILL[mode][(n as ConceptNode).data.level] : "transparent")}
               nodeStrokeColor={(n) => (n.type === "concept" ? (n as ConceptNode).data.topicColor : "transparent")}
             />
           )}

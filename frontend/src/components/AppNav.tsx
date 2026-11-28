@@ -15,6 +15,7 @@ export function AppNav({ isOwner, learnerName }: Props) {
   const links = [
     { href: "/", label: `${T.course}ทั้งหมด` },
     ...(isOwner ? [{ href: "/admin", label: "จัดการระบบ" }] : []),
+    { href: "/settings", label: "การตั้งค่า" },
   ];
   const isActive = (href: string) => (href === "/" ? pathname === "/" || pathname === "/courses" || pathname.startsWith("/courses/") : pathname.startsWith(href));
 
