@@ -1,0 +1,317 @@
+# CCNA (Cisco 200-301 v2.0) — knowledge graph (draft v0.1)
+#
+# Seed content for the Content Admin agent to import.
+# - topics: the five official v2.0 domains; the three 20-25% domains are each
+#   split in two, plus one hands-on foundations Topic (Packet Tracer + IOS)
+# - concepts: graph nodes; `prerequisites` lists Concepts that must come first
+# - question_formats: presentation styles, NOT graph nodes
+# - `# technique:` above each Concept = what the Lesson, its Packet Tracer lab
+#   and its Questions must teach and exercise (for content authors).
+#
+# Exam structure (researched 2026-11-29):
+#   - "Implementing and Administering Cisco Solutions (200-301 CCNA) v2.0",
+#     120 minutes. Topics published 2026-05-20 (PDF created 2026-05-14).
+#   - v2.0 goes live 2027-02-03; the last day of v1.1 testing is 2027-02-02.
+#     This Course targets v2.0 (owner's choice, 2026-11-29).
+#   - The exam description says candidates may have to evaluate output and
+#     recommendations from agentic AI and digital network assistants.
+#   - Cisco says the new exam has more hands-on labs and less recall.
+#
+# Official domains and weights (v2.0 exam topics PDF):
+#   1.0 Network Infrastructure and Connectivity 25%
+#     1.1 interface and cable issues (copper/fiber); 1.2 hypervisors, VMs,
+#     containers; 1.3 IPv4 config/assignment/subnetting; 1.4 IPv6 config,
+#     prefix sizing, EUI-64; 1.5 wireless principles (band/channel, RF,
+#     security protocols, interference); 1.6 wired/wireless client
+#     connectivity on Windows, macOS, Linux; 1.7 DHCPv4 client/server/relay
+#   2.0 Switching and Network Access 25%
+#     2.1 switch-to-switch/router connectivity (L2/L3 physical interfaces,
+#     802.1Q trunks, LACP EtherChannel L2/L3, SVI); 2.2 edge-host ports
+#     (VLAN, PoE, port channel, LACP: desktops/printers/IoT, APs, IP phones,
+#     virtualized hosts, appliances); 2.3 CDP/LLDP to validate documentation;
+#     2.4 troubleshoot with show (incl. logs), ping, extended ping,
+#     traceroute, packet capture; 2.5 Rapid PVST+ (root port/bridge
+#     primary/secondary, port states and roles, PortFast, root/loop/BPDU guard)
+#   3.0 IP Routing 20%
+#     3.1 read a routing table (protocol, prefix, AD, metric, default route);
+#     3.2 IPv4/IPv6 static routing (default, network, host, floating);
+#     3.3 single-area OSPFv2 and OSPFv3 (adjacencies, p2p, broadcast DR/BDR,
+#     router ID); 3.4 HSRP and VRRP operational status
+#   4.0 Network Services and Security 20%
+#     4.1 local users and AAA client (TACACS+, RADIUS); 4.2 SFTP/SCP file
+#     management; 4.3 NAT/PAT on IOS XE; 4.4 DNS records (A, AAAA, CNAME, MX,
+#     NS, PTR); 4.5 IPsec remote-access and site-to-site VPNs; 4.6 IPv4 ACLs
+#     (standard, extended, numbered, named); 4.7 L2 security (DHCP snooping,
+#     DAI, storm control, RA guard, port security)
+#   5.0 AI, and Network Operations and Management 10%
+#     5.1 agentic AI in network operations; 5.2 prompts for generative AI
+#     (data classification, output format, persona, instructions); 5.3
+#     management approaches (device, cloud, controller, automation, IaC);
+#     5.4 SNMP; 5.5 Ansible to execute commands; 5.6 syslog messages,
+#     severity levels, facilities
+#
+# Sources:
+# - Cisco exam topics PDF, 200-301 CCNA v2.0
+#   https://learningcontent.cisco.com/documents/marketing/exam-topics/200-301_CCNA_v2.0_Exam_Topics_PDF.pdf
+# - Cisco blog "Real-World Skills for Real World Challenges: AI-Led Updates
+#   Across Cisco Certification Portfolio" (2026-05-20), dates and pillars
+#   https://blogs.cisco.com/?p=491638
+#
+# Sourced vs. inferred:
+# - Sourced: the domains, weights and sub-topics above; every exam Concept
+#   maps to one or more of them (noted in its technique line).
+# - Inferred: the lab-foundations Topic (not an exam domain), the
+#   `switching-concepts` and `stp-fundamentals` Concepts (prerequisite
+#   knowledge the blueprint assumes), how sub-topics were merged into
+#   Concepts, every prerequisite edge, every `# technique:` note.
+#
+# Format decision: the platform marks fixed-answer multiple choice only. The
+# Learner practises in Cisco Packet Tracer, so every Lesson carries a full
+# Packet Tracer lab (topology, addressing, step-by-step config, verification
+# with expected output, and a break/fix challenge). Questions train command
+# recall, reading show output, subnetting arithmetic and fault diagnosis.
+# Packet Tracer limits (VRRP, SCP/SFTP, RA guard, Ansible and others are not,
+# or not reliably, emulated) are stated in each affected Lesson, with the
+# closest Packet Tracer exercise and an outside option.
+#
+# exam_weight = domain % / 10, split evenly over the two Topics of a split
+# domain (the even split is inferred). lab-foundations is not an exam domain
+# but every task runs through the IOS CLI and Packet Tracer, so it gets 0.5
+# to surface early (inferred).
+
+course:
+  id: ccna
+  name: "CCNA (200-301 v2.0) with Packet Tracer labs"
+  goal: Pass the Cisco CCNA 200-301 v2.0 exam and configure and troubleshoot small enterprise networks hands-on in Packet Tracer.
+
+question_formats:
+  - id: concept-check
+    name: Concept check — what a protocol or feature does, guarantees or costs
+  - id: command-choice
+    name: Command choice — pick the IOS or host command that achieves the goal
+  - id: output-reading
+    name: Output reading — interpret show, debug, ping, traceroute or log output
+  - id: troubleshooting
+    name: Troubleshooting — symptoms in, root cause or fix out
+  - id: calculation
+    name: Calculation — subnetting, addressing, metrics and elections worked by hand
+
+topics:
+  - { id: lab-foundations,       name: "Lab foundations: Packet Tracer and the IOS CLI", exam_weight: 0.5 }
+  - { id: physical-and-virtual,  name: "Physical, wireless and virtual infrastructure",  exam_weight: 1.0 }
+  - { id: ip-addressing,         name: "IPv4, IPv6, DHCP and client connectivity",       exam_weight: 1.5 }
+  - { id: switching-access,      name: "Switching, VLANs and trunks",                    exam_weight: 1.25 }
+  - { id: switching-redundancy,  name: "EtherChannel and spanning tree",                 exam_weight: 1.25 }
+  - { id: ip-routing,            name: IP routing,                                         exam_weight: 2.0 }
+  - { id: network-services,      name: "Management, file transfer, NAT and DNS",         exam_weight: 1.0 }
+  - { id: network-security,      name: "ACLs, Layer 2 security and VPNs",                exam_weight: 1.0 }
+  - { id: operations-ai,         name: "AI, operations and management",                  exam_weight: 1.0 }
+
+concepts:
+  # ── Lab foundations ────────────────────────────────────────────
+  # technique: Build a topology in Packet Tracer (device models, cable types, ports, Simulation mode); move through IOS modes (user, privileged, global, interface, line); set hostname, banner, interface IPs, descriptions; use ? and Tab; save with copy running-config startup-config and know what reload does to each.
+  - id: packet-tracer-ios-basics
+    topic: lab-foundations
+    name: "Packet Tracer and IOS CLI basics"
+    prerequisites: []
+  # technique: (2.4) Troubleshoot bottom-up with show ip interface brief, show interfaces, show running-config, show logging, show ip route, show mac address-table, show arp; ping and extended ping (source, size, count, DF bit), traceroute and its output codes; read a packet capture (Packet Tracer Simulation mode) layer by layer.
+  - id: troubleshooting-toolkit
+    topic: lab-foundations
+    name: "Troubleshooting toolkit: show, ping, extended ping, traceroute, packet capture"
+    prerequisites: [packet-tracer-ios-basics]
+
+  # ── Physical, wireless and virtual ─────────────────────────────
+  # technique: (1.1) Pick copper vs. MMF vs. SMF by distance and speed; straight-through vs. crossover and auto-MDIX; diagnose from show interfaces counters (CRC, runts, giants, input errors, late collisions) and status (up/down, err-disabled, notconnect); duplex and speed mismatch symptoms; fiber signal levels and distance limits.
+  - id: interface-cable-issues
+    topic: physical-and-virtual
+    name: "Cabling and interface issues: copper, fiber, duplex, speed, errors"
+    prerequisites: [troubleshooting-toolkit]
+  # technique: (1.2, 2.2.d) Type 1 vs. type 2 hypervisors, VMs vs. containers (shared kernel, image, isolation), virtual switches and VLAN tagging, and how to configure the physical switch port that connects a virtualized host (trunk with allowed VLANs, LACP to the host).
+  - id: virtualization-containers
+    topic: physical-and-virtual
+    name: "Hypervisors, virtual machines and containers"
+    prerequisites: [packet-tracer-ios-basics]
+  # technique: (1.5) 2.4/5/6 GHz bands, non-overlapping channels 1/6/11, channel width, RSSI/SNR, attenuation, reflection, absorption, interference sources (co-channel, adjacent channel, non-Wi-Fi); SSID/BSSID; WPA2 vs. WPA3 (SAE, PMF), Personal vs. Enterprise (802.1X); standalone vs. controller-based APs.
+  - id: wireless-principles
+    topic: physical-and-virtual
+    name: "Wireless principles: bands, channels, RF, interference and security"
+    prerequisites: [interface-cable-issues]
+
+  # ── IP addressing ──────────────────────────────────────────────
+  # technique: (1.3) Binary/decimal, prefix to mask, block size, network/broadcast/first/last host, number of hosts and subnets, VLSM allocation largest-first, RFC 1918 private ranges vs. public, special addresses (loopback, APIPA); troubleshoot wrong mask/gateway/overlapping subnets on IOS and hosts.
+  - id: ipv4-subnetting
+    topic: ip-addressing
+    name: "IPv4 addressing, subnetting and VLSM"
+    prerequisites: [packet-tracer-ios-basics]
+  # technique: (1.4) Hex and compression rules, /64 for LANs and /127 for links, global unicast, unique local, link-local (FE80::/10), multicast (FF02::1/2/5/6), modified EUI-64 (split MAC, insert FFFE, flip the 7th bit), SLAAC vs. stateful/stateless DHCPv6, ipv6 unicast-routing, NDP (RS/RA/NS/NA).
+  - id: ipv6-addressing
+    topic: ip-addressing
+    name: "IPv6 addressing, prefix sizing and modified EUI-64"
+    prerequisites: [ipv4-subnetting]
+  # technique: (1.7) DORA, ip dhcp pool / excluded-address / default-router / dns-server, ip helper-address on the client-facing interface, ip address dhcp on an IOS client; show ip dhcp binding/pool/conflict; why relay is needed (broadcasts do not cross routers); APIPA as the failure symptom.
+  - id: dhcpv4
+    topic: ip-addressing
+    name: "DHCPv4 server, relay and client on IOS"
+    prerequisites: [ipv4-subnetting]
+  # technique: (1.6) Read and fix host IP settings on Windows (ipconfig /all, /release, /renew, arp -a, route print, nslookup, tracert), macOS (ifconfig, networksetup, netstat -rn) and Linux (ip addr, ip route, resolvectl, nmcli); wireless client checks (SSID, security type, passphrase, band); isolate the layer that fails.
+  - id: client-connectivity
+    topic: ip-addressing
+    name: "Troubleshooting wired and wireless client connectivity"
+    prerequisites: [dhcpv4, ipv6-addressing, wireless-principles]
+
+  # ── Switching, VLANs and trunks ────────────────────────────────
+  # technique: MAC learning from source addresses, forwarding vs. flooding (unknown unicast, broadcast, multicast), aging, collision vs. broadcast domains, show mac address-table; how a frame crosses a switched LAN end to end, ARP included.
+  - id: switching-concepts
+    topic: switching-access
+    name: "Ethernet switching: MAC learning, forwarding and flooding"
+    prerequisites: [troubleshooting-toolkit]
+  # technique: (2.2) Create and name VLANs, switchport mode access, switchport access vlan, voice VLAN for IP phones (switchport voice vlan), PoE (power inline, show power inline), edge ports for printers/IoT/APs/appliances; show vlan brief; unused ports in a parking VLAN and shut.
+  - id: vlans-edge-ports
+    topic: switching-access
+    name: "VLANs and edge-host access ports (data, voice, PoE)"
+    prerequisites: [switching-concepts]
+  # technique: (2.1.b) 802.1Q tagging, switchport mode trunk, encapsulation dot1q where required, allowed VLAN list (add/remove pitfalls), native VLAN and mismatch symptoms, DTP modes and switchport nonegotiate; show interfaces trunk; trunks to APs (FlexConnect/standalone) and to virtualized hosts.
+  - id: trunking-8021q
+    topic: switching-access
+    name: "802.1Q trunks, native VLAN and DTP"
+    prerequisites: [vlans-edge-ports]
+  # technique: (2.1.a, 2.1.d) Router-on-a-stick subinterfaces (encapsulation dot1Q, native), SVIs with ip routing on a multilayer switch, routed ports (no switchport); why an SVI is up/down; L2 vs. L3 physical interfaces between switches and routers.
+  - id: inter-vlan-routing
+    topic: switching-access
+    name: "Inter-VLAN routing: router-on-a-stick, SVIs and routed ports"
+    prerequisites: [trunking-8021q, ipv4-subnetting]
+  # technique: (2.3) cdp run / lldp run, per-interface enable/disable, show cdp neighbors [detail], show lldp neighbors [detail]; compare neighbor output against a topology diagram and find the documentation error; security reasons to disable on edge ports.
+  - id: cdp-lldp
+    topic: switching-access
+    name: "CDP and LLDP for validating documentation"
+    prerequisites: [switching-concepts]
+
+  # ── EtherChannel and spanning tree ─────────────────────────────
+  # technique: (2.1.c, 2.2) LACP active/passive vs. PAgP vs. on, channel-group N mode, matching speed/duplex/VLAN/trunk settings, L2 vs. L3 port-channel (no switchport on the Po), load balancing, show etherchannel summary flags (P, D, s, I, SU, RU); LACP to servers and hosts.
+  - id: etherchannel-lacp
+    topic: switching-redundancy
+    name: "EtherChannel with LACP (Layer 2 and Layer 3)"
+    prerequisites: [trunking-8021q, inter-vlan-routing]
+  # technique: Why loops kill a switched network (broadcast storms, MAC flapping); bridge ID (priority + extended system ID + MAC), root bridge election, root port by lowest root path cost then sender BID then sender port, designated ports, blocked ports; port costs by speed.
+  - id: stp-fundamentals
+    topic: switching-redundancy
+    name: "Spanning tree fundamentals: root election, port roles and costs"
+    prerequisites: [switching-concepts, vlans-edge-ports]
+  # technique: (2.5.a-c) Rapid PVST+ per-VLAN instances, spanning-tree mode rapid-pvst, root primary/secondary and priority values, RSTP roles (root, designated, alternate, backup) and states (discarding, learning, forwarding), link types, PortFast on edge ports; show spanning-tree [vlan N] interpretation.
+  - id: rapid-pvst
+    topic: switching-redundancy
+    name: "Rapid PVST+ configuration, roles, states and PortFast"
+    prerequisites: [stp-fundamentals]
+  # technique: (2.5.d) BPDU guard (err-disable on BPDU at an edge port, errdisable recovery), root guard (root-inconsistent on designated ports facing downstream), loop guard (loop-inconsistent on root/alternate ports when BPDUs stop); where each goes and how to read the resulting state.
+  - id: stp-guards
+    topic: switching-redundancy
+    name: "BPDU guard, root guard and loop guard"
+    prerequisites: [rapid-pvst]
+
+  # ── IP routing ─────────────────────────────────────────────────
+  # technique: (3.1) Read show ip route / show ipv6 route codes (C, L, S, O, S*), [AD/metric], via next hop and exit interface; longest prefix match first, then AD between sources, then metric within a source; gateway of last resort; pick the next hop for a given destination.
+  - id: routing-table
+    topic: ip-routing
+    name: "Reading the routing table: longest match, AD and metric"
+    prerequisites: [ipv4-subnetting, ipv6-addressing]
+  # technique: (3.2) ip route / ipv6 route with next hop, exit interface, or both; default (0.0.0.0/0, ::/0), network, host (/32, /128) and floating static (higher AD) routes; IPv6 link-local next hop needs the exit interface; troubleshoot recursive lookups, missing return routes and wrong masks.
+  - id: static-routing
+    topic: ip-routing
+    name: "IPv4 and IPv6 static routing: default, network, host and floating"
+    prerequisites: [routing-table]
+  # technique: (3.3.a, 3.3.d) Link-state operation (LSDB, SPF, LSA types 1/2 at CCNA depth), Hello/Dead timers, neighbor states Down → Full, what must match (area, subnet/mask, timers, MTU, network type, unique RID), router ID selection order, router ospf / network wildcard / ip ospf area / passive-interface / default-information originate; cost = reference bandwidth / interface bandwidth.
+  - id: ospfv2-single-area
+    topic: ip-routing
+    name: "Single-area OSPFv2: neighbors, router ID and cost"
+    prerequisites: [routing-table]
+  # technique: (3.3.b, 3.3.c) Broadcast vs. point-to-point network types, DR/BDR election (priority, then highest RID; non-preemptive; priority 0), DROTHER 2-WAY is normal, ip ospf network point-to-point to skip the election; read show ip ospf neighbor / interface.
+  - id: ospf-network-types
+    topic: ip-routing
+    name: "OSPF network types and DR/BDR election"
+    prerequisites: [ospfv2-single-area]
+  # technique: (3.3) ipv6 unicast-routing, ipv6 router ospf, router-id needed when no IPv4 exists, ipv6 ospf <pid> area <a> per interface, link-local neighbor addresses; show ipv6 ospf neighbor / show ipv6 route ospf; same adjacency rules as OSPFv2.
+  - id: ospfv3
+    topic: ip-routing
+    name: "OSPFv3 for IPv6"
+    prerequisites: [ospf-network-types, static-routing]
+  # technique: (3.4) Why a first-hop redundancy protocol exists, HSRP (virtual IP/MAC 0000.0c07.acXX / 0000.0c9f.fXXX, active/standby, priority 100, preempt off by default, hello 3 / hold 10) vs. VRRP (master/backup, virtual IP may be a real one, preempt on by default, MAC 0000.5e00.01XX); read show standby [brief] / show vrrp brief.
+  - id: fhrp
+    topic: ip-routing
+    name: "First hop redundancy: HSRP and VRRP"
+    prerequisites: [inter-vlan-routing, routing-table]
+
+  # ── Management, file transfer, NAT and DNS ─────────────────────
+  # technique: (4.1) enable secret, username secret, service password-encryption, line vty login local, transport input ssh, ip domain-name + crypto key generate rsa + ip ssh version 2; aaa new-model, tacacs server / radius server, aaa authentication login default group ... local, method lists and fallback; TACACS+ (TCP 49, separates AAA, encrypts whole body) vs. RADIUS (UDP 1812/1813, combines authN/authZ).
+  - id: device-access-aaa
+    topic: network-services
+    name: "Secure device access: local users, SSH and AAA (TACACS+, RADIUS)"
+    prerequisites: [packet-tracer-ios-basics]
+  # technique: (4.2) IOS file systems (flash:, nvram:, running-config, startup-config), copy scp:/sftp: to flash: and back, ip scp server enable, verify /md5, boot system, backing up and restoring configs; why SCP/SFTP over TFTP/FTP (encryption, authentication).
+  - id: secure-file-transfer
+    topic: network-services
+    name: "Managing configs and IOS images with SCP and SFTP"
+    prerequisites: [device-access-aaa]
+  # technique: (4.3) Inside/outside local/global, ip nat inside/outside, static NAT, dynamic NAT with a pool, PAT with overload on an interface or pool, ACL that selects inside sources; show ip nat translations / statistics, clear ip nat translation *; the common failures (wrong ACL, missing inside/outside, no route back).
+  - id: nat-pat
+    topic: network-services
+    name: "NAT and PAT on IOS XE routers"
+    prerequisites: [static-routing]
+  # technique: (4.4) Resolution flow (stub resolver, recursive resolver, authoritative), record types A, AAAA, CNAME, MX (with preference), NS, PTR (in-addr.arpa), TTL and caching; nslookup/dig output; diagnose a broken name (missing record, wrong record type, CNAME to nowhere, stale cache, wrong DNS server); ip name-server and ip domain-lookup on IOS.
+  - id: dns-records
+    topic: network-services
+    name: "DNS records and diagnosing name resolution"
+    prerequisites: [client-connectivity]
+
+  # ── ACLs, Layer 2 security and VPNs ────────────────────────────
+  # technique: (4.6) Wildcard masks, top-down first match, implicit deny, standard ACL (source only; 1-99, 1300-1999; place close to the destination), access-class on VTY lines, ip access-group in/out; named standard ACLs and sequence-number edits.
+  - id: acl-standard
+    topic: network-security
+    name: "Standard IPv4 ACLs, wildcard masks and placement"
+    prerequisites: [ipv4-subnetting, static-routing]
+  # technique: (4.6) Extended ACLs (100-199, 2000-2699, named): protocol, source, destination, port operators (eq, gt, range), established; place close to the source; read show access-lists hit counters; edit named ACLs by sequence number; spot the rule order bug.
+  - id: acl-extended
+    topic: network-security
+    name: "Extended and named IPv4 ACLs"
+    prerequisites: [acl-standard]
+  # technique: (4.7.e, 4.7.c) switchport port-security maximum / mac-address sticky / violation protect|restrict|shutdown, err-disabled recovery, show port-security interface; storm-control broadcast/multicast/unicast level with action shutdown|trap.
+  - id: port-security-storm-control
+    topic: network-security
+    name: "Port security and storm control"
+    prerequisites: [vlans-edge-ports]
+  # technique: (4.7.a, 4.7.b, 4.7.d) Trusted vs. untrusted ports, ip dhcp snooping (vlan), the binding table, option 82 gotcha, rate limits; DAI validates ARP against the snooping binding table (ip arp inspection vlan, trust); IPv6 RA guard blocks rogue router advertisements on host ports.
+  - id: dhcp-snooping-dai
+    topic: network-security
+    name: "DHCP snooping, dynamic ARP inspection and RA guard"
+    prerequisites: [dhcpv4, port-security-storm-control, ipv6-addressing]
+  # technique: (4.5) IPsec goals (confidentiality, integrity, authentication, anti-replay), IKE phases, ESP vs. AH, tunnel vs. transport mode, site-to-site vs. remote-access (client and clientless/SSL), GRE over IPsec, how a site-to-site VPN changes routing and NAT.
+  - id: ipsec-vpns
+    topic: network-security
+    name: "IPsec site-to-site and remote-access VPNs"
+    prerequisites: [nat-pat, acl-extended]
+
+  # ── AI, operations and management ──────────────────────────────
+  # technique: (5.6) Message format (timestamp, %FACILITY-SEVERITY-MNEMONIC: text), severity levels 0-7 (Every Awesome Cisco Engineer Will Need Ice cream Daily), logging host / trap / buffered / console, service timestamps, facility codes; interpret a log line and pick the right trap level.
+  - id: syslog
+    topic: operations-ai
+    name: "Syslog messages, severity levels and facilities"
+    prerequisites: [troubleshooting-toolkit]
+  # technique: (5.4) Manager, agent, MIB, OID; Get/GetNext/GetBulk/Set/Trap/Inform; UDP 161/162; v2c communities vs. v3 users (noAuthNoPriv, authNoPriv, authPriv); snmp-server community / location / host; why read-only and ACLs.
+  - id: snmp
+    topic: operations-ai
+    name: "SNMP in network operations"
+    prerequisites: [syslog]
+  # technique: (5.3) Device-by-device CLI vs. cloud-managed (Meraki) vs. controller-based (Catalyst Center, SD-WAN: control/data/management planes, northbound/southbound APIs, underlay/overlay/fabric) vs. automation-based vs. infrastructure as code (declarative, versioned, Terraform); pick the approach that fits a scenario.
+  - id: management-approaches
+    topic: operations-ai
+    name: "Network management approaches: device, cloud, controller, automation, IaC"
+    prerequisites: [packet-tracer-ios-basics]
+  # technique: (5.5) Agentless push over SSH, inventory (groups, host vars), playbook (plays, tasks, modules such as cisco.ios.ios_command / ios_config), YAML syntax, running ansible-playbook and reading ok/changed/failed, idempotency, check mode.
+  - id: ansible
+    topic: operations-ai
+    name: "Using Ansible to run commands on network devices"
+    prerequisites: [management-approaches, device-access-aaa]
+  # technique: (5.1, 5.2) Generative vs. predictive vs. agentic AI (goal, plan, tools, act, observe), human-in-the-loop approval for changes, verifying AI output against show commands; a good prompt has persona, instructions, context/data, output format and respects data classification (redact secrets, configs, customer data).
+  - id: agentic-ai-prompts
+    topic: operations-ai
+    name: "Agentic AI and prompting generative AI for network operations"
+    prerequisites: [management-approaches, syslog]
