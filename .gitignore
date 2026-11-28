@@ -16,3 +16,6 @@ __pycache__/
 
 # Google OAuth client downloads (contain the client secret)
 client_secret_*.json
+
+# Authored Lesson/Question sources and compiled JSON (contain answer keys)
+content/*/authored/

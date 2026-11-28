@@ -113,7 +113,9 @@ Authors (people or agents) write **one JSON file per Topic**, following the brie
 ```
 
 - One Lesson per Concept of the Topic. Every Question's `primary_concept` belongs to that Topic.
-- Keep these files **out of git**, because they contain the answer keys. Use the scratchpad or another local directory.
+- Keep these files **out of git**, because they contain the answer keys. `content/*/authored/` is gitignored for this purpose.
+- Optional: write a compact YAML per Topic instead and compile it with `scripts/content_compile.py`, which places the correct
+  answer at a balanced, shuffled position per Concept and adds the `Answer: X.` prefix (see `content/system-design/authoring-brief.md`).
 
 ## 5. Validate locally
 

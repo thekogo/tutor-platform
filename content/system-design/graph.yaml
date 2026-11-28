@@ -1,0 +1,447 @@
+# System Design — knowledge graph (draft v0.1)
+#
+# Seed content for the Content Admin agent to import.
+# - topics: one per module of the reference syllabus (18)
+# - concepts: graph nodes; `prerequisites` lists Concepts that must come first
+# - question_formats: presentation styles, NOT graph nodes
+# - `# technique:` above each Concept = what the Lesson and Questions for that
+#   Concept must teach and exercise (for content authors).
+#
+# Goal: there is no certifying exam. The Course aims at two things: designing
+# real backend systems from first principles, and passing a system design
+# interview (45-60 min, open-ended "design X", whiteboard or doc, graded on
+# requirements, estimates, data model, API, high-level design, deep dives and
+# tradeoffs).
+#
+# Source (structure only, researched 2026-11-28):
+# - Fanout "System Design Course: Fundamentals to Real Systems"
+#   https://fanout.sh/system/overview — 18 modules, ~200 lessons, mostly
+#   paid/locked. Only the module/lesson TITLES and order were used to shape
+#   the Topics and Concepts. All Lessons and Questions are written from
+#   scratch from general system-design knowledge; nothing is copied from the
+#   course (its lesson bodies were not available anyway).
+# - Engineering case studies (Topic case-studies) are based on the companies'
+#   own public write-ups: the Amazon Dynamo paper (SOSP 2007), Stripe's
+#   "Designing robust and predictable APIs with idempotency" blog post,
+#   Discord's "How Discord stores trillions of messages" (2023) blog post,
+#   and GitLab's public postmortem of the 31 Jan 2017 database outage.
+#
+# Sourced vs. inferred:
+# - Sourced: the 18 Topics follow the 18 modules in order; every Concept
+#   merges 1-6 lessons of one module (e.g. indexing + B-tree + query planning
+#   + keyset pagination -> indexing-btree).
+# - Inferred: which lessons were merged or dropped (repository pattern,
+#   extensible data modeling, product listing, avatar service and a few
+#   others are folded into neighbours or left out), every prerequisite edge,
+#   every `# technique:` note, and exam_weight.
+#
+# exam_weight: there is no exam, so it is set from how often the Topic is
+# exercised in system design interviews and in day-to-day backend design
+# (inferred): core building blocks (foundations, APIs, data, caching,
+# coordination, reliability, the design walkthroughs) 1.25-1.5; specialised
+# modules (storage engines, search, sketches, geo, media) 0.75-1.0; company
+# case studies 0.5.
+
+course:
+  id: system-design
+  name: System Design — Fundamentals to Real Systems
+  goal: Design scalable, reliable backend systems from first principles and explain the tradeoffs well enough to pass a system design interview
+
+question_formats:
+  - id: concept-check
+    name: Concept check — what a mechanism does, guarantees or costs
+  - id: tradeoff-choice
+    name: Tradeoff choice — pick the best option for the stated requirements
+  - id: estimation
+    name: Estimation — back-of-the-envelope numbers (QPS, storage, bandwidth, memory)
+  - id: failure-scenario
+    name: Failure scenario — what breaks, why, and how to prevent it
+  - id: design-step
+    name: Design step — the right next component, data model or deep dive in a design
+
+topics:
+  - { id: foundations,              name: Foundations,                                exam_weight: 1.5 }
+  - { id: apis-protocols,           name: "APIs, services and protocols",             exam_weight: 1.25 }
+  - { id: data-modeling-sql,        name: Data modeling and SQL,                      exam_weight: 1.25 }
+  - { id: nosql-partitioning,       name: "NoSQL, partitioning and IDs",              exam_weight: 1.25 }
+  - { id: caching,                  name: Caching and fast reads,                     exam_weight: 1.25 }
+  - { id: distributed-coordination, name: Distributed coordination,                   exam_weight: 1.5 }
+  - { id: storage-engines,          name: Storage engines,                            exam_weight: 0.75 }
+  - { id: async-streams,            name: Async work and streams,                     exam_weight: 1.25 }
+  - { id: search-retrieval,         name: Search and retrieval,                       exam_weight: 0.75 }
+  - { id: analytics-sketches,       name: Analytics and sketches,                     exam_weight: 0.75 }
+  - { id: realtime-feeds,           name: "Realtime, social and feeds",               exam_weight: 1.0 }
+  - { id: geo-matching,             name: "Geo, matching and recommendations",        exam_weight: 0.75 }
+  - { id: media-cdn,                name: "Media, files and CDN",                     exam_weight: 0.75 }
+  - { id: reliability-ops,          name: Reliability and operations,                 exam_weight: 1.25 }
+  - { id: service-designs,          name: Service and data designs,                   exam_weight: 1.5 }
+  - { id: product-designs,          name: Product designs,                            exam_weight: 1.5 }
+  - { id: media-ops-designs,        name: Media and operations designs,               exam_weight: 1.0 }
+  - { id: case-studies,             name: Engineering case studies,                   exam_weight: 0.5 }
+
+concepts:
+  # ── Foundations ─────────────────────────────────────────────────
+  # technique: Before drawing boxes, name the actors and the core operations, the invariants that must always hold, what must happen synchronously vs. can wait, and the scope that is explicitly out.
+  - id: requirements-clarification
+    topic: foundations
+    name: Requirements clarification and invariants
+    prerequisites: []
+  # technique: Turn vague "-ilities" into numbers (99.9% = ~43 min/month down; RPO/RTO; p99 latency budget) and state which property is traded for which (availability vs. consistency, durability vs. latency, cost vs. everything).
+  - id: non-functional-requirements
+    topic: foundations
+    name: "Non-functional requirements: availability, durability, consistency, cost"
+    prerequisites: [requirements-clarification]
+  # technique: DAU x actions / 86,400 = average QPS, x2-10 for peak; storage = items/day x size x retention x replication; know latency numbers (memory ~100 ns, SSD ~100 us, same-DC RTT ~0.5 ms, cross-continent ~100 ms) and round aggressively.
+  - id: capacity-estimation
+    topic: foundations
+    name: Back-of-the-envelope capacity estimation
+    prerequisites: [requirements-clarification]
+  # technique: Scale up first, then out; keep app servers stateless so they can be added behind a load balancer; split into services only when team or scaling boundaries demand it; refuse infrastructure the numbers do not justify.
+  - id: scaling-architecture
+    topic: foundations
+    name: "Scaling and architecture style: vertical vs. horizontal, monolith vs. microservices"
+    prerequisites: [capacity-estimation, non-functional-requirements]
+
+  # ── APIs, services and protocols ────────────────────────────────
+  # technique: Design resource-oriented endpoints with explicit contracts (status codes, pagination, versioning); know when gRPC (internal, streaming, typed) beats REST/JSON, and when UDP beats TCP (loss-tolerant realtime).
+  - id: api-design
+    topic: apis-protocols
+    name: "API design: REST, gRPC and the transport underneath (TCP vs. UDP)"
+    prerequisites: [requirements-clarification]
+  # technique: L4 vs. L7 balancing, round robin / least connections / consistent hashing for sticky routing; health checks and connection draining; an API gateway adds auth, rate limiting and routing on top.
+  - id: load-balancing
+    topic: apis-protocols
+    name: "Load balancers and API gateways"
+    prerequisites: [api-design, scaling-architecture]
+  # technique: Every network call gets a timeout; retry only idempotent operations, with exponential backoff and jitter and a retry budget; make writes idempotent with client-generated idempotency keys; trip a circuit breaker on a failing dependency.
+  - id: retries-idempotency
+    topic: apis-protocols
+    name: "Timeouts, retries, idempotency and circuit breakers"
+    prerequisites: [api-design]
+  # technique: Fan-out multiplies tail latency (p99 of 100 parallel calls ~ the p99.99 of one); bound queues and push back, batch to amortise overhead, shed low-priority load early instead of collapsing.
+  - id: overload-control
+    topic: apis-protocols
+    name: "Tail latency, batching, backpressure and load shedding"
+    prerequisites: [load-balancing, retries-idempotency]
+
+  # ── Data modeling and SQL ───────────────────────────────────────
+  # technique: Model entities and relationships first (1:N, N:M join tables), normalise to remove update anomalies, denormalise deliberately for read paths; plan additive schema evolution and soft-delete semantics.
+  - id: relational-modeling
+    topic: data-modeling-sql
+    name: "Relational data modeling, schema evolution and soft delete"
+    prerequisites: [requirements-clarification]
+  # technique: A B-tree index turns a scan into O(log n) page reads; composite index column order follows equality-then-range; read EXPLAIN; use keyset (cursor) pagination instead of OFFSET for deep pages.
+  - id: indexing-btree
+    topic: data-modeling-sql
+    name: "Indexes, B-trees, query planning and keyset pagination"
+    prerequisites: [relational-modeling]
+  # technique: Name the anomaly (lost update, write skew, phantom) and pick the isolation level or lock (SELECT ... FOR UPDATE, optimistic version column) that prevents it; know that MVCC lets readers not block writers.
+  - id: transactions-isolation
+    topic: data-modeling-sql
+    name: "Transactions, isolation levels, locking and MVCC"
+    prerequisites: [relational-modeling]
+  # technique: Scale reads with replicas (and handle replication lag / read-your-writes), writes with partitioning; ticket servers or sequences for IDs; add indexes and columns online (CREATE INDEX CONCURRENTLY, expand-contract).
+  - id: relational-scaling
+    topic: data-modeling-sql
+    name: "Scaling a relational database: replicas, ticket servers and online changes"
+    prerequisites: [indexing-btree, transactions-isolation, scaling-architecture]
+
+  # ── NoSQL, partitioning and IDs ─────────────────────────────────
+  # technique: Choose by access pattern: key-value for point lookups, document for self-contained aggregates, wide-column for huge write-heavy partitioned data, columnar for analytics scans, graph for multi-hop traversals; default to SQL when unsure.
+  - id: nosql-choice
+    topic: nosql-partitioning
+    name: "NoSQL decision boundaries: key-value, document, wide-column, columnar, graph"
+    prerequisites: [relational-modeling]
+  # technique: Pick a partition key with high cardinality that matches the dominant query; range vs. hash partitioning; spot and fix hot partitions (key salting, splitting, caching); avoid cross-shard queries on the hot path.
+  - id: sharding
+    topic: nosql-partitioning
+    name: "Sharding, partition keys and hot partitions"
+    prerequisites: [nosql-choice, relational-scaling]
+  # technique: Hash nodes and keys onto a ring, walk clockwise; adding a node moves ~1/N of keys instead of nearly all (hash mod N); virtual nodes smooth load and heterogeneous capacity.
+  - id: consistent-hashing
+    topic: nosql-partitioning
+    name: Consistent hashing and virtual nodes
+    prerequisites: [sharding]
+  # technique: Compare UUIDv4 (random, 128 bit, bad index locality), UUIDv7/ObjectId (time-ordered) and Snowflake (41-bit ms timestamp + 10-bit worker + 12-bit sequence); handle clock moving backwards; IDs give rough, not exact, ordering.
+  - id: distributed-ids
+    topic: nosql-partitioning
+    name: "Distributed ID generation: UUID, Snowflake and clock skew"
+    prerequisites: [sharding]
+  # technique: k hash functions over an m-bit array; "no" is certain, "yes" may be a false positive; size with m/n bits per item and k = (m/n) ln 2; no deletes without counting filters.
+  - id: bloom-filters
+    topic: nosql-partitioning
+    name: Bloom filters
+    prerequisites: [capacity-estimation]
+
+  # ── Caching and fast reads ──────────────────────────────────────
+  # technique: Place caches deliberately (browser, CDN, app, distributed, DB buffer); cache-aside vs. read-through vs. write-through vs. write-back; decide invalidation and how stale a read may be.
+  - id: caching-layers
+    topic: caching
+    name: "Caching layers and patterns (cache-aside, write-through, write-back)"
+    prerequisites: [non-functional-requirements]
+  # technique: LRU vs. LFU vs. FIFO by access pattern; TTL plus jitter; lazy expiry on read plus a background reaper for memory; size the cache from the working set and target hit ratio.
+  - id: cache-eviction-ttl
+    topic: caching
+    name: Eviction policies and TTL expiration
+    prerequisites: [caching-layers]
+  # technique: Shard a cache cluster with consistent hashing; prevent stampedes (request coalescing, locks, probabilistic early refresh); handle hot keys; when the cache dies, protect the database (rate limit, serve stale, degrade).
+  - id: distributed-cache
+    topic: caching
+    name: "Distributed cache design: stampedes, hot keys and database fallback"
+    prerequisites: [cache-eviction-ttl, consistent-hashing, overload-control]
+
+  # ── Distributed coordination ────────────────────────────────────
+  # technique: Single-leader (simple, failover risk), multi-leader (write conflicts), leaderless with quorums (W + R > N); sync vs. async replication and what is lost on failover.
+  - id: replication
+    topic: distributed-coordination
+    name: "Replication: leader-follower, multi-leader, leaderless and quorums"
+    prerequisites: [relational-scaling]
+  # technique: Linearizable vs. sequential vs. causal vs. eventual; read-your-writes and monotonic reads as session guarantees; CAP only bites during a partition, PACELC adds the latency-vs-consistency choice otherwise.
+  - id: consistency-cap
+    topic: distributed-coordination
+    name: "Consistency models, CAP and PACELC"
+    prerequisites: [replication]
+  # technique: Wall clocks skew and jump, so never order events across machines by timestamp alone; Lamport clocks give a total order consistent with causality; vector clocks detect concurrent updates.
+  - id: clocks-ordering
+    topic: distributed-coordination
+    name: "Clocks and ordering: Lamport and vector clocks"
+    prerequisites: [consistency-cap]
+  # technique: Majority quorums (2f+1 nodes tolerate f failures); Raft terms, elections and log replication; use an existing coordinator (etcd, ZooKeeper) instead of inventing one; gossip for membership and failure detection.
+  - id: consensus-leader-election
+    topic: distributed-coordination
+    name: "Consensus, leader election and gossip membership"
+    prerequisites: [replication, clocks-ordering]
+  # technique: A lock is a lease that can expire while the holder pauses (GC, network); the storage must reject stale holders using monotonically increasing fencing tokens; know Redlock's critique.
+  - id: locks-leases-fencing
+    topic: distributed-coordination
+    name: "Distributed locks, leases and fencing tokens"
+    prerequisites: [consensus-leader-election]
+
+  # ── Storage engines ─────────────────────────────────────────────
+  # technique: B-tree (update in place, good reads) vs. log-structured (append, good writes); write/read/space amplification; the WAL makes changes durable before pages are flushed and replays after a crash.
+  - id: storage-engine-tradeoffs
+    topic: storage-engines
+    name: "Storage engine tradeoffs: B-tree vs. log-structured, WAL and recovery"
+    prerequisites: [indexing-btree, transactions-isolation]
+  # technique: Bitcask = append-only log + in-memory hash of every key; LSM = WAL + memtable -> immutable sorted SSTables; reads check memtable then SSTables newest-first, skipping with Bloom filters and sparse indexes; compaction (size-tiered vs. leveled) trades write amplification for read and space.
+  - id: lsm-tree
+    topic: storage-engines
+    name: "Log-structured storage: Bitcask and LSM trees"
+    prerequisites: [storage-engine-tradeoffs, bloom-filters]
+  # technique: Separate metadata (key -> location, in a partitioned database) from data (large immutable blobs on storage nodes); partition map for placement; durability via replication or erasure coding, end-to-end checksums and background scrubbing.
+  - id: object-storage-architecture
+    topic: storage-engines
+    name: "Object storage architecture: metadata, placement, durability and checksums"
+    prerequisites: [storage-engine-tradeoffs, sharding, replication]
+
+  # ── Async work and streams ──────────────────────────────────────
+  # technique: Queue (work items consumed once, deleted on ack) vs. log/stream (retained, replayable, many consumer groups, ordered per partition); at-least-once + idempotent consumers; watch consumer lag; version event schemas.
+  - id: queues-vs-streams
+    topic: async-streams
+    name: "Task queues vs. event streams, delivery semantics and lag"
+    prerequisites: [retries-idempotency]
+  # technique: A Postgres table + SELECT ... FOR UPDATE SKIP LOCKED is a valid queue at moderate scale; a scheduler stores due times and leases jobs to workers; DAG orchestration tracks task state, retries and dependencies.
+  - id: task-scheduling-workflows
+    topic: async-streams
+    name: "Work queues, distributed schedulers and DAG workflows"
+    prerequisites: [queues-vs-streams, transactions-isolation]
+  # technique: One event to many consumers via pub/sub; fan-out on write vs. on read; the transactional outbox avoids the dual-write problem between the database and the broker.
+  - id: fanout-patterns
+    topic: async-streams
+    name: "Fan-out patterns, pub/sub and the transactional outbox"
+    prerequisites: [queues-vs-streams]
+  # technique: Never oversell: atomic conditional decrement (UPDATE ... WHERE stock > 0), reservations with expiry, a queue/waiting room in front of the hot item, and sharded counters for extreme contention.
+  - id: inventory-contention
+    topic: async-streams
+    name: Flash sales and inventory contention
+    prerequisites: [transactions-isolation, overload-control]
+
+  # ── Search and retrieval ────────────────────────────────────────
+  # technique: Tokenise -> normalise -> term -> sorted posting list of doc IDs; AND = intersect lists (smallest first); shard by document and scatter-gather; keep the index in sync with the source of truth via CDC/events.
+  - id: inverted-index
+    topic: search-retrieval
+    name: "Inverted indexes, index sharding and synchronization"
+    prerequisites: [indexing-btree, sharding, queues-vs-streams]
+  # technique: TF-IDF and BM25 (term-frequency saturation k1, length normalisation b); precision/recall, MRR, NDCG; hybrid retrieval combines BM25 with vector (ANN) search and re-ranks.
+  - id: relevance-ranking
+    topic: search-retrieval
+    name: "Relevance ranking: TF-IDF, BM25, evaluation and hybrid search"
+    prerequisites: [inverted-index]
+  # technique: Prefix lookup in a trie (or prefix table) with precomputed top-k per node; update offline from query logs; cache popular prefixes at the edge; debounce client requests; spell correction by edit distance.
+  - id: autocomplete
+    topic: search-retrieval
+    name: "Autocomplete and query suggestions"
+    prerequisites: [inverted-index, caching-layers]
+
+  # ── Analytics and sketches ──────────────────────────────────────
+  # technique: Do not UPDATE one row per view; buffer and batch, shard counters, aggregate into time buckets (minute -> hour -> day); keep raw events for reprocessing and derive aggregates from them.
+  - id: counting-at-scale
+    topic: analytics-sketches
+    name: "Counting at scale: sharded counters and time-bucketed aggregation"
+    prerequisites: [sharding, queues-vs-streams]
+  # technique: HyperLogLog estimates distinct counts in ~12 KB with ~0.8% error and merges by register-wise max; sketches are mergeable across shards and time windows, exact sets are not cheap to merge.
+  - id: cardinality-hll
+    topic: analytics-sketches
+    name: "Cardinality estimation with HyperLogLog and mergeable sketches"
+    prerequisites: [counting-at-scale, bloom-filters]
+  # technique: Count-min sketch over-estimates, never under; top-k = count-min + heap; percentiles cannot be averaged, so use t-digest or histograms; reservoir sampling keeps a uniform sample of a stream.
+  - id: heavy-hitters-quantiles
+    topic: analytics-sketches
+    name: "Heavy hitters, quantiles and sampling (count-min, top-k, t-digest, reservoir)"
+    prerequisites: [cardinality-hll]
+
+  # ── Realtime, social and feeds ──────────────────────────────────
+  # technique: Long polling vs. SSE (server -> client, HTTP) vs. WebSocket (bidirectional); stateful connection servers + a presence/routing registry + pub/sub between servers; unread counts as per-user counters.
+  - id: realtime-transport
+    topic: realtime-feeds
+    name: "Realtime delivery: WebSockets, SSE, long polling and connection scaling"
+    prerequisites: [load-balancing, fanout-patterns]
+  # technique: Follows as an edge table indexed both directions (follower, followee) and sharded by user; reactions and hashtags as separate tables with counters; celebrity accounts break naive models.
+  - id: social-graph-modeling
+    topic: realtime-feeds
+    name: "Social graph modeling: follows, reactions and hashtags"
+    prerequisites: [sharding, nosql-choice]
+  # technique: Push (fan-out on write into per-user timelines), pull (merge on read), hybrid (push for normal users, pull for celebrities); timelines as capped lists of IDs in a cache, hydrated on read.
+  - id: feed-generation
+    topic: realtime-feeds
+    name: "Feed generation: push, pull and hybrid"
+    prerequisites: [social-graph-modeling, fanout-patterns, caching-layers]
+
+  # ── Geo, matching and recommendations ───────────────────────────
+  # technique: Geohash (prefix = cell, check the 8 neighbours), quadtree (adaptive density), H3/S2 (hierarchical cells); "nearby" = cover the radius with cells then filter by exact distance; Redis GEO for hot, moving points.
+  - id: geospatial-indexing
+    topic: geo-matching
+    name: "Geospatial indexing and nearby search: geohash, quadtree, H3/S2"
+    prerequisites: [indexing-btree, caching-layers]
+  # technique: Ray casting: count edge crossings of a ray from the point (odd = inside); prefilter by bounding box and grid cell before the exact polygon test.
+  - id: geofencing
+    topic: geo-matching
+    name: "Geofencing: point-in-polygon and ray casting"
+    prerequisites: [geospatial-indexing]
+  # technique: Exclude already-seen items with an exact set (small, deletable) or a Bloom filter (huge, approximate); candidate generation -> filtering -> scoring -> re-ranking for matching and recommendations.
+  - id: matching-recommendations
+    topic: geo-matching
+    name: "Seen filtering, matching and recommendation pipelines"
+    prerequisites: [bloom-filters, geospatial-indexing]
+
+  # ── Media, files and CDN ────────────────────────────────────────
+  # technique: Clients upload straight to object storage with short-lived pre-signed URLs (multipart for big files), the API only issues URLs and records metadata; images are resized on demand or ahead and served through a CDN with immutable versioned URLs.
+  - id: media-upload-cdn
+    topic: media-cdn
+    name: "Direct-to-storage uploads, signed URLs and CDN image delivery"
+    prerequisites: [api-design, caching-layers, object-storage-architecture]
+  # technique: Upload -> queue -> transcode into a bitrate ladder in parallel chunks -> segment (HLS/DASH) -> CDN; the player switches bitrate per segment (ABR); signed URLs/tokens and DRM protect content; live adds a latency budget.
+  - id: video-pipeline
+    topic: media-cdn
+    name: "Video transcoding, adaptive bitrate streaming and live video"
+    prerequisites: [media-upload-cdn, queues-vs-streams]
+  # technique: Split files into blocks, address each by its hash (dedupe, only changed blocks upload), file version = ordered list of block hashes in a metadata DB; notify other devices; conflicts make a "conflicted copy".
+  - id: file-sync-chunking
+    topic: media-cdn
+    name: "File sync: chunking, content addressing and versioned metadata"
+    prerequisites: [media-upload-cdn]
+
+  # ── Reliability and operations ──────────────────────────────────
+  # technique: Metrics, logs and traces with correlation IDs; SLIs (what users feel) -> SLOs -> error budget that gates releases; alert on symptoms (burn rate), not causes.
+  - id: observability-slos
+    topic: reliability-ops
+    name: "Observability, SLOs and error budgets"
+    prerequisites: [non-functional-requirements]
+  # technique: Canary/blue-green deploys behind feature flags with fast rollback; database changes via expand-migrate-contract with dual writes or shadow reads; never couple a deploy to an irreversible migration.
+  - id: safe-deploys-migrations
+    topic: reliability-ops
+    name: "Safe deployments and database migrations"
+    prerequisites: [relational-scaling, observability-slos]
+  # technique: Define RPO/RTO, take backups AND test restores, keep backups off the primary failure domain; multi-AZ vs. multi-region DR (backup/restore, pilot light, warm standby, active-active); retention and deletion for privacy.
+  - id: backups-dr
+    topic: reliability-ops
+    name: "Backups, disaster recovery and data retention"
+    prerequisites: [replication, non-functional-requirements]
+  # technique: Token bucket, leaky bucket, fixed window, sliding window log/counter; key by user/API key/IP; enforce at the gateway with a shared store (Redis + atomic script); return 429 + Retry-After; isolate tenants.
+  - id: rate-limiting
+    topic: reliability-ops
+    name: "Rate limiting, abuse prevention and multi-tenancy"
+    prerequisites: [load-balancing, distributed-cache]
+
+  # ── Service and data designs ────────────────────────────────────
+  # technique: Clarify (custom aliases, expiry, analytics) -> estimate (read-heavy) -> generate short codes (counter + base62 or random + collision check) -> 301 vs. 302 -> cache hot codes -> record clicks asynchronously.
+  - id: design-url-shortener
+    topic: service-designs
+    name: "Design a URL shortener"
+    prerequisites: [capacity-estimation, distributed-ids, caching-layers, queues-vs-streams]
+  # technique: API (PUT/GET/DELETE by bucket+key), metadata service separate from data nodes, placement map, replication/erasure coding, multipart upload, consistency of overwrites and listings, garbage collection.
+  - id: design-object-store
+    topic: service-designs
+    name: "Design an object store (S3-like)"
+    prerequisites: [object-storage-architecture, media-upload-cdn]
+  # technique: Topics split into partitions = append-only segment files; producers choose partitions by key; leader + in-sync replicas; consumers track offsets per group; retention by time/size or compaction.
+  - id: design-distributed-log
+    topic: service-designs
+    name: "Design a partitioned log (Kafka-like)"
+    prerequisites: [queues-vs-streams, replication, lsm-tree]
+  # technique: Clients send operations, not whole documents; OT (central server transforms) vs. CRDTs (merge anywhere); WebSocket session per document; snapshots + operation log; presence/cursors are ephemeral.
+  - id: design-collaborative-editor
+    topic: service-designs
+    name: "Design a collaborative editor"
+    prerequisites: [realtime-transport, clocks-ordering]
+
+  # ── Product designs ─────────────────────────────────────────────
+  # technique: Accept a request, store it, fan out per channel (push, SMS, email) via queues, respect user preferences and quiet hours, deduplicate with idempotency keys, retry with backoff and dead-letter, rate-limit per user and provider.
+  - id: design-notification-system
+    topic: product-designs
+    name: "Design a notification system"
+    prerequisites: [fanout-patterns, retries-idempotency, rate-limiting]
+  # technique: WebSocket gateways + presence + routing; messages stored per conversation partitioned by (channel, time bucket) with time-ordered IDs; per-recipient delivery/read state; offline push; group fan-out.
+  - id: design-chat
+    topic: product-designs
+    name: "Design a chat and messaging system"
+    prerequisites: [realtime-transport, distributed-ids, sharding]
+  # technique: Post service + social graph + hybrid fan-out into cached timelines; rank on read; hydrate IDs into posts; handle celebrities and inactive users separately; pagination by cursor.
+  - id: design-news-feed
+    topic: product-designs
+    name: "Design a social news feed"
+    prerequisites: [feed-generation, caching-layers]
+  # technique: Seat holds with expiry and atomic state transitions; payments via an idempotent payment intent, an external PSP and webhooks; double-entry ledger; reconciliation; never charge twice, never sell a seat twice.
+  - id: design-booking-payments
+    topic: product-designs
+    name: "Design a ticket booking and payment system"
+    prerequisites: [inventory-contention, retries-idempotency, transactions-isolation]
+
+  # ── Media and operations designs ────────────────────────────────
+  # technique: Drivers stream locations every few seconds into an in-memory geo index sharded by region; match = nearby candidates -> score (ETA) -> offer with timeout -> lock the driver atomically; trip state machine.
+  - id: design-ride-matching
+    topic: media-ops-designs
+    name: "Design a ride-matching service"
+    prerequisites: [geospatial-indexing, realtime-transport, locks-leases-fencing]
+  # technique: Upload path (signed URLs, transcoding DAG) vs. watch path (CDN, ABR); metadata DB + view counts; storage cost of a bitrate ladder; popular vs. long-tail content placement.
+  - id: design-video-platform
+    topic: media-ops-designs
+    name: "Design a video platform"
+    prerequisites: [video-pipeline, counting-at-scale]
+  # technique: Photo upload via signed URLs + resize pipeline, metadata in a sharded DB with time-ordered IDs, follower feed via hybrid fan-out, CDN for images, likes as counters.
+  - id: design-photo-sharing
+    topic: media-ops-designs
+    name: "Design a photo-sharing app"
+    prerequisites: [media-upload-cdn, feed-generation, distributed-ids]
+
+  # ── Engineering case studies ────────────────────────────────────
+  # technique: Dynamo's choices: consistent hashing with virtual nodes, preference lists, sloppy quorums and hinted handoff, vector clocks with client-side reconciliation, Merkle-tree anti-entropy, gossip membership — all for an always-writable cart.
+  - id: case-dynamo
+    topic: case-studies
+    name: "Case study: Amazon Dynamo"
+    prerequisites: [consistent-hashing, consensus-leader-election, clocks-ordering]
+  # technique: Stripe's idempotency keys: the client sends a unique key per logical operation; the server stores the key with the request and the result and replays the stored result on retry; atomic phases and recovery points for multi-step work.
+  - id: case-stripe-idempotency
+    topic: case-studies
+    name: "Case study: Stripe's idempotency keys"
+    prerequisites: [retries-idempotency, transactions-isolation]
+  # technique: Discord's path MongoDB -> Cassandra -> ScyllaDB: partition by (channel, time bucket), hot partitions from busy channels, GC pauses, request coalescing in a data-service layer routed by consistent hashing.
+  - id: case-discord-messages
+    topic: case-studies
+    name: "Case study: how Discord stores trillions of messages"
+    prerequisites: [sharding, lsm-tree, consistent-hashing]
+  # technique: GitLab 2017: a manual delete on the wrong database host, five backup/replication mechanisms that silently did not work, recovery from a 6-hour-old staging snapshot; lessons: test restores, alert on backup failure, guard destructive commands.
+  - id: case-gitlab-incident
+    topic: case-studies
+    name: "Case study: GitLab's 2017 database incident"
+    prerequisites: [backups-dr, replication]
