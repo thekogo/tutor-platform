@@ -65,6 +65,10 @@ def compile_file(path, out_dir, seed, labels):
         for q, key in zip(qs, slots):
             if len(q["x"]) != len(labels) - 1:
                 sys.exit(f"{path}: {concept}: need {len(labels) - 1} distractors: {q['q'][:60]!r}")
+            bad = [v for v in [q["a"], *q["x"]] if not isinstance(v, (str, int, float))]
+            if bad:
+                # e.g. `x: [show flash: md5, ...]` parses "show flash: md5" as a mapping; quote it
+                sys.exit(f"{path}: {concept}: choice is not text (quote it): {bad[0]!r} in {q['q'][:60]!r}")
             wrong = list(q["x"])
             rng.shuffle(wrong)
             k = labels.index(key)
