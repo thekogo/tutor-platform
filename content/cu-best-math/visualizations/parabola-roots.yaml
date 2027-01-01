@@ -1,0 +1,37 @@
+type: calculator
+title: 'ลองยกกราฟ: สองคำตอบ คำตอบซ้ำ หรือไม่มี'
+description: กราฟ y = x² + bx + c กับค่า D = b² − 4c จุดที่กราฟตัดแกน x คือคำตอบ
+config:
+  inputs:
+  - {id: b, kind: range, label: b, min: -8, max: 8, step: 1, default: -6}
+  - {id: c, kind: range, label: c, min: -20, max: 20, step: 1, default: 4}
+  values:
+  - {id: dd, label: D = b² − 4c, formula: b ^ 2 - 4 * c}
+  - {id: r1, label: คำตอบน้อย, formula: (-b - sqrt(dd)) / 2, digits: 2, none: ไม่มี}
+  - {id: r2, label: คำตอบมาก, formula: (-b + sqrt(dd)) / 2, digits: 2, none: ไม่มี}
+  - {id: su, label: ผลบวกราก −b, formula: -b}
+  chart:
+    kind: line
+    x: {label: x, min: -10, max: 10}
+    y: {label: y, min: -40, max: 40}
+    series:
+    - {label: x² + bx + c, formula: x ^ 2 + b * x + c}
+    marks:
+    - {x: r1, y: '0', label: r}
+    - {x: r2, y: '0', label: s}
+  messages:
+  - {when: dd < 0, tone: error, text: D < 0 กราฟไม่แตะแกน x ไม่มีคำตอบจริง}
+  - {when: dd == 0, tone: info, text: 'D = 0 กราฟแตะแกนพอดี คำตอบซ้ำ {{r1}}'}
+  - {tone: ok, text: 'D > 0 มีสองคำตอบ {{r1}} และ {{r2}}'}
+cases:
+- values: {dd: 20, r1: 0.76, r2: 5.24, su: 6}
+  tone: ok
+- with: {b: -1, c: -20}
+  values: {r1: -4, r2: 5}
+  tone: ok
+- with: {c: 9}
+  values: {r1: 3}
+  tone: info
+- with: {c: 10}
+  values: {r1: none}
+  tone: error

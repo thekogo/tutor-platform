@@ -1,0 +1,48 @@
+type: calculator
+title: 'ลองลากส่วนสูง: แบ่งเป็นสามเหลี่ยมพิเศษสองรูป'
+description: สามเหลี่ยม PQR ลากส่วนสูง PH ตั้งฉากกับ QR แบ่งเป็นสามเหลี่ยมมุมฉากสองรูปที่ใช้ PH ร่วมกัน
+config:
+  inputs:
+  - {id: pq, kind: range, label: PQ, min: 4, max: 10, step: 1, default: 8}
+  - id: q
+    kind: select
+    label: มุม Q
+    options:
+    - {label: 30°, value: 30}
+    - {label: 45°, value: 45}
+    - {label: 60°, value: 60}
+    default: 60
+  - id: r
+    kind: select
+    label: มุม R
+    options:
+    - {label: 30°, value: 30}
+    - {label: 45°, value: 45}
+    - {label: 60°, value: 60}
+    default: 45
+  values:
+  - {id: h, label: PH (ส่วนสูง), formula: pq * sin(q), digits: 2}
+  - {id: pr, label: PR, formula: h / sin(r), digits: 2}
+  - {id: qr, label: QR, formula: pq * cos(q) + h * cos(r) / sin(r), digits: 2}
+  chart:
+    kind: figure
+    label: PQ = {{pq}}
+    x: [-2, 24]
+    y: [-2, 10]
+    points: {Q: ['0', '0'], H: [pq*cos(q), '0'], P: [pq*cos(q), h], R: [qr, '0']}
+    shapes:
+    - {kind: polygon, at: [Q, H, P], tone: 1}
+    - {kind: polygon, at: [H, R, P], tone: 2}
+    - {kind: angle, at: [R, Q, P], label: '{{q}}'}
+    - {kind: angle, at: [P, R, Q], label: '{{r}}'}
+    - {kind: angle, at: [P, H, R]}
+    - {kind: text, at: [0-0.8, '-0.8'], text: Q, strong: true}
+    - {kind: text, at: [qr+0.8, '-0.8'], text: R, strong: true}
+    - {kind: text, at: [pq*cos(q), h+0.9], text: P, strong: true}
+    - {kind: text, at: [pq*cos(q), '-0.9'], text: H}
+  messages:
+  - {tone: info, text: 'PH = {{h}} ใช้ร่วมกันทั้งสองรูป หา PH จากรูปซ้ายก่อน แล้วได้ PR = {{pr}} จากรูปขวา'}
+cases:
+- values: {h: 6.93, pr: 9.8}
+- with: {q: 30, r: 30}
+  values: {h: 4, pr: 8}

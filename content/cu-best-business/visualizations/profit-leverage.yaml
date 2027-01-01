@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองเพิ่มยอดเช่า: ทำไมกำไรโตเร็วกว่า'
+description: กำไรของร้านเช่าชุดที่มีต้นทุนคงที่ 1.2 ล้านบาท ต้นทุนผันแปรชุดละ 200 บาท ค่าเช่าชุดละ 500 บาท เทียบกับปีก่อนที่เช่า 5,000 ครั้ง
+config:
+  inputs:
+  - {id: q, kind: range, label: จำนวนครั้งเช่าปีนี้, min: 2000, max: 10000, step: 500, default: 6000, unit: ' ครั้ง'}
+  - {id: price, kind: range, label: ค่าเช่าต่อชุด, min: 300, max: 800, step: 50, default: 500, unit: ' บาท'}
+  values:
+  - {id: pr, label: กำไรปีนี้, formula: (price - 200) * q - 1200000, unit: ' บาท'}
+  - {id: gq, label: 'ยอดเช่าโต (จาก 5,000)', formula: (q / 5000 - 1) * 100, unit: '%'}
+  - {id: gp, label: 'กำไรโต (จาก 300,000)', formula: (pr / 300000 - 1) * 100, unit: '%'}
+  - {id: be, label: จุดคุ้มทุน, formula: ceil(1200000 / (price - 200)), unit: ' ครั้ง'}
+  chart:
+    kind: line
+    x: {label: จำนวนครั้งเช่า, unit: ' ครั้ง', min: 0, max: 10000}
+    y: {label: บาท, unit: ' บาท', min: 0, max: 6000000}
+    series:
+    - {label: รายได้, formula: price * x}
+    - {label: ต้นทุนรวม, formula: 1200000 + 200 * x}
+    marks:
+    - {x: be, y: be * price, label: คุ้มทุน}
+    - {x: q, label: ปีนี้}
+  messages:
+  - {when: pr < 0, tone: error, text: 'ขาดทุน ต้องเช่าให้ถึง {{be}} จึงคุ้มทุน'}
+  - {when: price == 500 and q != 5000, tone: info, text: 'ยอดเช่าเปลี่ยน {{gq}} แต่กำไรเปลี่ยน {{gp}} เพราะต้นทุนคงที่ไม่เพิ่มตาม'}
+  - {tone: ok, text: 'กำไรปีนี้ {{pr}} จุดคุ้มทุน {{be}}'}
+cases:
+- values: {pr: 600000, gq: 20, gp: 100, be: 4000}
+  tone: info
+- with: {q: 5000}
+  values: {pr: 300000}
+  tone: ok

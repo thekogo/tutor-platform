@@ -1,0 +1,29 @@
+type: calculator
+title: 'ลองตัดแล้วต่อ: a² − b² = (a − b)(a + b)'
+description: ด้านซ้ายคือสี่เหลี่ยมด้าน a ที่ตัดมุมด้าน b ออก ด้านขวาคือสองชิ้นเดิมต่อใหม่เป็นสี่เหลี่ยมผืนผ้ากว้าง a + b สูง a − b
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: 5, max: 10, step: 1, default: 7}
+  - {id: b, kind: range, label: b, min: 1, max: 4, step: 1, default: 3}
+  values:
+  - {id: ar, label: a² − b², formula: a ^ 2 - b ^ 2}
+  - {id: m, label: a − b, formula: a - b}
+  - {id: p, label: a + b, formula: a + b}
+  - {id: mp, label: (a − b)(a + b), formula: m * p}
+  chart:
+    kind: figure
+    label: ตัดออก แล้วต่อใหม่
+    x: [0, 26]
+    y: [-1, 11]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], [a, '0'], [a, a-b], ['0', a-b]], tone: 1}
+    - {kind: polygon, at: [['0', a-b], [a-b, a-b], [a-b, a], ['0', a]], tone: 2}
+    - {kind: polygon, at: [[a-b, a-b], [a, a-b], [a, a], [a-b, a]], fill: false, dashed: true, label: b²}
+    - {kind: polygon, at: [['11.5', '0'], [11.5+a, '0'], [11.5+a, a-b], ['11.5', a-b]], tone: 1}
+    - {kind: polygon, at: [[11.5+a, '0'], [11.5+a+b, '0'], [11.5+a+b, a-b], [11.5+a, a-b]], tone: 2}
+    - {kind: text, at: [11.5+(a+b)/2, '-0.7'], text: 'a + b = {{p}}'}
+    - {kind: text, at: [a/2, '-0.7'], text: 'a = {{a}}'}
+  messages:
+  - {tone: info, text: 'พื้นที่สองรูปเท่ากัน {{ar}} = {{m}} × {{p}} โจทย์คิดเร็วจึงคูณแค่สองตัวนี้'}
+cases:
+- values: {ar: 40, m: 4, p: 10, mp: 40}

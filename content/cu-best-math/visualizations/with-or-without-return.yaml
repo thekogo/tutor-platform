@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองหยิบสองครั้ง: ใส่คืนหรือไม่ใส่คืน'
+description: พื้นที่ในสี่เหลี่ยมแทนความน่าจะเป็น ความกว้างคือแดงครั้งแรก ความสูงคือแดงครั้งที่สองเมื่อครั้งแรกได้แดง
+config:
+  inputs:
+  - {id: r, kind: range, label: ลูกแดง, min: 1, max: 9, step: 1, default: 4, unit: ' ลูก'}
+  - {id: w, kind: range, label: ลูกขาว, min: 1, max: 9, step: 1, default: 6, unit: ' ลูก'}
+  - {id: back, kind: toggle, label: ใส่คืนก่อนหยิบครั้งที่ 2}
+  values:
+  - {id: p1, formula: r / (r + w)}
+  - {id: a, label: แดงครั้งแรก, formula: p1 * 100, digits: 1, unit: '%'}
+  - {id: p2, formula: 'if(back, p1, (r - 1) / (r + w - 1))'}
+  - {id: b, label: แดงครั้งที่ 2 เมื่อครั้งแรกแดง, formula: p2 * 100, digits: 1, unit: '%'}
+  - {id: p, label: แดงทั้งคู่, formula: p1 * p2 * 100, digits: 1, unit: '%'}
+  chart:
+    kind: figure
+    label: พื้นที่ทั้งหมด = 100%
+    x: [-2, 12]
+    y: [-0.3, 10.3]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], ['10', '0'], ['10', '10'], ['0', '10']], fill: false}
+    - {kind: polygon, at: [['0', '0'], [10 * p1, '0'], [10 * p1, '10'], ['0', '10']], tone: 1}
+    - {kind: polygon, at: [['0', '0'], [10 * p1, '0'], [10 * p1, 10 * p2], ['0', 10 * p2]], tone: 2, when: p2 > 0}
+  messages:
+  - {when: back, tone: ok, text: 'ใส่คืน ครั้งที่ 2 โอกาสเท่าเดิม เหตุการณ์เป็นอิสระ แดงทั้งคู่ {{p}}'}
+  - {tone: info, text: 'ไม่ใส่คืน แดงเหลือน้อยลง โอกาสครั้งที่ 2 จึงเป็น {{b}} แดงทั้งคู่ {{p}}'}
+cases:
+- values: {b: 33.3, p: 13.3}
+  tone: info
+- with: {back: true}
+  values: {b: 40, p: 16}
+  tone: ok

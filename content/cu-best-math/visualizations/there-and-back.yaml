@@ -1,0 +1,31 @@
+type: calculator
+title: 'ลองเร่งขากลับ: ทำไมไม่เท่ากับเฉลี่ยตรง ๆ'
+description: ความเร็วเฉลี่ยไปกลับทางเดิมคือระยะทางรวมหารเวลารวม เทียบกับการเฉลี่ยความเร็วสองค่าตรง ๆ
+config:
+  inputs:
+  - {id: a, kind: range, label: ขาไป, min: 10, max: 60, step: 5, default: 30, unit: ' กม./ชม.'}
+  - {id: b, kind: range, label: ขากลับ, min: 10, max: 150, step: 5, default: 60, unit: ' กม./ชม.'}
+  values:
+  - {id: v, label: เฉลี่ยจริง, formula: 2 * a * b / (a + b), digits: 1, unit: ' กม./ชม.'}
+  - {id: bad, label: เฉลี่ยตรง ๆ, formula: (a + b) / 2, digits: 1, unit: ' กม./ชม.'}
+  - {id: mx, label: ไม่มีทางถึง, formula: 2 * a, unit: ' กม./ชม.'}
+  chart:
+    kind: line
+    x: {label: ความเร็วขากลับ, unit: ' กม./ชม.', min: 10, max: 150}
+    y: {label: ความเร็วเฉลี่ย, unit: ' กม./ชม.', min: 0, max: 130}
+    series:
+    - {label: เฉลี่ยจริง, formula: 2 * a * x / (a + x)}
+    - {label: เฉลี่ยตรง ๆ, formula: (a + x) / 2}
+    marks:
+    - {x: b, y: v, label: ตอนนี้}
+    references:
+    - {at: mx, label: เพดาน}
+  messages:
+  - {when: a == b, tone: info, text: ความเร็วเท่ากันทั้งสองขา สองวิธีจึงตรงกัน}
+  - {tone: info, text: 'เฉลี่ยจริง {{v}} ไม่ใช่ {{bad}} เพราะใช้เวลากับขาที่ช้านานกว่า ต่อให้ขากลับเร็วแค่ไหนก็ไม่ถึง {{mx}}'}
+cases:
+- values: {v: 40, bad: 45, mx: 60}
+- with: {a: 20}
+  values: {v: 30}
+- with: {b: 30}
+  values: {v: 30, bad: 30}

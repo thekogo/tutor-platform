@@ -1,0 +1,34 @@
+type: calculator
+title: 'ลองเลื่อนเวลา: อัตราส่วนเปลี่ยน ผลต่างคงที่'
+description: อายุพ่อและลูกเมื่อเวลาผ่านไป เทียบจำนวนเท่ากับผลต่างอายุ
+config:
+  inputs:
+  - {id: f, kind: range, label: พ่ออายุตอนนี้, min: 35, max: 60, step: 1, default: 45, unit: ' ปี'}
+  - {id: k, kind: range, label: ลูกอายุตอนนี้, min: 5, max: 20, step: 1, default: 15, unit: ' ปี'}
+  - {id: t, kind: range, label: เวลาผ่านไป, min: -4, max: 40, step: 1, default: 0, unit: ' ปี'}
+  values:
+  - {id: ft, label: พ่อ, formula: f + t, unit: ' ปี'}
+  - {id: kt, label: ลูก, formula: k + t, unit: ' ปี'}
+  - {id: ra, label: พ่อเป็นกี่เท่าของลูก, formula: ft / kt, digits: 2, unit: ' เท่า'}
+  - {id: df, label: ผลต่าง, formula: f - k, unit: ' ปี'}
+  - {id: tw, label: เป็นสองเท่าเมื่อ, formula: f - 2 * k, unit: ' ปี'}
+  chart:
+    kind: bar
+    label: อายุ
+    unit: ' ปี'
+    bars:
+    - {label: พ่อ, to: ft}
+    - {label: ลูก, to: kt}
+    - {label: สองเท่าของลูก, to: 2 * kt, highlight: '1'}
+    highlight: เป้าหมาย
+    min: 0
+    max: 120
+  messages:
+  - {when: t == tw, tone: ok, text: 'พ่ออายุเป็นสองเท่าของลูกพอดี ตรงกับผลต่าง {{df}} เท่าอายุลูก'}
+  - {tone: info, text: 'ตอนนี้ {{ra}} ผลต่าง {{df}} ไม่เคยเปลี่ยน มีแต่จำนวนเท่าที่ลดลงเมื่อเวลาผ่านไป'}
+cases:
+- values: {ra: 3, df: 30, tw: 15}
+  tone: info
+- with: {t: 15}
+  values: {ra: 2}
+  tone: ok

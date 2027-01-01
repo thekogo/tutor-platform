@@ -1,0 +1,50 @@
+type: calculator
+title: 'ลองต่อบันไดสองชุด: ทำไมต้องหาร 2'
+description: แท่งสีแรกคือพจน์ของอนุกรม แท่งสีที่สองคือชุดเดียวกันกลับหัว ต่อกันเป็นสี่เหลี่ยมกว้าง n สูง a₁ + aₙ
+config:
+  inputs:
+  - {id: a, kind: range, label: พจน์แรก, min: 1, max: 6, step: 1, default: 2}
+  - {id: d, kind: range, label: ผลต่าง, min: 0, max: 4, step: 1, default: 3}
+  - {id: n, kind: range, label: จำนวนพจน์, min: 2, max: 12, step: 1, default: 12}
+  values:
+  - {id: l, label: พจน์สุดท้าย, formula: a + (n - 1) * d}
+  - {id: h, label: พจน์แรก + พจน์สุดท้าย, formula: a + l}
+  - {id: s, label: ผลบวก, formula: n * h / 2}
+  - {id: u, formula: 16 / n}
+  - {id: z, formula: 10 / h}
+  chart:
+    kind: figure
+    label: กว้าง {{n}} ช่อง สูง {{h}}
+    x: [-0.5, 16.5]
+    y: [-0.3, 10.3]
+    shapes:
+    - {kind: polygon, at: [[0 * u, '0'], [1 * u, '0'], [1 * u, (a + 0 * d) * z], [0 * u, (a + 0 * d) * z]], tone: 1, when: 1 <= n}
+    - {kind: polygon, at: [[0 * u, (a + 0 * d) * z], [1 * u, (a + 0 * d) * z], [1 * u, '10'], [0 * u, '10']], tone: 2, when: 1 <= n}
+    - {kind: polygon, at: [[1 * u, '0'], [2 * u, '0'], [2 * u, (a + 1 * d) * z], [1 * u, (a + 1 * d) * z]], tone: 1, when: 2 <= n}
+    - {kind: polygon, at: [[1 * u, (a + 1 * d) * z], [2 * u, (a + 1 * d) * z], [2 * u, '10'], [1 * u, '10']], tone: 2, when: 2 <= n}
+    - {kind: polygon, at: [[2 * u, '0'], [3 * u, '0'], [3 * u, (a + 2 * d) * z], [2 * u, (a + 2 * d) * z]], tone: 1, when: 3 <= n}
+    - {kind: polygon, at: [[2 * u, (a + 2 * d) * z], [3 * u, (a + 2 * d) * z], [3 * u, '10'], [2 * u, '10']], tone: 2, when: 3 <= n}
+    - {kind: polygon, at: [[3 * u, '0'], [4 * u, '0'], [4 * u, (a + 3 * d) * z], [3 * u, (a + 3 * d) * z]], tone: 1, when: 4 <= n}
+    - {kind: polygon, at: [[3 * u, (a + 3 * d) * z], [4 * u, (a + 3 * d) * z], [4 * u, '10'], [3 * u, '10']], tone: 2, when: 4 <= n}
+    - {kind: polygon, at: [[4 * u, '0'], [5 * u, '0'], [5 * u, (a + 4 * d) * z], [4 * u, (a + 4 * d) * z]], tone: 1, when: 5 <= n}
+    - {kind: polygon, at: [[4 * u, (a + 4 * d) * z], [5 * u, (a + 4 * d) * z], [5 * u, '10'], [4 * u, '10']], tone: 2, when: 5 <= n}
+    - {kind: polygon, at: [[5 * u, '0'], [6 * u, '0'], [6 * u, (a + 5 * d) * z], [5 * u, (a + 5 * d) * z]], tone: 1, when: 6 <= n}
+    - {kind: polygon, at: [[5 * u, (a + 5 * d) * z], [6 * u, (a + 5 * d) * z], [6 * u, '10'], [5 * u, '10']], tone: 2, when: 6 <= n}
+    - {kind: polygon, at: [[6 * u, '0'], [7 * u, '0'], [7 * u, (a + 6 * d) * z], [6 * u, (a + 6 * d) * z]], tone: 1, when: 7 <= n}
+    - {kind: polygon, at: [[6 * u, (a + 6 * d) * z], [7 * u, (a + 6 * d) * z], [7 * u, '10'], [6 * u, '10']], tone: 2, when: 7 <= n}
+    - {kind: polygon, at: [[7 * u, '0'], [8 * u, '0'], [8 * u, (a + 7 * d) * z], [7 * u, (a + 7 * d) * z]], tone: 1, when: 8 <= n}
+    - {kind: polygon, at: [[7 * u, (a + 7 * d) * z], [8 * u, (a + 7 * d) * z], [8 * u, '10'], [7 * u, '10']], tone: 2, when: 8 <= n}
+    - {kind: polygon, at: [[8 * u, '0'], [9 * u, '0'], [9 * u, (a + 8 * d) * z], [8 * u, (a + 8 * d) * z]], tone: 1, when: 9 <= n}
+    - {kind: polygon, at: [[8 * u, (a + 8 * d) * z], [9 * u, (a + 8 * d) * z], [9 * u, '10'], [8 * u, '10']], tone: 2, when: 9 <= n}
+    - {kind: polygon, at: [[9 * u, '0'], [10 * u, '0'], [10 * u, (a + 9 * d) * z], [9 * u, (a + 9 * d) * z]], tone: 1, when: 10 <= n}
+    - {kind: polygon, at: [[9 * u, (a + 9 * d) * z], [10 * u, (a + 9 * d) * z], [10 * u, '10'], [9 * u, '10']], tone: 2, when: 10 <= n}
+    - {kind: polygon, at: [[10 * u, '0'], [11 * u, '0'], [11 * u, (a + 10 * d) * z], [10 * u, (a + 10 * d) * z]], tone: 1, when: 11 <= n}
+    - {kind: polygon, at: [[10 * u, (a + 10 * d) * z], [11 * u, (a + 10 * d) * z], [11 * u, '10'], [10 * u, '10']], tone: 2, when: 11 <= n}
+    - {kind: polygon, at: [[11 * u, '0'], [12 * u, '0'], [12 * u, (a + 11 * d) * z], [11 * u, (a + 11 * d) * z]], tone: 1, when: 12 <= n}
+    - {kind: polygon, at: [[11 * u, (a + 11 * d) * z], [12 * u, (a + 11 * d) * z], [12 * u, '10'], [11 * u, '10']], tone: 2, when: 12 <= n}
+  messages:
+  - {tone: info, text: 'สี่เหลี่ยม {{n}} × {{h}} มีอนุกรมอยู่สองชุด ผลบวกจึงเป็นครึ่งหนึ่ง {{s}}'}
+cases:
+- values: {l: 35, h: 37, s: 222}
+- with: {n: 2}
+  values: {s: 7}

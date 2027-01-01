@@ -1,0 +1,47 @@
+type: calculator
+title: 'ลองเติมจากตรงกลาง: สามเซตเจ็ดช่อง'
+description: เซตสามเซตขนาด 30, 25, 20 คู่ที่ซ้อนกันมี 10, 8, 6 ปรับจำนวนที่อยู่ทั้งสามเซต แล้วดูจำนวนในแต่ละช่อง
+config:
+  inputs:
+  - {id: t, kind: range, label: อยู่ทั้งสามเซต, min: 0, max: 8, step: 1, default: 4}
+  - {id: ab, kind: range, label: A ∩ B, min: 4, max: 14, step: 1, default: 10}
+  - {id: ac, kind: range, label: A ∩ C, min: 4, max: 14, step: 1, default: 8}
+  - {id: bc, kind: range, label: B ∩ C, min: 4, max: 14, step: 1, default: 6}
+  values:
+  - {id: e1, formula: ab - t}
+  - {id: e2, formula: ac - t}
+  - {id: e3, formula: bc - t}
+  - {id: f1, formula: 30 - ab - ac + t}
+  - {id: f2, formula: 25 - ab - bc + t}
+  - {id: f3, formula: 20 - ac - bc + t}
+  - {id: two, label: อยู่สองเซตพอดี, formula: e1 + e2 + e3}
+  - {id: one, label: อยู่เซตเดียว, formula: f1 + f2 + f3}
+  - {id: un, label: ยูเนียน, formula: 75 - ab - ac - bc + t}
+  chart:
+    kind: figure
+    label: A = 30, B = 25, C = 20
+    x: [-1, 11]
+    y: [-0.6, 9.4]
+    shapes:
+    - {kind: circle, at: ['3.7', '5.9'], r: '2.8', fill: true, tone: 1}
+    - {kind: circle, at: ['6.3', '5.9'], r: '2.8', fill: true, tone: 2}
+    - {kind: circle, at: ['5', '3.5'], r: '2.8', fill: true, tone: 3}
+    - {kind: text, at: ['2.4', '6.7'], text: '{{f1}}', strong: true}
+    - {kind: text, at: ['7.6', '6.7'], text: '{{f2}}', strong: true}
+    - {kind: text, at: ['5', '1.8'], text: '{{f3}}', strong: true}
+    - {kind: text, at: ['5', '7.2'], text: '{{e1}}', strong: true}
+    - {kind: text, at: ['3.3', '4.3'], text: '{{e2}}', strong: true}
+    - {kind: text, at: ['6.7', '4.3'], text: '{{e3}}', strong: true}
+    - {kind: text, at: ['5', '5.2'], text: '{{t}}', strong: true}
+    - {kind: text, at: ['0.9', '8.6'], text: A}
+    - {kind: text, at: ['9.1', '8.6'], text: B}
+    - {kind: text, at: ['8.2', '2'], text: C}
+  messages:
+  - {when: 'min(e1, e2, e3, f1, f2, f3) < 0', tone: error, text: มีช่องติดลบ ตัวเลขชุดนี้เป็นไปไม่ได้}
+  - {tone: ok, text: 'ยูเนียน {{un}} = เซตเดียว {{one}} + สองเซต {{two}} + สามเซต {{t}}'}
+cases:
+- values: {un: 55, two: 12, one: 39}
+  tone: ok
+- with: {t: 8}
+  values: {un: 59}
+  tone: error

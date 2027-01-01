@@ -1,0 +1,44 @@
+type: calculator
+title: 'ลองมัดรวม: ติดกันกับไม่ติดกัน'
+description: คน n คนเรียงแถว มีสองคนคือ ก และ ข มัดรวมเป็นหนึ่งหน่วยเมื่อต้องติดกัน
+config:
+  inputs:
+  - {id: n, kind: range, label: จำนวนคน, min: 3, max: 8, step: 1, default: 5, unit: ' คน'}
+  - {id: tie, kind: toggle, label: มัด ก กับ ข, default: true}
+  values:
+  - {id: u, label: จำนวนหน่วยที่เรียง, formula: 'if(tie, n - 1, n)'}
+  - {id: w, label: จำนวนแบบ, formula: 'if(tie, fact(n - 1) * 2, fact(n))'}
+  - {id: sep, label: แบบที่ ก ข ไม่ติดกัน, formula: fact(n) - 2 * fact(n - 1)}
+  - {id: pc, label: โอกาสที่ติดกัน, formula: 2 / n * 100, digits: 1, unit: '%'}
+  chart:
+    kind: figure
+    label: แถวหนึ่งแบบ
+    x: [-0.3, 8.3]
+    y: [-0.2, 1.7]
+    shapes:
+    - {kind: polygon, at: [['0.05', '0.1'], ['1.95', '0.1'], ['1.95', '1.5'], ['0.05', '1.5']], fill: false, tone: 2, when: tie}
+    - {kind: circle, at: [0+0.5, '0.8'], r: '0.38', fill: true, tone: 2, when: n > 0}
+    - {kind: circle, at: [1+0.5, '0.8'], r: '0.38', fill: true, tone: 2, when: n > 1}
+    - {kind: circle, at: [2+0.5, '0.8'], r: '0.38', fill: true, tone: 1, when: n > 2}
+    - {kind: circle, at: [3+0.5, '0.8'], r: '0.38', fill: true, tone: 1, when: n > 3}
+    - {kind: circle, at: [4+0.5, '0.8'], r: '0.38', fill: true, tone: 1, when: n > 4}
+    - {kind: circle, at: [5+0.5, '0.8'], r: '0.38', fill: true, tone: 1, when: n > 5}
+    - {kind: circle, at: [6+0.5, '0.8'], r: '0.38', fill: true, tone: 1, when: n > 6}
+    - {kind: circle, at: [7+0.5, '0.8'], r: '0.38', fill: true, tone: 1, when: n > 7}
+    - {kind: text, at: [0+0.5, '0.8'], text: ก, strong: true, when: n > 0}
+    - {kind: text, at: [1+0.5, '0.8'], text: ข, strong: true, when: n > 1}
+    - {kind: text, at: [2+0.5, '0.8'], text: ค, strong: true, when: n > 2}
+    - {kind: text, at: [3+0.5, '0.8'], text: ง, strong: true, when: n > 3}
+    - {kind: text, at: [4+0.5, '0.8'], text: จ, strong: true, when: n > 4}
+    - {kind: text, at: [5+0.5, '0.8'], text: ฉ, strong: true, when: n > 5}
+    - {kind: text, at: [6+0.5, '0.8'], text: ช, strong: true, when: n > 6}
+    - {kind: text, at: [7+0.5, '0.8'], text: ซ, strong: true, when: n > 7}
+  messages:
+  - {when: tie, tone: ok, text: 'เหลือ {{u}} หน่วย เรียงแล้วคูณ 2 เพราะ ก ข สลับกันในก้อนได้ ได้ {{w}}'}
+  - {tone: info, text: 'ไม่มีเงื่อนไข เรียงได้ {{w}} แบบ ในนี้ ก ข ไม่ติดกัน {{sep}} แบบ'}
+cases:
+- values: {u: 4, w: 48, sep: 72, pc: 40}
+  tone: ok
+- with: {tie: false}
+  values: {w: 120}
+  tone: info

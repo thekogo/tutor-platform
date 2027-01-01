@@ -1,0 +1,28 @@
+type: calculator
+title: 'ลองย้อนราคา: ทำไมบวกกลับด้วยร้อยละเดิมไม่ได้'
+description: รู้ราคาหลังลด หาราคาเดิมด้วยการหาร เทียบกับวิธีผิดที่คูณกลับด้วยร้อยละเดียวกัน
+config:
+  inputs:
+  - {id: p, kind: range, label: ราคาหลังลด, min: 300, max: 1500, step: 100, default: 900, unit: ' บาท'}
+  - {id: d, kind: range, label: ลดไป, min: 5, max: 50, step: 5, default: 25, unit: '%'}
+  values:
+  - {id: o, label: ราคาเดิม, formula: p / (1 - d / 100), unit: ' บาท'}
+  - {id: bad, label: วิธีผิด, formula: p * (1 + d / 100), unit: ' บาท'}
+  - {id: up, label: ต้องเพิ่มกลับ, formula: (o / p - 1) * 100, digits: 1, unit: '%'}
+  chart:
+    kind: bar
+    label: ราคา
+    unit: ' บาท'
+    bars:
+    - {label: หลังลด, to: p}
+    - {label: เดิม (หาร), to: o}
+    - {label: คูณกลับ, to: bad, highlight: '1'}
+    highlight: ผิดฐาน
+    min: 0
+    max: 3000
+  messages:
+  - {tone: info, text: 'ลด {{d}} ต้องเพิ่มกลับ {{up}} จึงถึง {{o}} เพราะฐานตอนเพิ่มเล็กกว่าฐานตอนลด'}
+cases:
+- values: {o: 1200, bad: 1125, up: 33.3}
+- with: {d: 50}
+  values: {up: 100}

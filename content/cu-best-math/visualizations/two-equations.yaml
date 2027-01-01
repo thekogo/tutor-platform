@@ -1,0 +1,43 @@
+type: calculator
+title: 'ลองหมุนเส้น: คำตอบเดียว ไม่มี หรือมากมาย'
+description: เส้น 2x + ky = c กับเส้น 4x + 6y = 8 บนระนาบ ปรับ k และ c แล้วดูว่าตัดกัน ขนาน หรือทับกัน
+config:
+  inputs:
+  - {id: k, kind: range, label: k, min: -4, max: 6, step: 1, default: 1}
+  - {id: c, kind: range, label: c, min: 0, max: 8, step: 1, default: 4}
+  values:
+  - {id: det, formula: 12 - 4 * k}
+  - {id: sx, label: x, formula: (6 * c - 8 * k) / det, digits: 2, none: –}
+  - {id: sy, label: y, formula: (16 - 4 * c) / det, digits: 2, none: –}
+  - {id: rk, label: k/6 เทียบกับ 2/4, formula: k / 6, digits: 2}
+  chart:
+    kind: figure
+    label: 2x + {{k}}y = {{c}} และ 4x + 6y = 8
+    x: [-8, 8]
+    y: [-5, 5]
+    axes: true
+    shapes:
+    - kind: line
+      at:
+      - [(2) * (c) / ((2) ^ 2 + (k) ^ 2) + 40 * (k) / sqrt(((2) ^ 2 + (k) ^ 2)), (k) * (c) / ((2) ^ 2 + (k) ^ 2) - 40 * (2) / sqrt(((2) ^ 2 + (k) ^ 2))]
+      - [(2) * (c) / ((2) ^ 2 + (k) ^ 2) - 40 * (k) / sqrt(((2) ^ 2 + (k) ^ 2)), (k) * (c) / ((2) ^ 2 + (k) ^ 2) + 40 * (2) / sqrt(((2) ^ 2 + (k) ^ 2))]
+      tone: 1
+    - kind: line
+      at:
+      - [(4) * (8) / ((4) ^ 2 + (6) ^ 2) + 40 * (6) / sqrt(((4) ^ 2 + (6) ^ 2)), (6) * (8) / ((4) ^ 2 + (6) ^ 2) - 40 * (4) / sqrt(((4) ^ 2 + (6) ^ 2))]
+      - [(4) * (8) / ((4) ^ 2 + (6) ^ 2) - 40 * (6) / sqrt(((4) ^ 2 + (6) ^ 2)), (6) * (8) / ((4) ^ 2 + (6) ^ 2) + 40 * (4) / sqrt(((4) ^ 2 + (6) ^ 2))]
+      tone: 2
+    - {kind: dot, at: [sx, sy], label: '({{sx}}, {{sy}})', side: ne, when: abs(sx) <= 8 and abs(sy) <= 5}
+  messages:
+  - {when: k == 3 and c == 4, tone: info, text: ทุกอัตราส่วนเท่ากัน เป็นเส้นเดียวกัน มีคำตอบมากมาย}
+  - {when: k == 3, tone: error, text: ความชันเท่ากันแต่คนละเส้น ขนานกัน ไม่มีคำตอบ}
+  - {tone: ok, text: 'ตัดกันจุดเดียวที่ ({{sx}}, {{sy}})'}
+cases:
+- values: {sx: 2, sy: 0}
+  tone: ok
+- with: {k: 3}
+  values: {sx: none}
+  tone: info
+- with: {k: 3, c: 6}
+  values: {sx: none}
+  tone: error

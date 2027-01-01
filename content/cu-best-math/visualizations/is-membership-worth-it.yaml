@@ -1,0 +1,35 @@
+type: calculator
+title: 'ลองซื้อของ: สมัครสมาชิกคุ้มเมื่อไร'
+description: ค่าใช้จ่ายเมื่อเป็นสมาชิก (ค่าสมาชิกบวกราคาหลังลด) เทียบกับไม่เป็นสมาชิก ตามยอดซื้อ
+config:
+  inputs:
+  - {id: fee, kind: range, label: ค่าสมาชิก, min: 100, max: 1000, step: 100, default: 500, unit: ' บาท'}
+  - {id: d, kind: range, label: ส่วนลด, min: 5, max: 30, step: 5, default: 10, unit: '%'}
+  - {id: p, kind: range, label: ยอดซื้อ, min: 0, max: 12000, step: 500, default: 4000, unit: ' บาท'}
+  values:
+  - {id: be, label: ต้องซื้อเกิน, formula: fee * 100 / d, unit: ' บาท'}
+  - {id: m, label: จ่ายแบบสมาชิก, formula: fee + p * (100 - d) / 100, unit: ' บาท'}
+  - {id: n, label: จ่ายแบบไม่เป็นสมาชิก, formula: p, unit: ' บาท'}
+  chart:
+    kind: line
+    x: {label: ยอดซื้อ, unit: ' บาท', min: 0, max: 12000}
+    y: {label: จ่ายทั้งหมด, unit: ' บาท', min: 0, max: 12000}
+    series:
+    - {label: สมาชิก, formula: fee + x * (100 - d) / 100}
+    - {label: ไม่เป็นสมาชิก, formula: x}
+    marks:
+    - {x: be, y: be, label: เท่ากัน}
+    - {x: p, label: ยอดซื้อ}
+  messages:
+  - {when: m == n, tone: info, text: เท่ากันพอดี เครื่องหมาย > จึงไม่รวมจุดนี้}
+  - {when: m < n, tone: ok, text: 'ซื้อ {{p}} สมาชิกคุ้มกว่า เพราะเกิน {{be}}'}
+  - {tone: error, text: 'ซื้อ {{p}} ยังไม่คุ้มค่าสมาชิก ต้องซื้อเกิน {{be}}'}
+cases:
+- values: {be: 5000, m: 4100}
+  tone: error
+- with: {p: 6000}
+  values: {m: 5900}
+  tone: ok
+- with: {p: 5000}
+  values: {m: 5000}
+  tone: info

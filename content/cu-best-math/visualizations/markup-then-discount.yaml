@@ -1,0 +1,36 @@
+type: calculator
+title: 'ลองตั้งราคาแล้วลด: เหลือกำไรเท่าไร'
+description: ต้นทุน 100 บาท ตั้งราคาสูงกว่าทุน แล้วลดจากราคาตั้ง กำไรคิดเทียบกับทุน
+config:
+  inputs:
+  - {id: m, kind: range, label: ตั้งราคาสูงกว่าทุน, min: 0, max: 100, step: 5, default: 50, unit: '%'}
+  - {id: d, kind: range, label: ลดจากราคาตั้ง, min: 0, max: 50, step: 5, default: 20, unit: '%'}
+  values:
+  - {id: l, label: ราคาตั้ง, formula: 100 + m, unit: ' บาท'}
+  - {id: s, label: ราคาขาย, formula: l * (100 - d) / 100, digits: 1, unit: ' บาท'}
+  - {id: p, label: กำไรเทียบทุน, formula: s - 100, digits: 1, unit: '%'}
+  - {id: z, label: ลดได้มากสุดก่อนขาดทุน, formula: (1 - 100 / l) * 100, digits: 1, unit: '%'}
+  chart:
+    kind: bar
+    label: บาท
+    unit: ' บาท'
+    digits: 1
+    bars:
+    - {label: ทุน, to: '100'}
+    - {label: ราคาตั้ง, to: l}
+    - {label: ราคาขาย, to: s, highlight: s < 100}
+    highlight: ต่ำกว่าทุน
+    references:
+    - {at: '100', label: ทุน}
+    min: 0
+    max: 200
+  messages:
+  - {when: s < 100, tone: error, text: 'ขาดทุน {{p}} ลดได้ไม่เกิน {{z}}'}
+  - {when: s == 100, tone: info, text: เท่าทุนพอดี}
+  - {tone: ok, text: 'กำไร {{p}} ไม่ใช่ {{m}} ลบ {{d}} เพราะสองร้อยละคิดจากคนละฐาน'}
+cases:
+- values: {l: 150, s: 120, p: 20, z: 33.3}
+  tone: ok
+- with: {d: 40}
+  values: {p: -10}
+  tone: error

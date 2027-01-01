@@ -1,0 +1,29 @@
+type: calculator
+title: 'ลองเดินเข็มนาที: ส่วนโค้งกับเซกเตอร์'
+description: เข็มนาทีกวาดพื้นที่เป็นเซกเตอร์ เทียบเศษส่วนของรอบกับส่วนโค้งและพื้นที่ ในหน่วย π
+config:
+  inputs:
+  - {id: r, kind: range, label: ความยาวเข็ม, min: 3, max: 12, step: 1, default: 9, unit: ' ซม.'}
+  - {id: m, kind: range, label: เวลา, min: 5, max: 55, step: 5, default: 40, unit: ' นาที'}
+  values:
+  - {id: d, label: มุม, formula: m * 6, unit: °}
+  - {id: s, label: ส่วนโค้ง, formula: 2 * r * m / 60, digits: 2, unit: π ซม.}
+  - {id: a, label: พื้นที่, formula: r ^ 2 * m / 60, digits: 2, unit: π ตร.ซม.}
+  - {id: h, label: ½ × r × ส่วนโค้ง, formula: r * s / 2, digits: 2, unit: π ตร.ซม.}
+  chart:
+    kind: figure
+    label: กวาดไป {{d}}
+    x: [-20, 20]
+    y: [-12.5, 12.5]
+    shapes:
+    - {kind: circle, at: ['0', '0'], r: r}
+    - {kind: sector, at: ['0', '0'], r: r, from: 90 - d, to: '90', tone: 1}
+    - {kind: line, at: [['0', '0'], ['0', r]], dashed: true}
+    - {kind: line, at: [['0', '0'], [r*sin(d), r*cos(d)]], tone: 2}
+    - {kind: dot, at: ['0', '0']}
+  messages:
+  - {tone: info, text: 'ทั้งส่วนโค้งและพื้นที่เป็นเศษส่วนเดียวกันของวงกลม คือ {{d}} จาก 360° และพื้นที่ = ½ × r × ส่วนโค้ง เสมอ'}
+cases:
+- values: {d: 240, s: 12, a: 54, h: 54}
+- with: {r: 6, m: 25}
+  values: {d: 150, s: 5, a: 15}

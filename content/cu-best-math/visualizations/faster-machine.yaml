@@ -1,0 +1,31 @@
+type: calculator
+title: 'ลองเร่งเครื่อง: เร็วขึ้น 20% เวลาไม่ได้ลด 20%'
+description: เวลาทำงานของเครื่องที่ปกติใช้ 30 นาที เมื่อเพิ่มความเร็วเป็นร้อยละ เทียบกับวิธีผิดที่ลดเวลาด้วยร้อยละเดียวกัน
+config:
+  inputs:
+  - {id: p, kind: range, label: เร็วขึ้น, min: 0, max: 150, step: 5, default: 20, unit: '%'}
+  values:
+  - {id: t, label: เวลาใหม่, formula: 30 / (1 + p / 100), digits: 1, unit: ' นาที'}
+  - {id: bad, label: วิธีผิด, formula: 30 * (1 - p / 100), digits: 1, unit: ' นาที'}
+  - {id: cut, label: เวลาลดลงจริง, formula: (1 - t / 30) * 100, digits: 1, unit: '%'}
+  chart:
+    kind: line
+    x: {label: เร็วขึ้น, unit: '%', min: 0, max: 150}
+    y: {label: เวลา, unit: ' นาที', digits: 1, min: -20, max: 35}
+    series:
+    - {label: 30 ÷ ความเร็วใหม่, formula: 30 / (1 + x / 100)}
+    - {label: ลดเวลาตรง ๆ, formula: 30 * (1 - x / 100)}
+    marks:
+    - {x: p, y: t, label: ตอนนี้}
+    references:
+    - {at: '0', label: 0 นาที}
+  messages:
+  - {when: bad <= 0, tone: error, text: 'วิธีผิดได้เวลา {{bad}} ซึ่งเป็นไปไม่ได้ เวลาจริงคือ {{t}}'}
+  - {when: p == 0, tone: info, text: ความเร็วเท่าเดิม}
+  - {tone: info, text: 'ใช้ {{t}} ไม่ใช่ {{bad}} เร็วขึ้น {{p}} ทำให้เวลาลดเพียง {{cut}}'}
+cases:
+- values: {t: 25, bad: 24, cut: 16.7}
+  tone: info
+- with: {p: 100}
+  values: {t: 15, bad: 0}
+  tone: error

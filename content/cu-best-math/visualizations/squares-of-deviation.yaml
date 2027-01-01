@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองวาดกำลังสอง: ตัวไหนทำให้ SD โต'
+description: ข้อมูลสี่ตัวกับค่าเฉลี่ย แต่ละตัวมีสี่เหลี่ยมจัตุรัสที่ด้านเท่ากับระยะห่างจากค่าเฉลี่ย ความแปรปรวนคือพื้นที่เฉลี่ย
+config:
+  inputs:
+  - {id: a1, kind: range, label: ค่าที่ 1, min: 0, max: 20, step: 1, default: 4}
+  - {id: a2, kind: range, label: ค่าที่ 2, min: 0, max: 20, step: 1, default: 8}
+  - {id: a3, kind: range, label: ค่าที่ 3, min: 0, max: 20, step: 1, default: 10}
+  - {id: a4, kind: range, label: ค่าที่ 4, min: 0, max: 20, step: 1, default: 14}
+  values:
+  - {id: m, label: ค่าเฉลี่ย, formula: (a1 + a2 + a3 + a4) / 4, digits: 2}
+  - {id: ss, label: กำลังสองรวม, formula: (a1 - m) ^ 2 + (a2 - m) ^ 2 + (a3 - m) ^ 2 + (a4 - m) ^ 2, digits: 2}
+  - {id: var, label: ความแปรปรวน, formula: ss / 4, digits: 2}
+  - {id: sd, label: SD, formula: sqrt(var), digits: 2}
+  chart:
+    kind: figure
+    label: พื้นที่แทนกำลังสอง
+    x: [-1, 21]
+    y: [-2, 16]
+    shapes:
+    - {kind: polygon, at: [['min(a1, m)', '0'], ['max(a1, m)', '0'], ['max(a1, m)', abs(a1 - m)], ['min(a1, m)', abs(a1 - m)]], tone: 1, when: a1 != m}
+    - {kind: polygon, at: [['min(a2, m)', '0'], ['max(a2, m)', '0'], ['max(a2, m)', abs(a2 - m)], ['min(a2, m)', abs(a2 - m)]], tone: 1, when: a2 != m}
+    - {kind: polygon, at: [['min(a3, m)', '0'], ['max(a3, m)', '0'], ['max(a3, m)', abs(a3 - m)], ['min(a3, m)', abs(a3 - m)]], tone: 1, when: a3 != m}
+    - {kind: polygon, at: [['min(a4, m)', '0'], ['max(a4, m)', '0'], ['max(a4, m)', abs(a4 - m)], ['min(a4, m)', abs(a4 - m)]], tone: 1, when: a4 != m}
+    - {kind: line, at: [['0', '0'], ['20', '0']]}
+    - {kind: dot, at: [a1, '0'], tone: 1}
+    - {kind: dot, at: [a2, '0'], tone: 1}
+    - {kind: dot, at: [a3, '0'], tone: 1}
+    - {kind: dot, at: [a4, '0'], tone: 1}
+    - {kind: line, at: [[m, '-0.5'], [m, '15']], tone: 2, dashed: true}
+    - {kind: text, at: [m, '-1.4'], text: '{{m}}', strong: true}
+  messages:
+  - {when: var == 0, tone: ok, text: ทุกค่าเท่ากัน ไม่กระจายเลย SD เป็น 0}
+  - {tone: info, text: 'กำลังสองรวม {{ss}} หาร 4 ได้ {{var}} ถอดรากได้ SD {{sd}} ตัวที่อยู่ไกลมีผลมากกว่าหลายเท่า'}
+cases:
+- values: {m: 9, ss: 52, var: 13, sd: 3.61}
+- with: {a1: 9, a2: 9, a3: 9, a4: 9}
+  values: {sd: 0}
+  tone: ok

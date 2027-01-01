@@ -1,0 +1,270 @@
+type: calculator
+title: 'ลองนับคู่: หยิบพร้อมกันสองลูก'
+description: ทุกช่องคือลูกบอลหนึ่งคู่ ช่องที่ระบายคือคู่สีเดียวกัน ตัวอักษร ด คือแดง ข คือขาว
+config:
+  inputs:
+  - {id: a, kind: range, label: ลูกแดง, min: 1, max: 5, step: 1, default: 5, unit: ' ลูก'}
+  - {id: b, kind: range, label: ลูกขาว, min: 1, max: 3, step: 1, default: 3, unit: ' ลูก'}
+  values:
+  - {id: all, label: คู่ทั้งหมด, formula: 'comb(a + b, 2)', unit: ' คู่'}
+  - {id: same, label: สีเดียวกัน, formula: 'comb(a, 2) + comb(b, 2)', unit: ' คู่'}
+  - {id: diff, label: คนละสี, formula: a * b, unit: ' คู่'}
+  - {id: p, label: โอกาสสีเดียวกัน, formula: same / all, digits: 3}
+  chart:
+    kind: figure
+    label: หนึ่งช่องคือหนึ่งคู่
+    x: [0, 10]
+    y: [0.3, 9.5]
+    shapes:
+    - kind: polygon
+      at: [[2-0.45, 8-0.45], [2+0.45, 8-0.45], [2+0.45, 8+0.45], [2-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 2 <= a) or (1 > a and 2 <= a + b)
+    - kind: polygon
+      at: [[2-0.45, 8-0.45], [2+0.45, 8-0.45], [2+0.45, 8+0.45], [2-0.45, 8+0.45]]
+      fill: false
+      when: 2 <= a + b and 1 <= a and 2 > a
+    - kind: polygon
+      at: [[3-0.45, 8-0.45], [3+0.45, 8-0.45], [3+0.45, 8+0.45], [3-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 3 <= a) or (1 > a and 3 <= a + b)
+    - kind: polygon
+      at: [[3-0.45, 8-0.45], [3+0.45, 8-0.45], [3+0.45, 8+0.45], [3-0.45, 8+0.45]]
+      fill: false
+      when: 3 <= a + b and 1 <= a and 3 > a
+    - kind: polygon
+      at: [[4-0.45, 8-0.45], [4+0.45, 8-0.45], [4+0.45, 8+0.45], [4-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 4 <= a) or (1 > a and 4 <= a + b)
+    - kind: polygon
+      at: [[4-0.45, 8-0.45], [4+0.45, 8-0.45], [4+0.45, 8+0.45], [4-0.45, 8+0.45]]
+      fill: false
+      when: 4 <= a + b and 1 <= a and 4 > a
+    - kind: polygon
+      at: [[5-0.45, 8-0.45], [5+0.45, 8-0.45], [5+0.45, 8+0.45], [5-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 5 <= a) or (1 > a and 5 <= a + b)
+    - kind: polygon
+      at: [[5-0.45, 8-0.45], [5+0.45, 8-0.45], [5+0.45, 8+0.45], [5-0.45, 8+0.45]]
+      fill: false
+      when: 5 <= a + b and 1 <= a and 5 > a
+    - kind: polygon
+      at: [[6-0.45, 8-0.45], [6+0.45, 8-0.45], [6+0.45, 8+0.45], [6-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 6 <= a) or (1 > a and 6 <= a + b)
+    - kind: polygon
+      at: [[6-0.45, 8-0.45], [6+0.45, 8-0.45], [6+0.45, 8+0.45], [6-0.45, 8+0.45]]
+      fill: false
+      when: 6 <= a + b and 1 <= a and 6 > a
+    - kind: polygon
+      at: [[7-0.45, 8-0.45], [7+0.45, 8-0.45], [7+0.45, 8+0.45], [7-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 7 <= a) or (1 > a and 7 <= a + b)
+    - kind: polygon
+      at: [[7-0.45, 8-0.45], [7+0.45, 8-0.45], [7+0.45, 8+0.45], [7-0.45, 8+0.45]]
+      fill: false
+      when: 7 <= a + b and 1 <= a and 7 > a
+    - kind: polygon
+      at: [[8-0.45, 8-0.45], [8+0.45, 8-0.45], [8+0.45, 8+0.45], [8-0.45, 8+0.45]]
+      tone: 2
+      when: (1 <= a and 8 <= a) or (1 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 8-0.45], [8+0.45, 8-0.45], [8+0.45, 8+0.45], [8-0.45, 8+0.45]]
+      fill: false
+      when: 8 <= a + b and 1 <= a and 8 > a
+    - kind: polygon
+      at: [[3-0.45, 7-0.45], [3+0.45, 7-0.45], [3+0.45, 7+0.45], [3-0.45, 7+0.45]]
+      tone: 2
+      when: (2 <= a and 3 <= a) or (2 > a and 3 <= a + b)
+    - kind: polygon
+      at: [[3-0.45, 7-0.45], [3+0.45, 7-0.45], [3+0.45, 7+0.45], [3-0.45, 7+0.45]]
+      fill: false
+      when: 3 <= a + b and 2 <= a and 3 > a
+    - kind: polygon
+      at: [[4-0.45, 7-0.45], [4+0.45, 7-0.45], [4+0.45, 7+0.45], [4-0.45, 7+0.45]]
+      tone: 2
+      when: (2 <= a and 4 <= a) or (2 > a and 4 <= a + b)
+    - kind: polygon
+      at: [[4-0.45, 7-0.45], [4+0.45, 7-0.45], [4+0.45, 7+0.45], [4-0.45, 7+0.45]]
+      fill: false
+      when: 4 <= a + b and 2 <= a and 4 > a
+    - kind: polygon
+      at: [[5-0.45, 7-0.45], [5+0.45, 7-0.45], [5+0.45, 7+0.45], [5-0.45, 7+0.45]]
+      tone: 2
+      when: (2 <= a and 5 <= a) or (2 > a and 5 <= a + b)
+    - kind: polygon
+      at: [[5-0.45, 7-0.45], [5+0.45, 7-0.45], [5+0.45, 7+0.45], [5-0.45, 7+0.45]]
+      fill: false
+      when: 5 <= a + b and 2 <= a and 5 > a
+    - kind: polygon
+      at: [[6-0.45, 7-0.45], [6+0.45, 7-0.45], [6+0.45, 7+0.45], [6-0.45, 7+0.45]]
+      tone: 2
+      when: (2 <= a and 6 <= a) or (2 > a and 6 <= a + b)
+    - kind: polygon
+      at: [[6-0.45, 7-0.45], [6+0.45, 7-0.45], [6+0.45, 7+0.45], [6-0.45, 7+0.45]]
+      fill: false
+      when: 6 <= a + b and 2 <= a and 6 > a
+    - kind: polygon
+      at: [[7-0.45, 7-0.45], [7+0.45, 7-0.45], [7+0.45, 7+0.45], [7-0.45, 7+0.45]]
+      tone: 2
+      when: (2 <= a and 7 <= a) or (2 > a and 7 <= a + b)
+    - kind: polygon
+      at: [[7-0.45, 7-0.45], [7+0.45, 7-0.45], [7+0.45, 7+0.45], [7-0.45, 7+0.45]]
+      fill: false
+      when: 7 <= a + b and 2 <= a and 7 > a
+    - kind: polygon
+      at: [[8-0.45, 7-0.45], [8+0.45, 7-0.45], [8+0.45, 7+0.45], [8-0.45, 7+0.45]]
+      tone: 2
+      when: (2 <= a and 8 <= a) or (2 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 7-0.45], [8+0.45, 7-0.45], [8+0.45, 7+0.45], [8-0.45, 7+0.45]]
+      fill: false
+      when: 8 <= a + b and 2 <= a and 8 > a
+    - kind: polygon
+      at: [[4-0.45, 6-0.45], [4+0.45, 6-0.45], [4+0.45, 6+0.45], [4-0.45, 6+0.45]]
+      tone: 2
+      when: (3 <= a and 4 <= a) or (3 > a and 4 <= a + b)
+    - kind: polygon
+      at: [[4-0.45, 6-0.45], [4+0.45, 6-0.45], [4+0.45, 6+0.45], [4-0.45, 6+0.45]]
+      fill: false
+      when: 4 <= a + b and 3 <= a and 4 > a
+    - kind: polygon
+      at: [[5-0.45, 6-0.45], [5+0.45, 6-0.45], [5+0.45, 6+0.45], [5-0.45, 6+0.45]]
+      tone: 2
+      when: (3 <= a and 5 <= a) or (3 > a and 5 <= a + b)
+    - kind: polygon
+      at: [[5-0.45, 6-0.45], [5+0.45, 6-0.45], [5+0.45, 6+0.45], [5-0.45, 6+0.45]]
+      fill: false
+      when: 5 <= a + b and 3 <= a and 5 > a
+    - kind: polygon
+      at: [[6-0.45, 6-0.45], [6+0.45, 6-0.45], [6+0.45, 6+0.45], [6-0.45, 6+0.45]]
+      tone: 2
+      when: (3 <= a and 6 <= a) or (3 > a and 6 <= a + b)
+    - kind: polygon
+      at: [[6-0.45, 6-0.45], [6+0.45, 6-0.45], [6+0.45, 6+0.45], [6-0.45, 6+0.45]]
+      fill: false
+      when: 6 <= a + b and 3 <= a and 6 > a
+    - kind: polygon
+      at: [[7-0.45, 6-0.45], [7+0.45, 6-0.45], [7+0.45, 6+0.45], [7-0.45, 6+0.45]]
+      tone: 2
+      when: (3 <= a and 7 <= a) or (3 > a and 7 <= a + b)
+    - kind: polygon
+      at: [[7-0.45, 6-0.45], [7+0.45, 6-0.45], [7+0.45, 6+0.45], [7-0.45, 6+0.45]]
+      fill: false
+      when: 7 <= a + b and 3 <= a and 7 > a
+    - kind: polygon
+      at: [[8-0.45, 6-0.45], [8+0.45, 6-0.45], [8+0.45, 6+0.45], [8-0.45, 6+0.45]]
+      tone: 2
+      when: (3 <= a and 8 <= a) or (3 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 6-0.45], [8+0.45, 6-0.45], [8+0.45, 6+0.45], [8-0.45, 6+0.45]]
+      fill: false
+      when: 8 <= a + b and 3 <= a and 8 > a
+    - kind: polygon
+      at: [[5-0.45, 5-0.45], [5+0.45, 5-0.45], [5+0.45, 5+0.45], [5-0.45, 5+0.45]]
+      tone: 2
+      when: (4 <= a and 5 <= a) or (4 > a and 5 <= a + b)
+    - kind: polygon
+      at: [[5-0.45, 5-0.45], [5+0.45, 5-0.45], [5+0.45, 5+0.45], [5-0.45, 5+0.45]]
+      fill: false
+      when: 5 <= a + b and 4 <= a and 5 > a
+    - kind: polygon
+      at: [[6-0.45, 5-0.45], [6+0.45, 5-0.45], [6+0.45, 5+0.45], [6-0.45, 5+0.45]]
+      tone: 2
+      when: (4 <= a and 6 <= a) or (4 > a and 6 <= a + b)
+    - kind: polygon
+      at: [[6-0.45, 5-0.45], [6+0.45, 5-0.45], [6+0.45, 5+0.45], [6-0.45, 5+0.45]]
+      fill: false
+      when: 6 <= a + b and 4 <= a and 6 > a
+    - kind: polygon
+      at: [[7-0.45, 5-0.45], [7+0.45, 5-0.45], [7+0.45, 5+0.45], [7-0.45, 5+0.45]]
+      tone: 2
+      when: (4 <= a and 7 <= a) or (4 > a and 7 <= a + b)
+    - kind: polygon
+      at: [[7-0.45, 5-0.45], [7+0.45, 5-0.45], [7+0.45, 5+0.45], [7-0.45, 5+0.45]]
+      fill: false
+      when: 7 <= a + b and 4 <= a and 7 > a
+    - kind: polygon
+      at: [[8-0.45, 5-0.45], [8+0.45, 5-0.45], [8+0.45, 5+0.45], [8-0.45, 5+0.45]]
+      tone: 2
+      when: (4 <= a and 8 <= a) or (4 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 5-0.45], [8+0.45, 5-0.45], [8+0.45, 5+0.45], [8-0.45, 5+0.45]]
+      fill: false
+      when: 8 <= a + b and 4 <= a and 8 > a
+    - kind: polygon
+      at: [[6-0.45, 4-0.45], [6+0.45, 4-0.45], [6+0.45, 4+0.45], [6-0.45, 4+0.45]]
+      tone: 2
+      when: (5 <= a and 6 <= a) or (5 > a and 6 <= a + b)
+    - kind: polygon
+      at: [[6-0.45, 4-0.45], [6+0.45, 4-0.45], [6+0.45, 4+0.45], [6-0.45, 4+0.45]]
+      fill: false
+      when: 6 <= a + b and 5 <= a and 6 > a
+    - kind: polygon
+      at: [[7-0.45, 4-0.45], [7+0.45, 4-0.45], [7+0.45, 4+0.45], [7-0.45, 4+0.45]]
+      tone: 2
+      when: (5 <= a and 7 <= a) or (5 > a and 7 <= a + b)
+    - kind: polygon
+      at: [[7-0.45, 4-0.45], [7+0.45, 4-0.45], [7+0.45, 4+0.45], [7-0.45, 4+0.45]]
+      fill: false
+      when: 7 <= a + b and 5 <= a and 7 > a
+    - kind: polygon
+      at: [[8-0.45, 4-0.45], [8+0.45, 4-0.45], [8+0.45, 4+0.45], [8-0.45, 4+0.45]]
+      tone: 2
+      when: (5 <= a and 8 <= a) or (5 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 4-0.45], [8+0.45, 4-0.45], [8+0.45, 4+0.45], [8-0.45, 4+0.45]]
+      fill: false
+      when: 8 <= a + b and 5 <= a and 8 > a
+    - kind: polygon
+      at: [[7-0.45, 3-0.45], [7+0.45, 3-0.45], [7+0.45, 3+0.45], [7-0.45, 3+0.45]]
+      tone: 2
+      when: (6 <= a and 7 <= a) or (6 > a and 7 <= a + b)
+    - kind: polygon
+      at: [[7-0.45, 3-0.45], [7+0.45, 3-0.45], [7+0.45, 3+0.45], [7-0.45, 3+0.45]]
+      fill: false
+      when: 7 <= a + b and 6 <= a and 7 > a
+    - kind: polygon
+      at: [[8-0.45, 3-0.45], [8+0.45, 3-0.45], [8+0.45, 3+0.45], [8-0.45, 3+0.45]]
+      tone: 2
+      when: (6 <= a and 8 <= a) or (6 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 3-0.45], [8+0.45, 3-0.45], [8+0.45, 3+0.45], [8-0.45, 3+0.45]]
+      fill: false
+      when: 8 <= a + b and 6 <= a and 8 > a
+    - kind: polygon
+      at: [[8-0.45, 2-0.45], [8+0.45, 2-0.45], [8+0.45, 2+0.45], [8-0.45, 2+0.45]]
+      tone: 2
+      when: (7 <= a and 8 <= a) or (7 > a and 8 <= a + b)
+    - kind: polygon
+      at: [[8-0.45, 2-0.45], [8+0.45, 2-0.45], [8+0.45, 2+0.45], [8-0.45, 2+0.45]]
+      fill: false
+      when: 8 <= a + b and 7 <= a and 8 > a
+    - {kind: text, at: ['2', '9.1'], text: ด, when: 2 > 1 and 2 <= a, strong: true}
+    - {kind: text, at: ['3', '9.1'], text: ด, when: 3 > 1 and 3 <= a, strong: true}
+    - {kind: text, at: ['4', '9.1'], text: ด, when: 4 > 1 and 4 <= a, strong: true}
+    - {kind: text, at: ['5', '9.1'], text: ด, when: 5 > 1 and 5 <= a, strong: true}
+    - {kind: text, at: ['2', '9.1'], text: ข, when: 2 > a and 2 <= a + b, strong: true}
+    - {kind: text, at: ['3', '9.1'], text: ข, when: 3 > a and 3 <= a + b, strong: true}
+    - {kind: text, at: ['4', '9.1'], text: ข, when: 4 > a and 4 <= a + b, strong: true}
+    - {kind: text, at: ['5', '9.1'], text: ข, when: 5 > a and 5 <= a + b, strong: true}
+    - {kind: text, at: ['6', '9.1'], text: ข, when: 6 > a and 6 <= a + b, strong: true}
+    - {kind: text, at: ['7', '9.1'], text: ข, when: 7 > a and 7 <= a + b, strong: true}
+    - {kind: text, at: ['8', '9.1'], text: ข, when: 8 > a and 8 <= a + b, strong: true}
+    - {kind: text, at: ['1', '8'], text: ด, when: 1 <= a, strong: true}
+    - {kind: text, at: ['2', '7'], text: ด, when: 2 <= a, strong: true}
+    - {kind: text, at: ['3', '6'], text: ด, when: 3 <= a, strong: true}
+    - {kind: text, at: ['4', '5'], text: ด, when: 4 <= a, strong: true}
+    - {kind: text, at: ['5', '4'], text: ด, when: 5 <= a, strong: true}
+    - {kind: text, at: ['2', '7'], text: ข, when: 2 > a and 2 < a + b, strong: true}
+    - {kind: text, at: ['3', '6'], text: ข, when: 3 > a and 3 < a + b, strong: true}
+    - {kind: text, at: ['4', '5'], text: ข, when: 4 > a and 4 < a + b, strong: true}
+    - {kind: text, at: ['5', '4'], text: ข, when: 5 > a and 5 < a + b, strong: true}
+    - {kind: text, at: ['6', '3'], text: ข, when: 6 > a and 6 < a + b, strong: true}
+    - {kind: text, at: ['7', '2'], text: ข, when: 7 > a and 7 < a + b, strong: true}
+  messages:
+  - {tone: info, text: '{{same}} จาก {{all}} เป็นสีเดียวกัน ที่เหลือ {{diff}} คือแดงคูณขาว'}
+cases:
+- values: {all: 28, same: 13, diff: 15, p: 0.464}
+- with: {a: 1, b: 1}
+  values: {same: 0}

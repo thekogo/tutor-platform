@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองวัดระยะ: สามเหลี่ยมมุมฉากบนระนาบ'
+description: ระยะระหว่างจุด A กับ B คือด้านตรงข้ามมุมฉากของสามเหลี่ยมที่มีด้านประกอบเป็นผลต่าง x และผลต่าง y พร้อมจุดกึ่งกลาง
+config:
+  inputs:
+  - {id: ax, kind: range, label: 'A: x', min: -8, max: 8, step: 1, default: -2}
+  - {id: ay, kind: range, label: 'A: y', min: -7, max: 7, step: 1, default: 5}
+  - {id: bx, kind: range, label: 'B: x', min: -8, max: 8, step: 1, default: 3}
+  - {id: by, kind: range, label: 'B: y', min: -7, max: 7, step: 1, default: -7}
+  values:
+  - {id: dx, label: ผลต่าง x, formula: abs(bx - ax)}
+  - {id: dy, label: ผลต่าง y, formula: abs(by - ay)}
+  - {id: d, label: ระยะ, formula: sqrt(dx ^ 2 + dy ^ 2), digits: 2}
+  - {id: mx, label: จุดกึ่งกลาง x, formula: (ax + bx) / 2, digits: 1}
+  - {id: my, label: จุดกึ่งกลาง y, formula: (ay + by) / 2, digits: 1}
+  chart:
+    kind: figure
+    label: A, B และจุดกึ่งกลาง M
+    x: [-12, 12]
+    y: [-9, 9]
+    axes: true
+    points: {A: [ax, ay], B: [bx, by], C: [ax, by]}
+    shapes:
+    - {kind: line, at: [A, C], dashed: true, tone: 2}
+    - {kind: line, at: [C, B], dashed: true, tone: 2}
+    - {kind: line, at: [A, B], tone: 1}
+    - {kind: dot, at: A, label: A, side: nw}
+    - {kind: dot, at: B, label: B, side: se}
+    - {kind: dot, at: [mx, my], label: M, tone: 3}
+  messages:
+  - {when: d == 0, tone: info, text: จุดซ้อนกัน ระยะเป็น 0}
+  - {when: abs(d - round(d)) < 0.0001, tone: ok, text: 'ผลต่าง {{dx}} และ {{dy}} ให้ระยะ {{d}} ลงตัวแบบชุดพีทาโกรัส'}
+  - {tone: info, text: 'ผลต่าง {{dx}} และ {{dy}} ให้ระยะ {{d}}'}
+cases:
+- values: {dx: 5, dy: 12, d: 13, mx: 0.5, my: -1}
+  tone: ok
+- with: {ax: 0, ay: 0, bx: 1, by: 1}
+  values: {d: 1.41}
+  tone: info

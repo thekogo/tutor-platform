@@ -1,0 +1,30 @@
+type: calculator
+title: 'ลองแปลโจทย์เป็นเส้น: แจกแล้วเหลือ แจกแล้วขาด'
+description: จำนวนขนมเขียนได้สองแบบตามจำนวนคน แบบแจกน้อยแล้วเหลือ และแจกมากแล้วขาด จุดตัดคือจำนวนคนจริง
+config:
+  inputs:
+  - {id: g1, kind: range, label: แจกคนละ, min: 1, max: 4, step: 1, default: 3, unit: ' ชิ้น'}
+  - {id: l, kind: range, label: เหลือ, min: 0, max: 20, step: 1, default: 8, unit: ' ชิ้น'}
+  - {id: g2, kind: range, label: ถ้าแจกคนละ, min: 5, max: 8, step: 1, default: 5, unit: ' ชิ้น'}
+  - {id: m, kind: range, label: ขาด, min: 1, max: 20, step: 1, default: 12, unit: ' ชิ้น'}
+  values:
+  - {id: n, label: จำนวนคน, formula: (l + m) / (g2 - g1), digits: 1}
+  - {id: w, label: ขนม, formula: g1 * n + l, digits: 1, unit: ' ชิ้น'}
+  chart:
+    kind: line
+    x: {label: จำนวนคน, min: 0, max: 40, whole: true}
+    y: {label: ขนม, unit: ' ชิ้น', min: 0, max: 200}
+    series:
+    - {label: แจกแล้วเหลือ, formula: g1 * x + l}
+    - {label: แจกแล้วขาด, formula: g2 * x - m}
+    marks:
+    - {x: n, y: w, label: ตรงกัน}
+  messages:
+  - {when: abs(n - round(n)) > 0.001, tone: error, text: 'จำนวนคน {{n}} ไม่เป็นจำนวนเต็ม โจทย์จริงจะไม่ให้ตัวเลขชุดนี้'}
+  - {tone: ok, text: 'แจกคนละ {{g1}} เหลือ {{l}} กับแจกคนละ {{g2}} ขาด {{m}} ตรงกันเมื่อมี {{n}} คน'}
+cases:
+- values: {n: 10, w: 38}
+  tone: ok
+- with: {m: 13}
+  values: {n: 10.5}
+  tone: error

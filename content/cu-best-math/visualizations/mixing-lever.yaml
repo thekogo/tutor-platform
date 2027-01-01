@@ -1,0 +1,37 @@
+type: calculator
+title: 'ลองผสมสองขวด: คานงัดความเข้มข้น'
+description: ผสมสารละลายสองความเข้มข้นให้ได้รวม 60 ลิตร ปลายคานคือความเข้มข้นของแต่ละขวด จุดหมุนคือความเข้มข้นที่ได้
+config:
+  inputs:
+  - {id: a, kind: range, label: ขวดแรกเข้มข้น, min: 5, max: 40, step: 5, default: 30, unit: '%'}
+  - {id: b, kind: range, label: ขวดที่สองเข้มข้น, min: 45, max: 90, step: 5, default: 70, unit: '%'}
+  - {id: v, kind: range, label: ใช้ขวดแรก, min: 0, max: 60, step: 0.5, default: 30, unit: ' ลิตร'}
+  values:
+  - {id: v2, label: ใช้ขวดที่สอง, formula: 60 - v, digits: 1, unit: ' ลิตร'}
+  - {id: m, label: ผสมแล้วได้, formula: (a * v + b * v2) / 60, digits: 1, unit: '%'}
+  - {id: g1, label: ห่างขวดแรก, formula: m - a, digits: 1}
+  - {id: g2, label: ห่างขวดที่สอง, formula: b - m, digits: 1}
+  chart:
+    kind: figure
+    label: คานความเข้มข้น 0 ถึง 100%
+    x: [-6, 106]
+    y: [-22, 32]
+    shapes:
+    - {kind: line, at: [['0', '0'], ['100', '0']], dashed: true}
+    - {kind: line, at: [[a, '0'], [b, '0']]}
+    - {kind: polygon, at: [[m, '0'], [m - 5, '-8'], [m + 5, '-8']], tone: 3}
+    - {kind: circle, at: [a, 1.1 * sqrt(v)], r: 1.1 * sqrt(v), fill: true, tone: 1, when: v > 0}
+    - {kind: circle, at: [b, 1.1 * sqrt(v2)], r: 1.1 * sqrt(v2), fill: true, tone: 2, when: v2 > 0}
+    - {kind: text, at: [a, 2.2 * sqrt(v) + 5], text: '{{a}}', strong: true}
+    - {kind: text, at: [b, 2.2 * sqrt(v2) + 5], text: '{{b}}', strong: true}
+    - {kind: text, at: [m, '-15'], text: '{{m}}', strong: true}
+  messages:
+  - {when: v == 0 or v == 60, tone: info, text: ใช้ขวดเดียว ความเข้มข้นจึงเท่ากับขวดนั้น}
+  - {when: abs(m - 45) < 0.001, tone: ok, text: ได้ 45% พอดี}
+  - {tone: info, text: 'ผสมได้ {{m}} อยู่ระหว่าง {{a}} กับ {{b}} เสมอ และเอียงไปหาขวดที่ใช้มากกว่า'}
+cases:
+- values: {m: 50}
+  tone: info
+- with: {v: 37.5}
+  values: {v2: 22.5, m: 45, g1: 15, g2: 25}
+  tone: ok

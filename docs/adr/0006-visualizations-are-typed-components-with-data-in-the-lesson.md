@@ -1,6 +1,6 @@
 # Visualizations are typed components, with their data in the Lesson
 
-Some Concepts are easier to grasp by changing something and watching what happens: how a Gateway routes a request, which route a router picks. We added Visualizations: interactive figures inside a Lesson. The figure is one of a few **generic React components** (Flow Simulator, Annotated Code, Option Switcher, Calculator), and the Lesson supplies its **data** as JSON in a fenced ` ```visualization ` block. A new figure of an existing type is content: it needs no code change or deploy, in any Course.
+Some Concepts are easier to grasp by changing something and watching what happens: how a Gateway routes a request, which route a router picks. We added Visualizations: interactive figures inside a Lesson. The figure is one of a few **generic React components** (Flow Simulator, Annotated Code, Option Switcher, Calculator, Annotated Passage), and the Lesson supplies its **data** as JSON in a fenced ` ```visualization ` block. A new figure of an existing type is content: it needs no code change or deploy, in any Course.
 
 We rejected **self-contained HTML in a sandboxed iframe**. It can express anything, but every figure would be its own small program, with its own look, accessibility and bugs, and nothing could check that it teaches the right thing. We also rejected **one React component per Concept**, which needs a deploy for every figure and makes reuse across Courses an accident.
 

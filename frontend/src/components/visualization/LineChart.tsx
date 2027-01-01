@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { formatNumber, samplesOf, tickLabels, ticksFor } from "./calc-engine";
 import { DataTable, Legend, SERIES } from "./ChartParts";
 import { evaluate, type Scope } from "./expr";
 import type { LineChart as Config } from "./schema";
+import { useWidth } from "./useWidth";
 
 const HEIGHT = 260;
 const LABEL_ROW = 16;
@@ -197,18 +198,4 @@ function pathOf(ys: number[], xs: number[], px: (x: number) => number, py: (y: n
       return point;
     })
     .join("");
-}
-
-/** The element's width, so that text keeps its size on every screen. */
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(600);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const seen = new ResizeObserver(([e]) => setWidth(Math.max(Math.round(e.contentRect.width), 200)));
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, []);
-  return [ref, width] as const;
 }
