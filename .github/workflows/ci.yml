@@ -206,6 +206,10 @@ jobs:
       - name: Install PyYAML
         run: python -m pip install --disable-pip-version-check pyyaml
 
+      # The frontend tests check what a Visualization says; this checks that the loader can read it.
+      - name: Check that Lessons and their Visualizations load
+        run: python scripts/lesson_load.py content/*/lessons/*.md
+
       - name: Validate graphs and check rendered markdown is current
         run: |
           for yaml in content/*/graph.yaml; do

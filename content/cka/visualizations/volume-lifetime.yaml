@@ -1,0 +1,54 @@
+type: flow-simulator
+title: "Try it: is the file still there?"
+description: >-
+  A container writes a file. Choose where (the container's own filesystem, emptyDir, hostPath, or a PersistentVolumeClaim on
+  network storage) and what happens next (the container restarts, the Pod is recreated on the same node, or on another
+  node), to see whether the file survives.
+config:
+  inputs:
+    - {id: where, kind: select, label: The file is written to, options: [the container itself, emptyDir, hostPath, PVC on network storage], default: emptyDir}
+    - {id: event, kind: select, label: What happens next, options: [the container restarts, "the Pod is recreated, same node", "the Pod is recreated, other node"]}
+  rows:
+    - [{id: app, label: Container, note: writes a file}]
+    - - {id: fs, label: Own files, note: gone with the container}
+      - {id: empty, label: emptyDir, note: gone with the Pod}
+      - {id: host, label: hostPath, note: stays on its node}
+      - {id: pvc, label: PV, note: outside the node}
+    - [{id: new, label: Container after the event, note: looks for the file}]
+  edges: [[app, fs], [app, empty], [app, host], [app, pvc], [fs, new], [empty, new], [host, new], [pvc, new]]
+  rules:
+    - when: {where: the container itself}
+      go: [fs]
+      steps: [{problem: true, text: "A restart is a new container from the same image. Everything written outside a volume is gone."}]
+      result: {status: Lost, tone: error, at: fs, summary: "The Pod's name and IP can be the same, and the file is still gone."}
+    - when: {where: emptyDir}
+      go: [empty]
+    - when: {where: emptyDir, event: the container restarts}
+      go: [new]
+      steps: ["The `emptyDir` belongs to the Pod, and the Pod is still the same one."]
+      result: {status: Still there, tone: ok, summary: "Good enough for a cache, not for data you need."}
+    - when: {where: emptyDir}
+      steps: [{problem: true, text: "The old Pod was deleted, and its `emptyDir` with it. The new Pod starts with an empty one."}]
+      result: {status: Lost, tone: error, at: empty, summary: "This is why `kubectl drain` asks for `--delete-emptydir-data`."}
+    - when: {where: hostPath}
+      go: [host]
+    - when: {where: hostPath, event: "the Pod is recreated, other node"}
+      steps: [{problem: true, text: "The file is on the old node's disk. The new Pod looks at the same path on another node."}]
+      result: {status: Not on this node, tone: error, at: host, summary: "Not deleted, but out of reach. It looks like lost data until the Pod happens to return."}
+    - when: {where: hostPath}
+      go: [new]
+      steps: ["The file is on the node's own disk, and the Pod is still on that node."]
+      result: {status: Still there, tone: info, summary: "Only because the Pod came back to the same node."}
+    - go: [pvc]
+    - when: {event: "the Pod is recreated, other node"}
+      steps: ["The storage is detached from the old node and attached to the new one."]
+    - go: [new]
+      steps: ["The PVC does not belong to the Pod. The new container mounts the same claim."]
+      result: {status: Still there, tone: ok, summary: "The data lives as long as the claim. What happens after that is up to the reclaim policy."}
+cases:
+  - {with: {where: the container itself}, status: Lost}
+  - {with: {}, status: Still there}
+  - {with: {event: "the Pod is recreated, same node"}, status: Lost, at: empty}
+  - {with: {where: hostPath, event: "the Pod is recreated, same node"}, status: Still there}
+  - {with: {where: hostPath, event: "the Pod is recreated, other node"}, status: Not on this node, at: host}
+  - {with: {where: PVC on network storage, event: "the Pod is recreated, other node"}, status: Still there, reaches: new}

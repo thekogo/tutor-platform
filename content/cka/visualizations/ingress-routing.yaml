@@ -1,0 +1,71 @@
+type: flow-simulator
+title: "Try it: which Service does the Ingress pick?"
+description: >-
+  An Ingress for shop.example.com with the paths / (Prefix) to Service web and /api to Service api. Change the host, the
+  request path and the pathType of /api (Prefix or Exact), or remove the controller, use a wrong class, or leave api
+  without ready Pods, to see which Service answers or which error comes back.
+config:
+  inputs:
+    - {id: host, kind: select, label: Host, options: [shop.example.com, blog.example.com]}
+    - {id: path, kind: select, label: Request path, options: [/, /api, /api/v1, /apis], default: /api/v1}
+    - {id: type, kind: select, label: "`pathType` of `/api`", options: [Prefix, Exact]}
+    - {id: none, kind: toggle, group: Break it, label: No Ingress controller is installed}
+    - {id: class, kind: toggle, group: Break it, label: "`ingressClassName` names a class that does not exist"}
+    - {id: down, kind: toggle, group: Break it, label: "No Pod of `api` is ready"}
+  rows:
+    - [{id: client, label: Client}]
+    - [{id: ctrl, label: Ingress controller, note: the actual proxy}]
+    - [{id: ing, label: Ingress web, note: shop.example.com}]
+    - [{id: web, label: Service web, note: "`/` Prefix"}, {id: api, label: Service api, note: "`/api`"}]
+  edges:
+    - {from: client, to: ctrl, brokenWhen: {none: true}}
+    - {from: ctrl, to: ing, brokenWhen: {class: true}}
+    - [ing, web]
+    - [ing, api]
+  rules:
+    - when: {none: true}
+      steps: [{problem: true, text: "An Ingress is only a set of rules. Without a controller, no process listens for the request."}]
+      result: {status: No connection, tone: error, at: ctrl, summary: "The Ingress is accepted by the API server all the same. Its ADDRESS stays empty."}
+    - go: [ctrl]
+    - when: {class: true}
+      steps: [{problem: true, text: "The controller only reads Ingresses of its own class, so it ignores this one."}]
+      result: {status: 404, tone: error, at: ing, summary: "The controller answers, but it does not know the host. Check `k get ingressclass`."}
+    - when: {host: blog.example.com}
+      steps: [{problem: true, text: "No Ingress has a rule for `{{host}}`."}]
+      result: {status: 404, tone: error, at: ctrl, summary: "The same answer you get when you curl the IP without `-H 'Host: shop.example.com'`."}
+    - go: [ing]
+      steps: ["The host matches. Now the path is compared with `/` and `/api`."]
+    - when: {path: /}
+      go: [web]
+      steps: ["Only `/` matches."]
+      result: {status: 200, tone: ok, summary: Answered by `web`.}
+    - when: {path: /apis}
+      go: [web]
+      steps: ["`/api` does not match `/apis`, not even as a Prefix: whole path elements are compared, not letters. `/` matches."]
+      result: {status: 200, tone: ok, summary: Answered by `web`.}
+    - when: {path: /api/v1, type: Exact}
+      go: [web]
+      steps: ["Exact `/api` matches only `/api` itself. `/` is a Prefix and matches everything, so it takes the request."]
+      result: {status: 200, tone: info, summary: "Answered by `web`, without any error. An easy mistake to miss."}
+    - when: {path: /api, type: Exact}
+      steps: ["`/` and `/api` both match. The Exact path wins."]
+    - when: {type: Prefix}
+      steps: ["`/` and `/api` both match. The longer path wins."]
+    - when: {down: true}
+      steps: [{problem: true, text: "Service `api` has no ready endpoints."}]
+      result: {status: 503, tone: error, at: api, summary: "The rules are right. Look at the Service and its Pods."}
+    - go: [api]
+      result: {status: 200, tone: ok, summary: Answered by `api`.}
+cases:
+  - {with: {}, status: 200, reaches: api}
+  - {with: {path: /}, status: 200, reaches: web}
+  - {with: {path: /api}, status: 200, reaches: api}
+  - {with: {path: /apis}, status: 200, reaches: web}
+  - {with: {type: Exact}, status: 200, reaches: web}
+  - {with: {type: Exact, path: /api}, status: 200, reaches: api}
+  - {with: {type: Exact, path: /apis}, status: 200, reaches: web}
+  - {with: {host: blog.example.com}, status: 404}
+  - {with: {class: true}, status: 404, at: ing}
+  - {with: {none: true}, status: No connection}
+  - {with: {down: true}, status: 503, at: api}
+  - {with: {down: true, type: Exact}, status: 200, reaches: web}

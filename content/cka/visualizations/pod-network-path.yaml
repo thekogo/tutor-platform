@@ -1,0 +1,45 @@
+type: flow-simulator
+title: "Try it: how a packet gets to another Pod"
+description: >-
+  A container in Pod a on node w1 connects to a container in the same Pod, to Pod b on the same node, or to Pod c on node
+  w2. Break the network between the nodes to see which connections still work. It shows why "works on the same node, not
+  across nodes" points to the CNI or the network between nodes. The diagram assumes a bridge and an overlay; some CNIs
+  route or use eBPF instead.
+config:
+  inputs:
+    - {id: to, kind: select, label: Connect to, options: [localhost in the same Pod, "Pod b, same node", "Pod c, other node"]}
+    - {id: cut, kind: toggle, group: Break it, label: "A firewall blocks the overlay between the nodes (for example UDP 4789 or 8472)"}
+  rows:
+    - [{id: a, label: Pod a, note: "w1, 10.244.1.5"}]
+    - [{id: side, label: Second container, note: "in Pod a, same IP"}, {id: br, label: Network of w1, note: "veth pairs, 10.244.1.0/24"}]
+    - [{id: b, label: Pod b, note: "w1, 10.244.1.6"}, {id: net, label: Network of w2, note: "10.244.2.0/24"}]
+    - [{id: c, label: Pod c, note: "w2, 10.244.2.7"}]
+  edges:
+    - [a, side]
+    - [a, br]
+    - [br, b]
+    - {from: br, to: net, brokenWhen: {cut: true}}
+    - [net, c]
+  rules:
+    - when: {to: localhost in the same Pod}
+      go: [side]
+      steps: ["Both containers share one network namespace, so they share the IP and the ports.", "The packet never leaves the Pod. No CNI is involved."]
+      result: {status: Connected, tone: ok, summary: "It also means that two containers in one Pod cannot both listen on port 80."}
+    - go: [br]
+      steps: ["The packet leaves Pod a through its `eth0`, which is one end of a veth pair. The other end is on the node."]
+    - when: {to: "Pod b, same node"}
+      go: [b]
+      steps: ["`10.244.1.6` is in the slice of Pod IPs that belongs to `w1`, so the packet stays on the node."]
+      result: {status: Connected, tone: ok, summary: "Pod b sees the real IP of Pod a, `10.244.1.5`. No NAT."}
+    - steps: ["`10.244.2.7` belongs to the slice of `w2`. The CNI wraps the packet in one from node to node."]
+    - when: {cut: true}
+      steps: [{problem: true, text: "The wrapped packet never arrives at `w2`."}]
+      result: {status: Timeout, tone: error, at: net, summary: "Pods on one node reach each other, but not across nodes. Suspect the CNI or a firewall, not the Pods."}
+    - go: [net, c]
+      steps: ["`w2` unwraps the packet and hands it to Pod c."]
+      result: {status: Connected, tone: ok, summary: "Pod c still sees `10.244.1.5`. To the Pods, the cluster looks like one flat network."}
+cases:
+  - {with: {cut: true}, status: Connected, reaches: side}
+  - {with: {to: "Pod b, same node", cut: true}, status: Connected, reaches: b}
+  - {with: {to: "Pod c, other node"}, status: Connected, reaches: c}
+  - {with: {to: "Pod c, other node", cut: true}, status: Timeout, at: net}

@@ -1,0 +1,62 @@
+type: flow-simulator
+title: "Try it: does the container see the new value?"
+description: >-
+  A Pod reads MODE from a ConfigMap as an environment variable, as a mounted file, or as a file mounted with subPath. The
+  value is then changed from old to new. See whether the running container gets the new value, what a Pod restart changes,
+  and what happens when the ConfigMap is immutable or does not exist.
+config:
+  inputs:
+    - {id: how, kind: select, label: How the Pod uses it, options: [environment variable, volume, volume with subPath]}
+    - {id: restart, kind: toggle, label: The Pod is recreated after the change}
+    - {id: immutable, kind: toggle, label: "The ConfigMap has `immutable: true`"}
+    - {id: missing, kind: toggle, group: Break it, label: The ConfigMap does not exist}
+  rows:
+    - [{id: edit, label: k edit cm app, note: "MODE: old → new"}]
+    - [{id: cm, label: ConfigMap app, note: in the API}]
+    - [{id: kubelet, label: kubelet, note: on the Pod's node}]
+    - [{id: env, label: Environment, note: set at start}, {id: vol, label: Mounted folder, note: kept in sync}, {id: sub, label: subPath file, note: fixed at start}]
+  edges:
+    - {from: edit, to: cm, brokenWhen: {immutable: true}}
+    - {from: cm, to: kubelet, brokenWhen: {missing: true}}
+    - [kubelet, env]
+    - [kubelet, vol]
+    - [kubelet, sub]
+  rules:
+    - when: {missing: true, how: environment variable}
+      steps: [{problem: true, text: "The container's environment cannot be built, so the container is not created."}]
+      result: {status: CreateContainerConfigError, tone: error, at: cm, summary: "`k describe pod` says which ConfigMap is not found. Create it and the Pod starts by itself."}
+    - when: {missing: true}
+      steps: [{problem: true, text: "The volume cannot be mounted, and containers only start after their volumes."}]
+      result: {status: ContainerCreating, tone: error, at: cm, summary: "The same mistake as with an environment variable, but a different status. The event is `FailedMount`."}
+    - when: {immutable: true}
+      steps: [{problem: true, text: "The API server refuses the change: the field is immutable when `immutable` is set."}]
+      result: {status: Change refused, tone: error, at: cm, summary: "Make a new ConfigMap with another name and point the Pod to it, or delete and recreate this one."}
+    - go: [cm, kubelet]
+      steps: ["The ConfigMap now says `new`."]
+    - when: {restart: true}
+      steps: ["The Pod is recreated, and the new one reads the ConfigMap as it is now."]
+    - when: {how: environment variable}
+      go: [env]
+    - when: {how: volume}
+      go: [vol]
+    - when: {how: volume with subPath}
+      go: [sub]
+    - when: {restart: true}
+      result: {status: new, tone: ok, summary: "A new Pod works for all three ways. For a Deployment: `k rollout restart deploy/<name>`."}
+    - when: {how: environment variable}
+      steps: ["Environment variables are set when the process starts. Nothing can change them afterwards."]
+      result: {status: old, tone: error, at: env, summary: "The running container never sees the change."}
+    - when: {how: volume}
+      steps: ["The kubelet updates the files in the volume, after up to about a minute."]
+      result: {status: new, tone: ok, summary: "The file changes. The app still has to read it again: many programs only do that at start or on a signal."}
+    - steps: ["With `subPath`, one file is mounted on its own, and the kubelet does not update it."]
+      result: {status: old, tone: error, at: sub, summary: "It looks like a normal volume in the YAML. Mount the whole folder if you need updates."}
+cases:
+  - {with: {}, status: old, at: env}
+  - {with: {how: volume}, status: new, reaches: vol}
+  - {with: {how: volume with subPath}, status: old, at: sub}
+  - {with: {restart: true}, status: new, reaches: env}
+  - {with: {how: volume with subPath, restart: true}, status: new}
+  - {with: {immutable: true, how: volume}, status: Change refused, at: cm}
+  - {with: {missing: true}, status: CreateContainerConfigError}
+  - {with: {missing: true, how: volume}, status: ContainerCreating}

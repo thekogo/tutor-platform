@@ -1,0 +1,72 @@
+type: flow-simulator
+title: "Try it: maxSurge and maxUnavailable, step by step"
+description: >-
+  A Deployment with 4 replicas gets a new image. Choose the strategy (default 25%/25%, one extra Pod, no extra Pod, or
+  Recreate) and whether the new image works, to see how many old and new Pods exist at each step, how many stay available,
+  and where the rollout gets stuck when the image is broken. The steps assume that new Pods become Ready together.
+config:
+  inputs:
+    - id: strategy
+      kind: select
+      label: Strategy
+      options: ["default (25% / 25%)", "maxSurge 1, maxUnavailable 0", "maxSurge 0, maxUnavailable 1", Recreate]
+    - {id: bad, kind: toggle, group: Break it, label: The new image cannot be pulled}
+  rows:
+    - [{id: deploy, label: Deployment web, note: "replicas: 4, new image"}]
+    - [{id: old, label: Old ReplicaSet, note: scales down}]
+    - [{id: new, label: New ReplicaSet, note: scales up}]
+    - [{id: done, label: 4 new Pods, note: old ReplicaSet kept at 0}]
+  edges: [[deploy, old], [old, new], [deploy, new], [new, done]]
+  rules:
+    - when: {strategy: "default (25% / 25%)"}
+      go: [old, new]
+      steps:
+        - "25% of 4 is 1 for both: at most 5 Pods in total, and at least 3 available."
+        - "One old Pod is removed and two new ones start: 3 old, 2 new."
+    - when: {strategy: "default (25% / 25%)", bad: true}
+      steps: [{problem: true, text: "The 2 new Pods stay in `ImagePullBackOff`. Removing another old Pod would leave fewer than 3 available."}]
+      result: {status: Stuck at 3 available, tone: error, at: new, summary: "Users still get answers from 3 old Pods. Nothing is rolled back by itself: run `k rollout undo deploy/web`."}
+    - when: {strategy: "default (25% / 25%)"}
+      go: [done]
+      steps: ["When the 2 new Pods are Ready: 1 old, 4 new.", "When all new Pods are Ready: 0 old, 4 new."]
+      result: {status: Never below 3, tone: ok, summary: "A good compromise: quick, with one extra Pod and one missing at most."}
+
+    - when: {strategy: "maxSurge 1, maxUnavailable 0"}
+      go: [new]
+      steps: ["At most 5 Pods in total, and 4 must always be available. So a new Pod has to start first: 4 old, 1 new."]
+    - when: {strategy: "maxSurge 1, maxUnavailable 0", bad: true}
+      steps: [{problem: true, text: "The new Pod never becomes Ready, so no old Pod may go."}]
+      result: {status: Stuck at 4 available, tone: error, at: new, summary: "The safest way to fail: full capacity stays up. Run `k rollout undo deploy/web`."}
+    - when: {strategy: "maxSurge 1, maxUnavailable 0"}
+      go: [done]
+      steps: ["Each time a new Pod is Ready, one old Pod goes: 3 old and 2 new, then 2 and 3, then 1 and 4, then 0 and 4."]
+      result: {status: Never below 4, tone: ok, summary: "No lost capacity, but the cluster needs room for one extra Pod."}
+
+    - when: {strategy: "maxSurge 0, maxUnavailable 1"}
+      go: [old, new]
+      steps: ["At most 4 Pods in total, so an old Pod has to go first: 3 old, 1 new."]
+    - when: {strategy: "maxSurge 0, maxUnavailable 1", bad: true}
+      steps: [{problem: true, text: "The new Pod never becomes Ready, and one Pod missing is already the limit."}]
+      result: {status: Stuck at 3 available, tone: error, at: new, summary: "Users still get answers from 3 old Pods. Run `k rollout undo deploy/web`."}
+    - when: {strategy: "maxSurge 0, maxUnavailable 1"}
+      go: [done]
+      steps: ["Each time the new Pod is Ready, the next one is swapped: 2 old and 2 new, then 1 and 3, then 0 and 4."]
+      result: {status: Never below 3, tone: ok, summary: "No extra Pod at any time. For clusters, or quotas, without spare room."}
+
+    - go: [old, new]
+      steps: ["All 4 old Pods are stopped first. Only then do the new ones start."]
+    - when: {bad: true}
+      steps: [{problem: true, text: "The new Pods never start, and the old ones are already gone."}]
+      result: {status: 0 available, tone: error, at: new, summary: "A full outage until you run `k rollout undo deploy/web`."}
+    - go: [done]
+      steps: ["0 old, 4 new."]
+      result: {status: Down for a while, tone: info, summary: "For apps where the old and the new version must never run at the same time."}
+cases:
+  - {with: {}, status: Never below 3, reaches: done}
+  - {with: {bad: true}, status: Stuck at 3 available, at: new}
+  - {with: {strategy: "maxSurge 1, maxUnavailable 0"}, status: Never below 4}
+  - {with: {strategy: "maxSurge 1, maxUnavailable 0", bad: true}, status: Stuck at 4 available}
+  - {with: {strategy: "maxSurge 0, maxUnavailable 1"}, status: Never below 3}
+  - {with: {strategy: "maxSurge 0, maxUnavailable 1", bad: true}, status: Stuck at 3 available}
+  - {with: {strategy: Recreate}, status: Down for a while}
+  - {with: {strategy: Recreate, bad: true}, status: 0 available}

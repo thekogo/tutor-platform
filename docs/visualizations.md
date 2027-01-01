@@ -10,7 +10,7 @@ Use one where changing something and seeing the effect teaches more than a parag
    ```
    {{visualization: <slug>}}
    ```
-3. Check it: `cd frontend && pnpm vitest run content.test`. CI runs the same check.
+3. Check it: `cd frontend && pnpm vitest run content.test`, and `python3 scripts/lesson_load.py <lesson>` to see that the loader reads it too. CI runs both.
 4. Load the Lesson. Both loaders replace the marker with the figure:
    - Lessons in git (`content/<course>/lessons/<concept>.md`): `python3 scripts/lesson_load.py <file> --write`
    - Topic JSON files: `scripts/content_load.py`
@@ -31,7 +31,8 @@ config: ...                 # depends on the type
 - The `description` is shown above the figure and is **all that the Tutor Chat and Question Generation see**. Say what can be changed and what it shows, in words that make sense to both.
 - Write in the Lesson's language. Buttons such as "ส่ง" and "รีเซ็ต" come with the component.
 - Text may contain `` `code` ``; other Markdown is not interpreted.
-- Quote text that contains `: `, `, ` inside `{ }`, `#`, or starts with a backtick.
+- Quote text that contains `: `, `, ` inside `{ }`, `#`, `?`, or starts with a backtick.
+- The `description` is plain text: no backticks.
 - Unknown keys are errors. The full shape is in `frontend/src/components/visualization/schema.ts`.
 
 ## `flow-simulator`
@@ -63,6 +64,7 @@ rules:
 
 - `when`: all inputs listed must pass. A value, a list (any of), `{not: value or list}`, or `{min, max}` for a range.
 - `result`: `status` (large), `summary`, `tone` (`ok`, `info`, `error`), and `at` for the node to mark as the problem.
+- A rule with a `result` ends every run that reaches it. Put the special cases first, or list in `when` exactly which values it is for.
 - `split` instead of `result`: weighted outcomes, each with `weight`, `label` and `result`. A weight is a number, `{input: id}`, or `{input: id, outOf: 100}` for what is left of 100. This adds the "send 100" button.
 - `{{input-id}}` in a step or summary becomes that input's value.
 

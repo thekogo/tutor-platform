@@ -1,0 +1,53 @@
+type: flow-simulator
+title: "Try it: which probe failed, and what happens?"
+description: >-
+  One container with a startup, a liveness and a readiness probe. Let each probe pass or fail to see whether the container
+  is restarted, taken out of the Service, or left alone. It shows that the startup probe holds back the other two, and that
+  a readiness failure never restarts anything.
+config:
+  inputs:
+    - {id: startup, kind: select, label: startupProbe, options: [not set, passes, keeps failing], default: passes}
+    - {id: live, kind: select, label: livenessProbe, options: [passes, keeps failing]}
+    - {id: ready, kind: select, label: readinessProbe, options: [passes, keeps failing]}
+  rows:
+    - [{id: start, label: Container started}]
+    - [{id: startup, label: startupProbe, note: only at the start}]
+    - [{id: both, label: liveness + readiness, note: run side by side}]
+    - [{id: restart, label: kubelet restarts it, note: "RESTARTS + 1"}, {id: out, label: Out of the Service, note: "READY 0/1"}, {id: traffic, label: Gets traffic, note: "READY 1/1"}]
+  edges: [[start, startup], [startup, restart], [startup, both], [start, both], [both, restart], [both, out], [both, traffic]]
+  rules:
+    - when: {startup: not set}
+      go: [both]
+      steps: ["Without a startup probe, liveness starts counting right away. A slow app can be killed before it is up."]
+    - when: {startup: [passes, keeps failing]}
+      go: [startup]
+      steps: ["The startup probe runs alone. Liveness and readiness wait, so their result does not matter yet."]
+    - when: {startup: keeps failing}
+      go: [restart]
+      steps: [{problem: true, text: "It failed `failureThreshold` times in a row."}]
+      result: {status: Restarted, tone: error, at: startup, summary: "The app had `failureThreshold × periodSeconds` to start and was not ready in time. Meanwhile the Pod is `0/1`."}
+    - when: {startup: passes}
+      go: [both]
+      steps: ["It passes once and never runs again. Liveness and readiness take over."]
+    - when: {live: keeps failing, ready: keeps failing}
+      steps: [{problem: true, text: "Readiness takes the Pod out of the Service. Liveness gets the container restarted."}]
+    - when: {live: keeps failing, ready: passes}
+      steps: [{problem: true, text: "Readiness is happy, but liveness failed `failureThreshold` times in a row."}]
+    - when: {live: keeps failing}
+      go: [restart]
+      result: {status: Restarted, tone: error, at: both, summary: "If this goes on, the Pod ends up in `CrashLoopBackOff`. The Pod itself, its name and its IP stay the same."}
+    - when: {ready: keeps failing}
+      go: [out]
+      steps: [{problem: true, text: "The Pod is not Ready, so its endpoint gets no traffic. Nobody restarts it."}]
+      result: {status: Running but 0/1, tone: info, at: out, summary: "It stays like this until the probe passes, for hours if need be. Right when the app waits for a database."}
+    - go: [traffic]
+      steps: ["Both pass."]
+      result: {status: Running 1/1, tone: ok, summary: The Service sends requests to this Pod.}
+cases:
+  - {with: {}, status: Running 1/1, reaches: traffic}
+  - {with: {startup: keeps failing}, status: Restarted, at: startup}
+  - {with: {startup: keeps failing, live: keeps failing}, status: Restarted, at: startup}
+  - {with: {live: keeps failing}, status: Restarted, reaches: restart}
+  - {with: {ready: keeps failing}, status: Running but 0/1, reaches: out}
+  - {with: {live: keeps failing, ready: keeps failing}, status: Restarted, reaches: restart}
+  - {with: {startup: not set}, status: Running 1/1}

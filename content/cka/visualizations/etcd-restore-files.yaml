@@ -1,0 +1,70 @@
+type: annotated-code
+title: "How the etcd manifest gives you every path"
+description: >-
+  Shows the parts of /etc/kubernetes/manifests/etcd.yaml next to the etcdctl backup command and the change after a restore:
+  which manifest flag becomes which etcdctl flag, and why only the hostPath changes, not --data-dir.
+config:
+  tabs:
+    - label: etcd.yaml
+      language: yaml
+      blocks:
+        - code: |
+            spec:
+              containers:
+              - name: etcd
+                command:
+                - etcd
+        - {code: "    - --listen-client-urls=https://127.0.0.1:2379,https://192.168.56.10:2379", note: "Becomes `--endpoints`. Port 2380 is for the other etcd members.", highlight: true}
+        - {code: "    - --trusted-ca-file=/etc/kubernetes/pki/etcd/ca.crt", note: "Becomes `--cacert`.", highlight: true}
+        - {code: "    - --cert-file=/etc/kubernetes/pki/etcd/server.crt", note: "Becomes `--cert`. Not `--peer-cert-file`, which looks almost the same.", highlight: true}
+        - {code: "    - --key-file=/etc/kubernetes/pki/etcd/server.key", note: "Becomes `--key`.", highlight: true}
+        - {code: "    - --data-dir=/var/lib/etcd", note: A path inside the container. It stays as it is.}
+        - code: |2
+                volumeMounts:
+                - name: etcd-data
+                  mountPath: /var/lib/etcd
+          note: The path inside the container again.
+        - code: |2
+              volumes:
+              - name: etcd-data
+                hostPath:
+                  path: /var/lib/etcd
+                  type: DirectoryOrCreate
+          note: The path on the node. This is where the files really are, and the line to change after a restore.
+          highlight: true
+    - label: 1. Backup
+      language: bash
+      blocks:
+        - {code: "sudo etcdctl snapshot save /opt/backup/etcd-snap.db \\", note: "Talks to the running etcd, so it needs the address and the certificates. `sudo` because only root can read the key."}
+        - {code: "  --endpoints=https://127.0.0.1:2379 \\", note: "From `--listen-client-urls`."}
+        - {code: "  --cacert=/etc/kubernetes/pki/etcd/ca.crt \\", note: "From `--trusted-ca-file`."}
+        - {code: "  --cert=/etc/kubernetes/pki/etcd/server.crt \\", note: "From `--cert-file`."}
+        - {code: "  --key=/etc/kubernetes/pki/etcd/server.key", note: "From `--key-file`."}
+    - label: 2. Restore
+      language: bash
+      blocks:
+        - {code: "sudo etcdutl snapshot restore /opt/backup/etcd-snap.db \\", note: "Only reads and writes files, so no address and no certificates."}
+        - {code: "  --data-dir /var/lib/etcd-restore", note: A new directory on the node. etcd does not use it yet., highlight: true}
+    - label: 3. etcd.yaml after
+      language: yaml
+      blocks:
+        - code: |
+            spec:
+              containers:
+              - name: etcd
+                command:
+                - etcd
+        - {code: "    - --data-dir=/var/lib/etcd", note: "Unchanged. Change this one and not the volume, and etcd looks for a directory that is not mounted."}
+        - code: |2
+                volumeMounts:
+                - name: etcd-data
+                  mountPath: /var/lib/etcd
+          note: Unchanged.
+        - code: |2
+              volumes:
+              - name: etcd-data
+                hostPath:
+                  path: /var/lib/etcd-restore
+                  type: DirectoryOrCreate
+          note: "The only change: the same path in the container now shows the restored directory. A typo here gives you an empty cluster, because `DirectoryOrCreate` creates it without an error."
+          highlight: true

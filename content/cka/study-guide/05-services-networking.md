@@ -109,7 +109,7 @@ spec:
 1. Create Deployment `web` (nginx, 3 replicas). Expose it as ClusterIP on port 80 and curl it from a temp Pod several times.
 2. Create a NodePort 30080 Service. On kind with the port mapping from lab setup, `curl localhost:30080` from your host.
 3. Break the selector (`k edit svc web` → `app: wrong`). Check the empty EndpointSlice and the failing curl. Fix it.
-4. Use a wrong `targetPort` (8080 for nginx). Endpoints exist but curl fails with "connection refused". Remember this difference from step 3.
+4. Use a wrong `targetPort` (8080 for nginx). curl says "connection refused", and with kube-proxy it said the same in step 3. The difference is that the endpoints exist now, so always look at them.
 5. Create a selector-less Service plus a manual EndpointSlice pointing at an IP outside the cluster.
 6. Create a headless Service and run `nslookup` from busybox to see one A record per Pod.
 

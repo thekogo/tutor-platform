@@ -1,0 +1,68 @@
+# resolv.conf and which names resolve were read from a v1.37 cluster (Pod in `dev`, Service `api` in `dev`, `web` in `prod`).
+type: flow-simulator
+title: "Try it: how a Pod turns a name into an IP"
+description: >-
+  A Pod in namespace dev looks up a name. There is a Service api in dev and a Service web in prod. Choose the name to see
+  which search domains from resolv.conf are tried, in order, and which one answers. Because of ndots:5, names with fewer
+  than five dots go through the search list first. CoreDNS can also be turned off.
+config:
+  inputs:
+    - {id: name, kind: select, label: "Name (from a Pod in `dev`)", options: [api, web, web.prod, web.prod.svc.cluster.local, web.prod.svc.cluster.local., example.com]}
+    - {id: down, kind: toggle, group: Break it, label: CoreDNS is scaled to 0}
+  rows:
+    - [{id: pod, label: Pod, note: "ns: dev"}]
+    - [{id: resolv, label: resolv.conf, note: "`ndots:5`, 3 search domains"}]
+    - [{id: dns, label: CoreDNS, note: Service kube-dns}]
+    - [{id: svc, label: cluster.local, note: Services}, {id: up, label: Upstream DNS, note: "`forward`"}]
+  edges:
+    - [pod, resolv]
+    - {from: resolv, to: dns, brokenWhen: {down: true}}
+    - [dns, svc]
+    - [dns, up]
+  rules:
+    - go: [resolv]
+    - when: {name: web.prod.svc.cluster.local.}
+      steps: ["The dot at the end means the name is complete, so the search list is not used."]
+    - when: {name: {not: web.prod.svc.cluster.local.}}
+      steps: ["`{{name}}` has fewer than 5 dots, so the search domains are tried first: `dev.svc.cluster.local`, `svc.cluster.local`, `cluster.local`."]
+    - when: {down: true}
+      steps: [{problem: true, text: "Service `kube-dns` has no Pod behind it, so nobody answers."}]
+      result: {status: Lookup fails, tone: error, at: dns, summary: "Every name fails, also outside names. Connecting to an IP still works, which is how you tell DNS from a network problem."}
+    - go: [dns]
+    - when: {name: api}
+      go: [svc]
+      steps: ["`api.dev.svc.cluster.local` exists. Found on the first try."]
+      result: {status: Found, tone: ok, summary: "A short name works for a Service in the Pod's own namespace."}
+    - when: {name: web}
+      go: [svc]
+      steps:
+        - "`web.dev.svc.cluster.local`, `web.svc.cluster.local` and `web.cluster.local` do not exist."
+        - {problem: true, text: "`web` on its own does not exist either."}
+      result: {status: NXDOMAIN, tone: error, at: svc, summary: "`web` is in `prod`. From `dev`, write `web.prod`."}
+    - when: {name: web.prod}
+      go: [svc]
+      steps: ["`web.prod.dev.svc.cluster.local` does not exist.", "`web.prod.svc.cluster.local` exists. Found on the second try."]
+      result: {status: Found, tone: ok, summary: "`<service>.<namespace>` works from every namespace."}
+    - when: {name: web.prod.svc.cluster.local}
+      go: [svc]
+      steps:
+        - "It looks complete, but it has only 4 dots. The three search domains are tried first, and all three fail."
+        - "Then the name is tried as it is, and it exists. Found on the fourth try."
+      result: {status: Found, tone: ok, summary: "It works, with three wasted lookups. A dot at the end avoids them."}
+    - when: {name: web.prod.svc.cluster.local.}
+      go: [svc]
+      steps: ["`web.prod.svc.cluster.local` exists. Found on the first try."]
+      result: {status: Found, tone: ok, summary: "One lookup, from any namespace."}
+    - go: [up]
+      steps:
+        - "The three search domains fail: `example.com.dev.svc.cluster.local` and so on."
+        - "Then `example.com` is tried as it is. It is not in `cluster.local`, so CoreDNS forwards it to the node's DNS."
+      result: {status: Found, tone: ok, summary: "`forward . /etc/resolv.conf` in the Corefile makes outside names work."}
+cases:
+  - {with: {}, status: Found, reaches: svc}
+  - {with: {name: web}, status: NXDOMAIN}
+  - {with: {name: web.prod}, status: Found, reaches: svc}
+  - {with: {name: web.prod.svc.cluster.local}, status: Found, reaches: svc}
+  - {with: {name: web.prod.svc.cluster.local.}, status: Found, reaches: svc}
+  - {with: {name: example.com}, status: Found, reaches: up}
+  - {with: {name: example.com, down: true}, status: Lookup fails, at: dns}

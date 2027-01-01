@@ -1,0 +1,62 @@
+# Used in two Lessons: k8s-architecture and troubleshoot-control-plane.
+type: flow-simulator
+title: "Try it: stop one component and see how far a Deployment gets"
+description: >-
+  Follows kubectl create deployment web from kubectl to a running container: API server, etcd, controller manager,
+  scheduler, kubelet and container runtime. Stop one component to see where the chain ends and what kubectl shows then.
+  The order is the order of work; the components never talk to each other, only to the API server.
+config:
+  inputs:
+    - id: broken
+      kind: select
+      label: Stopped component
+      options: [none, kube-apiserver, etcd, kube-controller-manager, kube-scheduler, kubelet on the node, containerd on the node]
+  rows:
+    - [{id: kubectl, label: kubectl create deploy web}]
+    - [{id: api, label: kube-apiserver, note: checks the request}]
+    - [{id: etcd, label: etcd, note: stores the Deployment}]
+    - [{id: cm, label: kube-controller-manager, note: creates ReplicaSet and Pod}]
+    - [{id: sched, label: kube-scheduler, note: picks a node}]
+    - [{id: kubelet, label: kubelet, note: on that node}]
+    - [{id: cri, label: containerd, note: runs the container}]
+  edges: [[kubectl, api], [api, etcd], [etcd, cm], [cm, sched], [sched, kubelet], [kubelet, cri]]
+  rules:
+    - when: {broken: kube-apiserver}
+      steps: [{problem: true, text: "Nothing listens on port 6443."}]
+      result: {status: kubectl fails, tone: error, at: api, summary: "`connection refused` for every command. Containers that already run keep running. Use `crictl` on the node."}
+    - go: [api]
+      steps: ["The API server authenticates, authorizes and admits the request."]
+    - when: {broken: etcd}
+      steps: [{problem: true, text: "The API server has nowhere to read or store objects, and it soon restarts again and again."}]
+      result: {status: kubectl fails, tone: error, at: etcd, summary: "It looks like a broken API server. `crictl logs` of the API server shows that it cannot reach port 2379."}
+    - go: [etcd]
+      steps: ["The Deployment is stored in etcd. `kubectl` prints `created` and is done."]
+    - when: {broken: kube-controller-manager}
+      steps: [{problem: true, text: "No controller sees the new Deployment, so there is no ReplicaSet and no Pod."}]
+      result: {status: "0/1, no Pods", tone: error, at: cm, summary: "`k get deploy` shows the Deployment, but `k get rs,pods` shows nothing for it. Scaling does nothing either."}
+    - go: [cm]
+      steps: ["The Deployment controller creates a ReplicaSet, and the ReplicaSet controller creates a Pod without a node."]
+    - when: {broken: kube-scheduler}
+      steps: [{problem: true, text: "Nobody fills in `spec.nodeName`."}]
+      result: {status: "Pending, no events", tone: error, at: sched, summary: "A running scheduler that finds no node writes a `FailedScheduling` event. No event at all means the scheduler itself is down."}
+    - go: [sched]
+      steps: ["The scheduler picks a node and writes its name into the Pod."]
+    - when: {broken: kubelet on the node}
+      steps: [{problem: true, text: "The Pod has a node, but nobody on that node is listening."}]
+      result: {status: Pending, tone: error, at: kubelet, summary: "`k get pods -o wide` shows a node name all the same. In under a minute the node turns `NotReady`, and new Pods go to other nodes."}
+    - go: [kubelet]
+      steps: ["The kubelet on that node sees a Pod with its name on it."]
+    - when: {broken: containerd on the node}
+      steps: [{problem: true, text: "The kubelet has no runtime to start containers with."}]
+      result: {status: Node NotReady, tone: error, at: cri, summary: "The kubelet still runs and reports that the container runtime is down. Look at `systemctl status containerd`."}
+    - go: [cri]
+      steps: ["containerd pulls the image, asks the CNI for an IP and starts the container.", "The kubelet reports back, and the Pod becomes `Running`."]
+      result: {status: 1/1 Running, tone: ok, summary: "Each component did one small step, and only the API server talked to etcd."}
+cases:
+  - {with: {}, status: 1/1 Running, reaches: cri}
+  - {with: {broken: kube-apiserver}, status: kubectl fails, at: api}
+  - {with: {broken: etcd}, status: kubectl fails, at: etcd}
+  - {with: {broken: kube-controller-manager}, status: "0/1, no Pods", at: cm}
+  - {with: {broken: kube-scheduler}, status: "Pending, no events", at: sched}
+  - {with: {broken: kubelet on the node}, status: Pending, at: kubelet}
+  - {with: {broken: containerd on the node}, status: Node NotReady, at: cri}

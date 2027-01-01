@@ -1,0 +1,52 @@
+# The result tab is the output of `kubectl kustomize overlays/prod` (v1.37, Kustomize v5.8.1), with empty fields left out.
+type: annotated-code
+title: "From base and overlay to the result"
+description: >-
+  Three tabs: a plain base Deployment, a prod overlay (namespace, namePrefix, image tag, replicas, configMapGenerator), and
+  the YAML that kubectl kustomize prints. Notes show which line of the overlay caused which change in the result.
+config:
+  tabs:
+    - label: base
+      language: yaml
+      blocks:
+        - code: |
+            # base/deployment.yaml
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web
+              labels: {app: web}
+            spec:
+              replicas: 1
+              selector:
+                matchLabels: {app: web}
+              template:
+                metadata:
+                  labels: {app: web}
+                spec:
+                  containers:
+                  - name: nginx
+                    image: nginx
+                    envFrom:
+                    - configMapRef: {name: web-cfg}
+          note: "Plain YAML that says nothing about prod. `web-cfg` is only a name here: the overlay creates it."
+    - label: overlays/prod
+      language: yaml
+      blocks:
+        - {code: "# overlays/prod/kustomization.yaml\nresources: [../../base]", note: Start from everything in the base.}
+        - {code: "namespace: prod", note: Sets the namespace on every object.}
+        - {code: "namePrefix: prod-", note: "Renames every object, and every reference to it."}
+        - {code: "images:\n- {name: nginx, newTag: \"1.27\"}", note: "`name` is the image to look for, not the container."}
+        - {code: "replicas:\n- {name: web, count: 4}", note: "Uses the name from the base, without the prefix."}
+        - {code: "configMapGenerator:\n- {name: web-cfg, literals: [MODE=prod]}", note: Makes a ConfigMap with a hash of its content in the name., highlight: true}
+    - label: Result
+      language: yaml
+      blocks:
+        - {code: "apiVersion: v1\nkind: ConfigMap\ndata:\n  MODE: prod\nmetadata:", note: "From `configMapGenerator`."}
+        - {code: "  name: prod-web-cfg-2h42td9ggm", note: "Prefix, name and hash. Change MODE and the hash changes too.", highlight: true}
+        - {code: "  namespace: prod\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels: {app: web}"}
+        - {code: "  name: prod-web\n  namespace: prod", note: "From `namePrefix` and `namespace`."}
+        - {code: "spec:\n  replicas: 4", note: "From `replicas`."}
+        - {code: "  selector:\n    matchLabels: {app: web}\n  template:\n    metadata:\n      labels: {app: web}\n    spec:\n      containers:\n      - name: nginx", note: "Labels are untouched: the prefix only changes names."}
+        - {code: "        image: nginx:1.27", note: "From `images`."}
+        - {code: "        envFrom:\n        - configMapRef: {name: prod-web-cfg-2h42td9ggm}", note: "The reference follows the new name. So a changed value changes the Pod template, and the Deployment rolls by itself.", highlight: true}

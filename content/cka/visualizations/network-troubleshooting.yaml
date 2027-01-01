@@ -1,0 +1,47 @@
+type: flow-simulator
+title: "Try it: from what you see to the cause"
+description: >-
+  Wget from a Pod to the Service web fails. Say what each of the four checks shows (does the name resolve, does the Service
+  have endpoints, does the Pod answer on its own IP, does the Service IP answer) to see where the fault is and what to look
+  at next. It teaches working outward one hop at a time and stopping at the first check that fails.
+config:
+  inputs:
+    - {id: dns, kind: toggle, label: "1. `nslookup web.prod` gives an IP", default: true}
+    - {id: eps, kind: toggle, label: "2. `k get endpointslices` lists Pod IPs", default: true}
+    - {id: pod, kind: toggle, label: "3. `wget <podIP>:<targetPort>` answers", default: false}
+    - {id: svc, kind: toggle, label: "4. `wget <clusterIP>:<port>` answers", default: false}
+  rows:
+    - [{id: client, label: Client Pod}]
+    - [{id: n1, label: "1. Name", note: CoreDNS}]
+    - [{id: n2, label: "2. Endpoints", note: selector and readiness}]
+    - [{id: n3, label: "3. Pod IP", note: "app, port, NetworkPolicy, CNI"}]
+    - [{id: n4, label: "4. Service IP", note: kube-proxy}]
+  edges: [[client, n1], [n1, n2], [n2, n3], [n3, n4]]
+  rules:
+    - when: {dns: false}
+      steps: [{problem: true, text: "The name does not resolve. Try `kubernetes.default` as well: does that fail too?"}]
+      result: {status: DNS, tone: error, at: n1, summary: "All names fail: CoreDNS Pods, the endpoints of `kube-dns`, or an egress policy that blocks port 53. Only this one fails: wrong name or namespace."}
+    - go: [n1]
+      steps: ["The name resolves, so DNS is fine."]
+    - when: {eps: false}
+      steps: [{problem: true, text: "The Service has no Pod to send to. What you see at 3 and 4 does not matter yet."}]
+      result: {status: No endpoints, tone: error, at: n2, summary: "Compare the SELECTOR of the Service with the Pods' labels, then check READY."}
+    - go: [n2]
+      steps: ["There are endpoints, so the selector matches and the Pods are Ready."]
+    - when: {pod: false}
+      steps: [{problem: true, text: "The Pod does not answer on its own IP. The Service is not the problem."}]
+      result: {status: Pod or its network, tone: error, at: n3, summary: "Refused: the app listens on another port or only on 127.0.0.1. Timeout: a NetworkPolicy, or the CNI if the Pod is on another node."}
+    - go: [n3]
+      steps: ["The Pod answers, so the app, the port and the Pod network are fine."]
+    - when: {svc: false}
+      steps: [{problem: true, text: "Only the step from Service IP to Pod IP is left, and that is kube-proxy's work."}]
+      result: {status: Service port or kube-proxy, tone: error, at: n4, summary: "Check `port` and `targetPort` in `k describe svc web`, then the kube-proxy Pods and their logs on the client's node."}
+    - go: [n4]
+      steps: ["The Service IP answers too."]
+      result: {status: The path works, tone: ok, summary: "The fault is somewhere else: in the client, in the namespace it runs in, or in the Ingress or Gateway in front."}
+cases:
+  - {with: {dns: false}, status: DNS, at: n1}
+  - {with: {eps: false}, status: No endpoints, at: n2}
+  - {with: {}, status: Pod or its network, at: n3}
+  - {with: {pod: true}, status: Service port or kube-proxy, at: n4}
+  - {with: {pod: true, svc: true}, status: The path works, reaches: n4}

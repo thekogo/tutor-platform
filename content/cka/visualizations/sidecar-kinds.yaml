@@ -1,0 +1,58 @@
+type: option-switcher
+title: Init container, native sidecar or second container?
+description: >-
+  Compares three ways to add a helper container to a Pod (plain init container, native sidecar with restartPolicy Always,
+  and a second entry in containers): when it starts, when it stops, and what it does to a Job.
+config:
+  options:
+    - id: init
+      label: Init container
+      code: |
+        initContainers:
+        - name: wait-db
+          image: busybox:1.36
+          command: ['sh', '-c', 'until nslookup db; do sleep 2; done']
+        containers:
+        - name: app
+      diagram:
+        - {label: wait-db, note: runs to the end, highlight: true}
+        - {label: app, note: starts after that}
+      points:
+        - {label: Starts, text: "Before the app, one at a time. The app waits until it has finished with exit code 0."}
+        - {label: If it fails, text: "It is tried again and the app does not start: `Init:0/1`, then `Init:CrashLoopBackOff`."}
+        - {label: While the app runs, text: It is gone.}
+        - {label: Use it for, text: "Waiting for a database, downloading a file, fixing permissions."}
+    - id: native
+      label: Native sidecar
+      code: |
+        initContainers:
+        - name: log-shipper
+          image: busybox:1.36
+          restartPolicy: Always      # this line makes it a sidecar
+          command: ['sh', '-c', 'tail -F /var/log/app/app.log']
+        containers:
+        - name: app
+      diagram:
+        - {label: log-shipper, note: starts first, highlight: true}
+        - {label: app + log-shipper, note: run together}
+        - {label: log-shipper, note: stops last, highlight: true}
+      points:
+        - {label: Starts, text: "Before the app. The app waits until the sidecar has started, not until it ends."}
+        - {label: If it fails, text: It is restarted by itself.}
+        - {label: In a Job, text: "The Job completes when the app is done, and the sidecar is stopped."}
+        - {label: Use it for, text: "Log shippers and proxies that must be there from the app's first to its last request."}
+    - id: classic
+      label: Second container
+      code: |
+        containers:
+        - name: app
+        - name: log-shipper
+          image: busybox:1.36
+          command: ['sh', '-c', 'tail -F /var/log/app/app.log']
+      diagram:
+        - {label: app + log-shipper, note: "start together, in no fixed order", highlight: true}
+      points:
+        - {label: Starts, text: "Together with the app. The app may be up before it, or the other way round."}
+        - {label: If it fails, text: It is restarted according to the Pod's `restartPolicy`.}
+        - {label: In a Job, text: "The Job never completes, because this container never ends. The Pod stays `1/2 NotReady`."}
+        - {label: Use it for, text: "Exam tasks that just say \"add a container\", and Pods where the order does not matter."}

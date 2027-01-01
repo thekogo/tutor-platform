@@ -1,0 +1,62 @@
+type: flow-simulator
+title: "Try it: will the drain finish?"
+description: >-
+  kubectl drain w1 on a node that runs a DaemonSet Pod and one app Pod. Choose the app Pod (from a Deployment, from a
+  Deployment with an emptyDir volume, or a bare Pod), the drain flags, and whether a PodDisruptionBudget allows no
+  disruption, to see what the drain does, what is lost, and that the node is cordoned even when the drain stops.
+config:
+  inputs:
+    - {id: pod, kind: select, label: "App Pod on `w1`", options: [from a Deployment, Deployment with emptyDir, bare Pod]}
+    - {id: ds, kind: toggle, label: "`--ignore-daemonsets`"}
+    - {id: empty, kind: toggle, label: "`--delete-emptydir-data`"}
+    - {id: force, kind: toggle, label: "`--force`"}
+    - {id: pdb, kind: toggle, group: Break it, label: "A PDB with `minAvailable: 1` covers the app, which has 1 replica"}
+  rows:
+    - [{id: drain, label: kubectl drain w1}]
+    - [{id: cordon, label: w1 cordoned, note: no new Pods}]
+    - [{id: check, label: Check all Pods, note: before evicting any}]
+    - [{id: evict, label: Evict, note: respects PDBs}]
+    - [{id: w2, label: New Pod on w2}, {id: gone, label: Nothing, note: no controller}]
+  edges:
+    - [drain, cordon]
+    - [cordon, check]
+    - [check, evict]
+    - [evict, w2]
+    - [evict, gone]
+  rules:
+    - go: [cordon]
+      steps: ["`w1` is marked `SchedulingDisabled` first."]
+    - go: [check]
+    - when: {ds: false}
+      steps: [{problem: true, text: "`kube-proxy` is a DaemonSet Pod. Evicting it is pointless because it would come straight back."}]
+      result: {status: Stops, tone: error, at: check, summary: "Nothing was evicted, but `w1` stays cordoned. Add `--ignore-daemonsets`: almost every node needs it."}
+    - when: {pod: Deployment with emptyDir, empty: false}
+      steps: [{problem: true, text: "The app Pod has an `emptyDir`, and its data is deleted with the Pod."}]
+      result: {status: Stops, tone: error, at: check, summary: "Nothing was evicted, but `w1` stays cordoned. Add `--delete-emptydir-data` if the data may go."}
+    - when: {pod: bare Pod, force: false}
+      steps: [{problem: true, text: "The app Pod has no controller, so nothing would create it again."}]
+      result: {status: Stops, tone: error, at: check, summary: "Nothing was evicted, but `w1` stays cordoned. Save the Pod's YAML before you use `--force`."}
+    - go: [evict]
+      steps: ["Every Pod passes the check. The DaemonSet Pod is left alone."]
+    - when: {pdb: true, pod: [from a Deployment, Deployment with emptyDir]}
+      steps: [{problem: true, text: "Evicting the only replica would break the PDB. `drain` tries again every 5 seconds."}]
+      result: {status: Keeps retrying, tone: error, at: evict, summary: "Scale the app to 2 replicas and it goes through. `--force` does not go past a PDB."}
+    - when: {pod: bare Pod}
+      go: [gone]
+      steps: ["The bare Pod is deleted."]
+      result: {status: "Drained, Pod lost", tone: info, summary: "No controller creates it again. You have to do that yourself."}
+    - when: {pod: Deployment with emptyDir}
+      go: [w2]
+      steps: ["The ReplicaSet creates a new Pod, and it lands on `w2` with an empty `emptyDir`."]
+      result: {status: "Drained, data lost", tone: info, summary: "The app moved, and the files in the `emptyDir` did not. Remember `k uncordon w1` after the upgrade."}
+    - go: [w2]
+      steps: ["The ReplicaSet creates a new Pod, and it lands on `w2`."]
+      result: {status: Drained, tone: ok, summary: "Do the upgrade, then `k uncordon w1`. Pods do not move back by themselves."}
+cases:
+  - {with: {}, status: Stops, at: check}
+  - {with: {ds: true}, status: Drained, reaches: w2}
+  - {with: {ds: true, pod: Deployment with emptyDir}, status: Stops}
+  - {with: {ds: true, pod: Deployment with emptyDir, empty: true}, status: "Drained, data lost"}
+  - {with: {ds: true, pod: bare Pod}, status: Stops}
+  - {with: {ds: true, pod: bare Pod, force: true}, status: "Drained, Pod lost", reaches: gone}
+  - {with: {ds: true, force: true, pdb: true}, status: Keeps retrying, at: evict}
