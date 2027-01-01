@@ -1,19 +1,15 @@
 "use client";
 
-import { Fragment, useId, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { btn, cn } from "@/lib/ui";
 import { FlowDiagram } from "./FlowDiagram";
 import { defaults, draw, likeliest, outcomes, type Run, type Values } from "./flow-engine";
+import { Field, GroupHeading, type FieldProps } from "./Field";
 import { InlineCode } from "./InlineCode";
-import type { FlowConfig, FlowInput, FlowResult, Scalar } from "./schema";
+import type { FlowConfig, FlowInput, Scalar } from "./schema";
+import { TONE } from "./tone";
 
 const MANY = 100;
-
-const TONE: Record<FlowResult["tone"], { icon: string; className: string }> = {
-  ok: { icon: "✓", className: "border-green-300 bg-green-50 text-green-900" },
-  info: { icon: "→", className: "border-blue-300 bg-blue-50 text-blue-900" },
-  error: { icon: "✗", className: "border-red-300 bg-red-50 text-red-900" },
-};
 
 /** Inputs, a diagram the run travels through, its result and the steps that led there. */
 export function FlowSimulator({ config }: { config: FlowConfig }) {
@@ -50,10 +46,8 @@ export function FlowSimulator({ config }: { config: FlowConfig }) {
         <div className="flex flex-col gap-3">
           {config.inputs.map((input, i) => (
             <Fragment key={input.id}>
-              {input.group && input.group !== config.inputs[i - 1]?.group && (
-                <div className="border-t border-slate-300 pt-2 text-sm font-semibold text-slate-900">{input.group}</div>
-              )}
-              <Field input={input} value={values[input.id]} onChange={(v) => change({ ...values, [input.id]: v })} />
+              {input.group && input.group !== config.inputs[i - 1]?.group && <GroupHeading>{input.group}</GroupHeading>}
+              <FlowField input={input} value={values[input.id]} onChange={(v) => change({ ...values, [input.id]: v })} />
             </Fragment>
           ))}
           <div className="flex flex-wrap gap-2">
@@ -130,42 +124,12 @@ function Tally({ tally }: { tally: [string, number][] }) {
   );
 }
 
-function Field({ input, value, onChange }: { input: FlowInput; value: Scalar; onChange: (v: Scalar) => void }) {
-  const id = useId();
-  if (input.kind === "toggle") {
-    return (
-      <label className="flex items-start gap-2 text-sm text-slate-800">
-        <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-blue-700" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
-        <span>
-          <InlineCode>{input.label}</InlineCode>
-        </span>
-      </label>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-1 text-sm text-slate-800">
-      <label htmlFor={id} className="font-medium">
-        <InlineCode>{input.label}</InlineCode>
-        {input.kind === "range" && `: ${value}${input.unit ?? ""}`}
-      </label>
-      {input.kind === "select" ? (
-        <select id={id} className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 font-mono" value={String(value)} onChange={(e) => onChange(e.target.value)}>
-          {input.options.map((o) => (
-            <option key={o}>{o}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          id={id}
-          type="range"
-          className="w-full accent-blue-700"
-          min={input.min}
-          max={input.max}
-          step={input.step}
-          value={Number(value)}
-          onChange={(e) => onChange(Number(e.target.value))}
-        />
-      )}
-    </div>
-  );
+function FlowField({ input, value, onChange }: { input: FlowInput; value: Scalar; onChange: (v: Scalar) => void }) {
+  const control: FieldProps["control"] =
+    input.kind === "toggle"
+      ? { kind: "toggle", checked: value === true, onChange }
+      : input.kind === "select"
+        ? { kind: "select", mono: true, choices: input.options.map((o) => ({ label: o, value: o })), value: String(value), onChange }
+        : { kind: "range", min: input.min, max: input.max, step: input.step, value: Number(value), shown: `${value}${input.unit ?? ""}`, onChange };
+  return <Field label={input.label} control={control} />;
 }

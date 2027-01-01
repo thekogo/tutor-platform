@@ -27,6 +27,12 @@
  */
 html {
   color-scheme: light;
+
+  /* Chart series, in fixed order. Checked for colour blindness together on each theme's surface:
+     keep the order, and no text in these colours. */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
 }
 
 html[data-font-size="sm"] { font-size: 87.5%; }
@@ -40,6 +46,10 @@ html[data-font="system"] { --font-sans: ui-sans-serif, system-ui, -apple-system,
 
 html[data-theme="dark"] {
   color-scheme: dark;
+
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
 
   --color-white: oklch(17% 0.042 265);
   --color-slate-50: oklch(12.9% 0.042 264.695);

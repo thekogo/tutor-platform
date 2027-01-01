@@ -1,8 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "../Markdown";
-import { code, options, routing } from "./fixtures";
+import { code, loan, options, routing, subnets } from "./fixtures";
 
 const flow = { ...routing, cases: undefined }; // dropped by JSON.stringify
 const fence = (source: string, language = "visualization") => `\`\`\`${language}\n${source}\n\`\`\``;
@@ -123,6 +123,56 @@ describe("Option Switcher", () => {
     expect(detail).toHaveTextContent("Area 0");
     expect(detail).toHaveTextContent("Neighbours share routes.");
     expect(detail).not.toHaveTextContent("Every route is typed by hand.");
+  });
+});
+
+describe("Calculator", () => {
+  const value = (id: string) => screen.getByTestId("calc-values").querySelector(`[data-value="${id}"] dd`);
+
+  it("recomputes values and message from the inputs, and resets", async () => {
+    const user = userEvent.setup();
+    show({ ...loan, cases: undefined });
+    await screen.findByTestId("calc-values");
+    expect(value("pay")).toHaveTextContent("230.97 baht");
+    expect(value("doubled")).toHaveTextContent("never");
+    expect(value("r")).toBeNull(); // no label: a hidden step
+    expect(screen.getByTestId("calc-message")).toHaveTextContent("You pay 230.97 baht every year at 5%.");
+
+    await user.selectOptions(screen.getByLabelText("Years"), "10 years");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "10" } });
+    expect(screen.getByText("Interest rate: 10%")).toBeInTheDocument();
+    expect(value("pay")).toHaveTextContent("162.75 baht");
+    expect(screen.getByTestId("calc-message")).toHaveTextContent("more than half the loan");
+
+    await user.click(screen.getByTestId("calc-reset"));
+    expect(value("pay")).toHaveTextContent("230.97 baht");
+  });
+
+  it("reads the chart out by keyboard and as a table", async () => {
+    const user = userEvent.setup();
+    show({ ...loan, cases: undefined });
+    const table = await screen.findByTestId("chart-table");
+    const last = within(table).getAllByRole("row", { hidden: true }).at(-1)!;
+    expect([...last.children].map((c) => c.textContent)).toEqual(["5", "0 baht", "1,155 baht", "1,000 baht"]);
+
+    screen.getByRole("img", { name: /Amount/ }).focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    const tip = screen.getByTestId("chart-tooltip");
+    expect(tip).toHaveTextContent("Year 2");
+    expect(tip).toHaveTextContent("629 baht Still owed");
+    expect(tip).toHaveTextContent("462 baht Paid so far");
+  });
+
+  it("draws bars with the reference and the highlight", async () => {
+    const user = userEvent.setup();
+    show({ ...subnets, cases: undefined });
+    const chart = await screen.findByTestId("bar-chart");
+    expect(chart).toHaveTextContent("Usable 62");
+    const bar = () => chart.querySelector<HTMLElement>('[data-bar="Sales"] [title]')!.style.background;
+    const before = bar();
+    await user.click(screen.getByLabelText("Sales doubles"));
+    expect(chart.querySelector('[data-bar="Sales"]')).toHaveTextContent("80");
+    expect(bar()).not.toBe(before);
   });
 });
 

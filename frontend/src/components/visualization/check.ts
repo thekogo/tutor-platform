@@ -4,7 +4,21 @@
  * expected cases hold. Used by the content tests, not shipped to the browser.
  */
 import { defaults, outcomes, type Values } from "./flow-engine";
-import { flowCaseSchema, visualizationSchema, type FlowCase, type FlowConfig, type FlowInput, type Scalar, type When } from "./schema";
+import { calcDefaults, compute, pickMessage, samplesOf } from "./calc-engine";
+import { evaluate, parseFormula, type Scope } from "./expr";
+import {
+  calcCaseSchema,
+  flowCaseSchema,
+  visualizationSchema,
+  type CalcCase,
+  type CalcConfig,
+  type CalcInput,
+  type FlowCase,
+  type FlowConfig,
+  type FlowInput,
+  type Scalar,
+  type When,
+} from "./schema";
 
 const MAX_COMBINATIONS = 100_000;
 
@@ -21,7 +35,13 @@ export function checkAuthored(raw: unknown): string[] {
     const errs = checkFlow(v.config);
     return errs.length > 0 ? errs : list.data.flatMap((c, i) => checkCase(v.config, c, i));
   }
-  if (cases !== undefined) return ["cases: only a flow-simulator has expected cases"];
+  if (v.type === "calculator") {
+    const list = calcCaseSchema.array().min(1, "write at least one expected case").safeParse(cases ?? []);
+    if (!list.success) return list.error.issues.map((i) => `${["cases", ...i.path].join(".")}: ${i.message}`);
+    const errs = checkCalc(v.config);
+    return errs.length > 0 ? errs : list.data.flatMap((c, i) => checkCalcCase(v.config, c, i));
+  }
+  if (cases !== undefined) return ["cases: only a flow-simulator or a calculator has expected cases"];
   const names =
     v.type === "annotated-code"
       ? [v.config.tabs.map((t) => t.label)]
@@ -141,5 +161,125 @@ function checkCase(config: FlowConfig, c: FlowCase, i: number): string[] {
     const show = (xs: [string, number][]) => xs.sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k} ${Math.round(n)}%`).join(", ");
     expect("split", show(Object.entries(c.split)), show(all.map((o) => [o.run.label, o.share * 100])));
   }
+  return errs;
+}
+
+// ── Calculator ──────────────────────────────────────────────────────────
+
+const MAX_TRIED = 3000;
+
+function calcValuesOf(input: CalcInput): number[] {
+  if (input.kind === "select") return input.options.map((o) => o.value);
+  return valuesOf(input).map((v) => Number(Number(v).toPrecision(12)));
+}
+
+/** Every combination when there are few, else an even spread of them plus the corners. */
+function combinations(config: CalcConfig): Scope[] {
+  const all = config.inputs.map(calcValuesOf);
+  const pick = (from: number[][], n: number): Scope =>
+    Object.fromEntries(
+      from.map((vs, k) => {
+        const v = vs[n % vs.length];
+        n = Math.floor(n / vs.length);
+        return [config.inputs[k].id, v];
+      }),
+    );
+  const size = all.reduce((n, vs) => n * vs.length, 1);
+  const stride = Math.max(1, Math.floor(size / MAX_TRIED));
+  const spread = Array.from({ length: Math.min(size, MAX_TRIED) }, (_, i) => pick(all, i * stride + (stride > 1 ? i % stride : 0)));
+  const ends = all.map((vs) => [...new Set([vs[0], vs[vs.length - 1]])]);
+  const corners = Array.from({ length: Math.min(ends.reduce((n, vs) => n * vs.length, 1), MAX_TRIED) }, (_, i) => pick(ends, i));
+  // One input at a time from the defaults: what a Learner does first.
+  const single = config.inputs.flatMap((input, k) => all[k].map((v) => ({ ...calcDefaults(config), [input.id]: v })));
+  return [...single, ...corners, ...spread];
+}
+
+function checkCalc(config: CalcConfig): string[] {
+  const errs: string[] = [];
+  const names = [...config.inputs, ...config.values].map((i) => i.id);
+  for (const d of duplicates(names)) errs.push(`"${d}" is used twice`);
+  for (const i of config.inputs) {
+    if (!calcValuesOf(i).includes(calcDefaults(config)[i.id])) errs.push(`input "${i.id}": default is not one of its values`);
+  }
+  const known = new Set(config.inputs.map((i) => i.id));
+  const need = (formula: string | undefined, where: string, extra?: string) => {
+    for (const n of formula === undefined ? [] : parseFormula(formula).names) {
+      if (!known.has(n) && n !== extra) errs.push(`${where}: unknown name "${n}"${names.includes(n) ? " (defined further down)" : ""}`);
+    }
+  };
+  for (const v of config.values) {
+    need(v.formula, `value "${v.id}"`);
+    known.add(v.id);
+  }
+  const { chart } = config;
+  for (const r of chart?.references ?? []) need(r.at, `reference "${r.label}"`);
+  if (chart?.kind === "line") {
+    need(chart.x.min, "chart.x.min");
+    need(chart.x.max, "chart.x.max");
+    for (const s of chart.series) need(s.formula, `series "${s.label}"`, "x");
+    for (const m of chart.marks ?? []) for (const f of [m.x, m.y]) need(f, `mark "${m.label}"`);
+    for (const d of duplicates(chart.series.map((s) => s.label))) errs.push(`series "${d}" is used twice`);
+  } else if (chart) {
+    for (const b of chart.bars) for (const f of [b.from, b.to, b.highlight]) need(f, `bar "${b.label}"`);
+    for (const d of duplicates(chart.bars.map((b) => b.label))) errs.push(`bar "${d}" is used twice`);
+    if (chart.bars.some((b) => b.highlight !== undefined) !== (chart.highlight !== undefined)) errs.push("chart: `highlight` on bars needs the chart's `highlight` label, and the other way round");
+  }
+  config.messages.forEach((m, i) => {
+    need(m.when, `messages.${i}`);
+    for (const [, id] of m.text.matchAll(/\{\{([^}]*)\}\}/g)) if (!known.has(id)) errs.push(`messages.${i}: unknown name "${id}" in text`);
+  });
+  if (errs.length > 0) return errs;
+
+  const shown = new Set<unknown>();
+  const found = new Map<string, string>(); // one example of each problem is enough
+  const report = (problem: string, inputs: Scope) => {
+    if (!found.has(problem)) found.set(problem, `${problem} for ${JSON.stringify(inputs)}`);
+  };
+  for (const inputs of combinations(config)) {
+    const scope = compute(config, inputs);
+    for (const v of config.values) {
+      if (v.none === undefined && !Number.isFinite(scope[v.id])) report(`value "${v.id}" has no number (set \`none\` if that is right)`, inputs);
+    }
+    const message = pickMessage(config, scope);
+    if (message) shown.add(message);
+    else report("no message", inputs);
+    if (chart?.kind === "line") {
+      const xs = samplesOf(chart, scope);
+      if (xs.length < 2) report("the chart has no x range", inputs);
+      for (const s of chart.series) {
+        if (xs.filter((x) => Number.isFinite(evaluate(s.formula, { ...scope, x }))).length < 2) report(`series "${s.label}" has no line`, inputs);
+      }
+    } else {
+      for (const b of chart?.bars ?? []) {
+        if (![b.to, b.from ?? "0"].every((f) => Number.isFinite(evaluate(f, scope)))) report(`bar "${b.label}" has no number`, inputs);
+      }
+    }
+  }
+  config.messages.forEach((m, i) => {
+    if (!shown.has(m)) found.set(`messages.${i}`, `messages.${i}: never shown`);
+  });
+  return [...found.values()];
+}
+
+function checkCalcCase(config: CalcConfig, c: CalcCase, i: number): string[] {
+  const where = `cases.${i} ${JSON.stringify(c.with)}`;
+  for (const [id, v] of Object.entries(c.with)) {
+    const input = config.inputs.find((x) => x.id === id);
+    if (!input || !calcValuesOf(input).includes(v)) return [`${where}: ${id} cannot be ${v}`];
+  }
+  const scope = compute(config, { ...calcDefaults(config), ...c.with });
+  const errs: string[] = [];
+  if (Object.keys(c.values).length === 0) errs.push(`${where}: expects nothing`);
+  for (const [id, want] of Object.entries(c.values)) {
+    const v = config.values.find((x) => x.id === id);
+    if (!v) {
+      errs.push(`${where}: no value "${id}"`);
+      continue;
+    }
+    const got = Number.isFinite(scope[id]) ? Number(scope[id].toFixed(v.digits)) : "none";
+    if (got === "none" || want === "none" ? got !== want : Math.abs(got - want) > 1e-9) errs.push(`${where}: expected ${id} ${want}, got ${got}`);
+  }
+  const tone = pickMessage(config, scope)!.tone; // checkCalc proved there is a message
+  if (c.tone !== undefined && c.tone !== tone) errs.push(`${where}: expected tone ${c.tone}, got ${tone}`);
   return errs;
 }
