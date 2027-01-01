@@ -1,0 +1,40 @@
+type: calculator
+title: 'ลองตัด: เศษส่วนของส่วนที่เหลือ'
+description: แถบยาวแทนเงินเดือน ตัดค่าบ้านออกก่อน แล้วตัดค่าอาหารจากส่วนที่เหลือ เงินที่เหลือคือ 9,000 บาท
+config:
+  inputs:
+  - id: h
+    kind: select
+    label: ค่าบ้าน (ของเงินเดือน)
+    options:
+    - {label: 1/5, value: 0.2}
+    - {label: 1/4, value: 0.25}
+    - {label: 1/3, value: 0.3333333333333333}
+    - {label: 1/2, value: 0.5}
+    default: 0.25
+  - id: f
+    kind: select
+    label: ค่าอาหาร (ของส่วนที่เหลือ)
+    options:
+    - {label: 1/4, value: 0.25}
+    - {label: 1/3, value: 0.3333333333333333}
+    - {label: 2/5, value: 0.4}
+    - {label: 1/2, value: 0.5}
+    default: 0.4
+  values:
+  - {id: left, label: เหลือ, formula: (1 - h) * (1 - f) * 100, digits: 1, unit: '% ของเงินเดือน'}
+  - {id: pay, label: เงินเดือน, formula: 9000 / ((1 - h) * (1 - f)), unit: ' บาท'}
+  - {id: bad, label: ถ้าลบตรง ๆ จะคิดว่าเหลือ, formula: (1 - h - f) * 100, digits: 1, unit: '%'}
+  chart:
+    kind: figure
+    label: เงินเดือนทั้งก้อน
+    x: [0, 12]
+    y: [0, 2.4]
+    shapes:
+    - {kind: polygon, at: [['0', '0.4'], [12*h, '0.4'], [12*h, '2'], ['0', '2']], tone: 1, label: บ้าน}
+    - {kind: polygon, at: [[12*h, '0.4'], [12*(h+(1-h)*f), '0.4'], [12*(h+(1-h)*f), '2'], [12*h, '2']], tone: 2, label: อาหาร}
+    - {kind: polygon, at: [[12*(h+(1-h)*f), '0.4'], ['12', '0.4'], ['12', '2'], [12*(h+(1-h)*f), '2']], tone: 3, label: '9,000'}
+  messages:
+  - {tone: info, text: 'เหลือ {{left}} ไม่ใช่ {{bad}} เพราะค่าอาหารคิดจากส่วนที่เหลือหลังจ่ายค่าบ้าน เงินเดือนจึงเป็น {{pay}}'}
+cases:
+- values: {left: 45, pay: 20000, bad: 35}

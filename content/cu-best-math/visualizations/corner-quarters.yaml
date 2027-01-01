@@ -1,0 +1,31 @@
+type: calculator
+title: 'ลองหักพื้นที่: สี่เสี้ยวที่มุมรวมเป็นหนึ่งวง'
+description: สี่เหลี่ยมจัตุรัสด้าน 2 มีเสี้ยววงกลมที่มุมทั้งสี่ พื้นที่ที่เหลือคือพื้นที่สี่เหลี่ยมลบวงกลมเต็มหนึ่งวง
+config:
+  inputs:
+  - {id: r, kind: range, label: รัศมี, min: 0.2, max: 1, step: 0.1, default: 1}
+  values:
+  - {id: q, label: เสี้ยวละ, formula: pi * r ^ 2 / 4, digits: 3}
+  - {id: f, label: สี่เสี้ยวรวม, formula: 4 * q, digits: 3}
+  - {id: l, label: พื้นที่ที่เหลือ, formula: 4 - f, digits: 3}
+  chart:
+    kind: figure
+    label: ด้านยาว 2
+    x: [-1, 3]
+    y: [-0.2, 2.2]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], ['2', '0'], ['2', '2'], ['0', '2']], fill: false}
+    - {kind: sector, at: ['0', '0'], r: r, from: '0', to: '90', tone: 1}
+    - {kind: sector, at: ['2', '0'], r: r, from: '90', to: '180', tone: 1}
+    - {kind: sector, at: ['2', '2'], r: r, from: '180', to: '270', tone: 1}
+    - {kind: sector, at: ['0', '2'], r: r, from: '270', to: '360', tone: 1}
+    - {kind: text, at: ['1', '1'], text: '{{l}}', strong: true}
+  messages:
+  - {when: r == 1, tone: ok, text: 'รัศมี 1 เสี้ยวที่ติดกันแตะกันพอดี ที่เหลือคือ 4 − π ≈ {{l}}'}
+  - {tone: info, text: 'สี่เสี้ยวรวมเป็นวงกลมหนึ่งวง {{f}} ที่เหลือ {{l}}'}
+cases:
+- values: {f: 3.142, l: 0.858}
+  tone: ok
+- with: {r: 0.5}
+  values: {f: 0.785, l: 3.215}
+  tone: info

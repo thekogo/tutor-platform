@@ -1,0 +1,36 @@
+type: calculator
+title: 'ลองแยกกรณี: หญิงอย่างน้อยหนึ่งคน'
+description: จำนวนวิธีเลือกคณะกรรมการแยกตามจำนวนหญิง แท่งแรกคือชายล้วน ซึ่งต้องหักออกเมื่อโจทย์บอกว่าอย่างน้อยหนึ่ง
+config:
+  inputs:
+  - {id: m, kind: range, label: ชาย, min: 2, max: 8, step: 1, default: 5, unit: ' คน'}
+  - {id: f, kind: range, label: หญิง, min: 2, max: 8, step: 1, default: 4, unit: ' คน'}
+  - {id: k, kind: range, label: เลือก, min: 2, max: 4, step: 1, default: 4, unit: ' คน'}
+  values:
+  - {id: w0, formula: 'if(0 <= k, comb(f, 0) * comb(m, k - 0), 0)'}
+  - {id: w1, formula: 'if(1 <= k, comb(f, 1) * comb(m, k - 1), 0)'}
+  - {id: w2, formula: 'if(2 <= k, comb(f, 2) * comb(m, k - 2), 0)'}
+  - {id: w3, formula: 'if(3 <= k, comb(f, 3) * comb(m, k - 3), 0)'}
+  - {id: w4, formula: 'if(4 <= k, comb(f, 4) * comb(m, k - 4), 0)'}
+  - {id: all, label: ทั้งหมด, formula: 'comb(m + f, k)', unit: ' วิธี'}
+  - {id: none, label: ไม่มีหญิงเลย, formula: 'comb(m, k)', unit: ' วิธี'}
+  - {id: at, label: หญิงอย่างน้อย 1 คน, formula: all - none, unit: ' วิธี'}
+  - {id: bad, label: 'วิธีผิด: เลือกหญิง 1 ก่อนแล้วเลือกที่เหลือ', formula: 'f * comb(m + f - 1, k - 1)', unit: ' วิธี'}
+  chart:
+    kind: bar
+    label: จำนวนวิธี
+    unit: ' วิธี'
+    bars:
+    - {label: หญิง 0, to: w0, highlight: '1'}
+    - {label: หญิง 1, to: w1}
+    - {label: หญิง 2, to: w2}
+    - {label: หญิง 3, to: w3}
+    - {label: หญิง 4, to: w4}
+    highlight: ต้องหักออก
+    min: 0
+  messages:
+  - {tone: info, text: 'ทั้งหมด {{all}} หักชายล้วน {{none}} เหลือ {{at}} ส่วนวิธีผิดได้ {{bad}} เพราะนับคณะเดียวกันซ้ำหลายรอบ'}
+cases:
+- values: {all: 126, none: 5, at: 121, bad: 224}
+- with: {m: 2}
+  values: {none: 0}

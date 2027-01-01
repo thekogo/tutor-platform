@@ -1,0 +1,48 @@
+type: calculator
+title: 'ลองวิ่งรอบสนาม: เจอกันเมื่อไร'
+description: A กับ B วิ่งรอบสนามกลม เลือกทิศเดียวกันหรือสวนทาง แล้วดูว่าพบกันทุกกี่วินาที
+config:
+  inputs:
+  - {id: a, kind: range, label: A, min: 2, max: 9, step: 1, default: 7, unit: ' ม./วินาที'}
+  - {id: b, kind: range, label: B, min: 1, max: 8, step: 1, default: 5, unit: ' ม./วินาที'}
+  - {id: opp, kind: toggle, label: วิ่งสวนทาง}
+  - {id: t, kind: range, label: เวลา, min: 0, max: 300, step: 5, default: 60, unit: ' วินาที'}
+  values:
+  - {id: rel, label: ความเร็วสัมพัทธ์, formula: 'if(opp, a + b, abs(a - b))', unit: ' ม./วินาที'}
+  - {id: tm, label: พบกันทุก, formula: 'if(rel > 0, 300 / rel, 0 / 0)', digits: 1, unit: ' วินาที', none: ไม่พบกัน}
+  - {id: gap, label: ระยะบนสนาม, formula: 'min(mod(rel * t, 300), 300 - mod(rel * t, 300))', unit: ' ม.'}
+  - {id: ta, formula: 90 + a * t * 1.2}
+  - {id: tb, formula: '90 + if(opp, -1, 1) * b * t * 1.2'}
+  chart:
+    kind: figure
+    label: สนามรอบละ 300 ม.
+    x: [-5.5, 5.5]
+    y: [-3.7, 3.9]
+    shapes:
+    - {kind: circle, at: ['0', '0'], r: '2.8'}
+    - {kind: line, at: [['0', '2.4'], ['0', '3.2']]}
+    - {kind: text, at: ['0', '3.55'], text: เริ่ม}
+    - {kind: dot, at: [2.8*cos(ta), 2.8*sin(ta)], tone: 1}
+    - {kind: dot, at: [2.8*cos(tb), 2.8*sin(tb)], tone: 2}
+    - {kind: text, at: [2.1*cos(ta), 2.1*sin(ta)], text: A, strong: true}
+    - {kind: text, at: [1.4*cos(tb), 1.4*sin(tb)], text: B, strong: true}
+  messages:
+  - {when: rel == 0, tone: info, text: ทิศเดียวกันและเร็วเท่ากัน ระยะห่างไม่เปลี่ยน}
+  - {when: t == 0, tone: info, text: ทั้งคู่ยังอยู่ที่จุดเริ่ม}
+  - {when: gap < 0.001, tone: ok, text: 'พบกันพอดีที่ {{t}}'}
+  - {tone: info, text: 'ห่างกัน {{gap}} บนสนาม จะพบกันทุก {{tm}}'}
+cases:
+- values: {rel: 2, tm: 150, gap: 120}
+  tone: info
+- with: {t: 150}
+  values: {gap: 0}
+  tone: ok
+- with: {opp: true, t: 60}
+  values: {rel: 12, tm: 25}
+  tone: info
+- with: {t: 0}
+  values: {gap: 0}
+  tone: info
+- with: {b: 7}
+  values: {tm: none}
+  tone: info

@@ -1,0 +1,30 @@
+type: calculator
+title: 'ลองคิดภาษีขั้นบันได: อัตราใช้เฉพาะส่วนที่เกิน'
+description: เงินได้แบ่งเป็นสามขั้น ยกเว้น 5% และ 10% ภาษีแต่ละขั้นคิดเฉพาะเงินที่อยู่ในขั้นนั้น
+config:
+  inputs:
+  - {id: y, kind: range, label: เงินได้, min: 0, max: 800000, step: 10000, default: 380000, unit: ' บาท'}
+  values:
+  - {id: b2, label: เงินในขั้น 5%, formula: 'max(0, min(y, 300000) - 100000)', unit: ' บาท'}
+  - {id: b3, label: เงินในขั้น 10%, formula: 'max(0, y - 300000)', unit: ' บาท'}
+  - {id: t2, label: ภาษีขั้น 5%, formula: b2 * 0.05, unit: ' บาท'}
+  - {id: t3, label: ภาษีขั้น 10%, formula: b3 * 0.1, unit: ' บาท'}
+  - {id: t, label: ภาษีรวม, formula: t2 + t3, unit: ' บาท'}
+  - {id: bad, label: ถ้าคิดอัตราเดียวทั้งก้อน, formula: 'y * if(y > 300000, 0.1, if(y > 100000, 0.05, 0))', unit: ' บาท'}
+  chart:
+    kind: line
+    x: {label: เงินได้, unit: ' บาท', min: 0, max: 800000}
+    y: {label: ภาษี, unit: ' บาท', min: 0, max: 80000}
+    series:
+    - {label: ภาษีขั้นบันได, formula: 'max(0, min(x, 300000) - 100000) * 0.05 + max(0, x - 300000) * 0.1'}
+    - {label: อัตราเดียวทั้งก้อน, formula: 'x * if(x > 300000, 0.1, if(x > 100000, 0.05, 0))'}
+    marks:
+    - {x: y, y: t, label: ตอนนี้}
+  messages:
+  - {when: t == 0, tone: ok, text: ยังอยู่ในขั้นยกเว้น ไม่เสียภาษี}
+  - {tone: info, text: '{{t2}} + {{t3}} = {{t}} ไม่ใช่ {{bad}}'}
+cases:
+- values: {b2: 200000, b3: 80000, t2: 10000, t3: 8000, t: 18000, bad: 38000}
+- with: {y: 100000}
+  values: {t: 0}
+  tone: ok

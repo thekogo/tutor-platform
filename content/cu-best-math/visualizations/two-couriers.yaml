@@ -1,0 +1,35 @@
+type: calculator
+title: 'ลองเทียบสองบริษัท: ถูกกว่าเมื่อไร'
+description: ค่าขนส่งบริษัท A 500 บาทบวก 8 บาทต่อกิโลเมตร เทียบกับบริษัท B ที่ปรับค่าแรกเข้าและราคาต่อกิโลเมตรได้
+config:
+  inputs:
+  - {id: f, kind: range, label: B ค่าแรกเข้า, min: 0, max: 600, step: 50, default: 200, unit: ' บาท'}
+  - {id: k, kind: range, label: B ต่อกิโลเมตร, min: 6, max: 20, step: 1, default: 12, unit: ' บาท'}
+  - {id: d, kind: range, label: ระยะทาง, min: 0, max: 200, step: 5, default: 100, unit: ' กม.'}
+  values:
+  - {id: ca, label: A จ่าย, formula: 500 + 8 * d, unit: ' บาท'}
+  - {id: cb, label: B จ่าย, formula: f + k * d, unit: ' บาท'}
+  - {id: xe, label: เท่ากันที่, formula: 'if(k != 8 and (500 - f) / (k - 8) >= 0, (500 - f) / (k - 8), 0 / 0)', digits: 1, unit: ' กม.', none: ไม่มีจุดตัด}
+  chart:
+    kind: line
+    x: {label: ระยะทาง, unit: ' กม.', min: 0, max: 200}
+    y: {label: ค่าส่ง, unit: ' บาท', min: 0, max: 4000}
+    series:
+    - {label: A, formula: 500 + 8 * x}
+    - {label: B, formula: f + k * x}
+    marks:
+    - {x: xe, y: 500 + 8 * xe, label: เท่ากัน}
+    - {x: d, label: ตอนนี้}
+  messages:
+  - {when: ca == cb, tone: info, text: ค่าส่งเท่ากันพอดี}
+  - {when: ca < cb, tone: ok, text: 'ที่ {{d}} A ถูกกว่า'}
+  - {tone: info, text: 'ที่ {{d}} B ถูกกว่า'}
+cases:
+- values: {ca: 1300, cb: 1400, xe: 75}
+  tone: ok
+- with: {d: 50}
+  values: {cb: 800}
+  tone: info
+- with: {k: 8}
+  values: {xe: none}
+  tone: info

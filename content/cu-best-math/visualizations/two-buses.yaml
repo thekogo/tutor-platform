@@ -1,0 +1,65 @@
+type: calculator
+title: 'ลองเดินรถสองสาย: ออกพร้อมกันอีกเมื่อไร'
+description: จุดแทนเวลาที่รถแต่ละสายออก เริ่มพร้อมกันที่นาทีที่ 0 และตรงกันอีกครั้งที่ ค.ร.น. ของรอบรถ
+config:
+  inputs:
+  - {id: a, kind: range, label: สาย ก ออกทุก, min: 10, max: 30, step: 5, default: 15, unit: ' นาที'}
+  - {id: b, kind: range, label: สาย ข ออกทุก, min: 10, max: 30, step: 5, default: 20, unit: ' นาที'}
+  values:
+  - {id: l, label: ค.ร.น. = ตรงกันอีกครั้ง, formula: 'lcm(a, b)', unit: ' นาที'}
+  - {id: g, label: ห.ร.ม., formula: 'gcd(a, b)'}
+  - {id: p, label: ห.ร.ม. × ค.ร.น., formula: g * l}
+  - {id: ab, label: a × b, formula: a * b}
+  chart:
+    kind: figure
+    label: เวลาที่รถออก
+    x: [-1, 13]
+    y: [0, 3]
+    shapes:
+    - {kind: line, at: [['0', '2'], ['12', '2']]}
+    - {kind: line, at: [['0', '1'], ['12', '1']]}
+    - {kind: line, at: [['0', '0.6'], ['0', '2.4']], dashed: true}
+    - {kind: line, at: [['12', '0.6'], ['12', '2.4']], dashed: true}
+    - {kind: dot, at: [12 * 0 * a / l, '2'], when: 0 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 0 * b / l, '1'], when: 0 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 1 * a / l, '2'], when: 1 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 1 * b / l, '1'], when: 1 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 2 * a / l, '2'], when: 2 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 2 * b / l, '1'], when: 2 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 3 * a / l, '2'], when: 3 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 3 * b / l, '1'], when: 3 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 4 * a / l, '2'], when: 4 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 4 * b / l, '1'], when: 4 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 5 * a / l, '2'], when: 5 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 5 * b / l, '1'], when: 5 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 6 * a / l, '2'], when: 6 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 6 * b / l, '1'], when: 6 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 7 * a / l, '2'], when: 7 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 7 * b / l, '1'], when: 7 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 8 * a / l, '2'], when: 8 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 8 * b / l, '1'], when: 8 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 9 * a / l, '2'], when: 9 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 9 * b / l, '1'], when: 9 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 10 * a / l, '2'], when: 10 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 10 * b / l, '1'], when: 10 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 11 * a / l, '2'], when: 11 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 11 * b / l, '1'], when: 11 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 12 * a / l, '2'], when: 12 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 12 * b / l, '1'], when: 12 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 13 * a / l, '2'], when: 13 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 13 * b / l, '1'], when: 13 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 14 * a / l, '2'], when: 14 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 14 * b / l, '1'], when: 14 * b <= l, tone: 2}
+    - {kind: dot, at: [12 * 15 * a / l, '2'], when: 15 * a <= l, tone: 1}
+    - {kind: dot, at: [12 * 15 * b / l, '1'], when: 15 * b <= l, tone: 2}
+    - {kind: text, at: ['0', '2.7'], text: ออกพร้อมกัน}
+    - {kind: text, at: ['12', '2.7'], text: '{{l}}', strong: true}
+    - {kind: text, at: ['-0.6', '2'], text: ก, strong: true}
+    - {kind: text, at: ['-0.6', '1'], text: ข, strong: true}
+  messages:
+  - {when: a == b, tone: info, text: รอบเท่ากัน ออกพร้อมกันทุกครั้ง}
+  - {when: g > 1 and l < a * b, tone: info, text: 'ตรงกันอีกครั้งที่ {{l}} ไม่ใช่ {{ab}} นาที เพราะ {{a}} กับ {{b}} มีตัวร่วม {{g}}'}
+cases:
+- values: {l: 60, g: 5, p: 300, ab: 300}
+- with: {a: 10}
+  values: {l: 20}

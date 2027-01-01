@@ -1,0 +1,36 @@
+type: calculator
+title: 'ลองจัดรูป: ทำไม a² + b² = c²'
+description: สามเหลี่ยมมุมฉากสี่รูปวางในสี่เหลี่ยมด้าน a + b เหลือช่องตรงกลางเป็นสี่เหลี่ยมจัตุรัสด้าน c
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: 3, max: 12, step: 1, default: 8}
+  - {id: b, kind: range, label: b, min: 3, max: 15, step: 1, default: 15}
+  values:
+  - {id: big, label: (a + b)², formula: (a + b) ^ 2}
+  - {id: tri, label: สามเหลี่ยม 4 รูป = 2ab, formula: 2 * a * b}
+  - {id: c2, label: ช่องกลาง c², formula: big - tri}
+  - {id: c, label: c, formula: sqrt(c2), digits: 2}
+  - {id: area, label: สามเหลี่ยมหนึ่งรูป, formula: a * b / 2}
+  chart:
+    kind: figure
+    label: สี่เหลี่ยมด้าน a + b
+    x: [-1, 28]
+    y: [-1, 28]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], [a, '0'], ['0', b]], tone: 1}
+    - {kind: polygon, at: [[a, '0'], [a+b, '0'], [a+b, a]], tone: 1}
+    - {kind: polygon, at: [[a+b, a], [a+b, a+b], [b, a+b]], tone: 1}
+    - {kind: polygon, at: [[b, a+b], ['0', a+b], ['0', b]], tone: 1}
+    - {kind: polygon, at: [[a, '0'], [a+b, a], [b, a+b], ['0', b]], tone: 2, label: c²}
+  messages:
+  - {when: abs(c - round(c)) < 0.0001, tone: ok, text: 'c = {{c}} ลงตัว เป็นชุดที่ข้อสอบชอบใช้ เส้นรอบรูป a + b + c'}
+  - {tone: info, text: '{{big}} − {{tri}} = {{c2}} คือ a² + b² พอดี'}
+cases:
+- values: {big: 529, tri: 240, c2: 289, c: 17, area: 60}
+  tone: ok
+- with: {a: 3, b: 4}
+  values: {c: 5}
+  tone: ok
+- with: {a: 4, b: 4}
+  values: {c: 5.66}
+  tone: info

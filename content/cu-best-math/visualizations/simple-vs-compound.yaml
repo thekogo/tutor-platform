@@ -1,0 +1,30 @@
+type: calculator
+title: 'ลองฝากนานขึ้น: เชิงเดี่ยวกับทบต้น'
+description: ยอดเงินจากดอกเบี้ยเชิงเดี่ยวเทียบกับทบต้น เมื่อเงินต้น 20,000 บาท
+config:
+  inputs:
+  - {id: r, kind: range, label: ดอกเบี้ยต่อปี, min: 1, max: 20, step: 1, default: 5, unit: '%'}
+  - {id: t, kind: range, label: จำนวนปี, min: 1, max: 30, step: 1, default: 2, unit: ' ปี'}
+  values:
+  - {id: s, label: เชิงเดี่ยว, formula: 20000 * (1 + r * t / 100), unit: ' บาท'}
+  - {id: c, label: ทบต้น, formula: 20000 * (1 + r / 100) ^ t, unit: ' บาท'}
+  - {id: d, label: ต่างกัน, formula: c - s, unit: ' บาท'}
+  chart:
+    kind: line
+    x: {label: ปี, min: 0, max: 'max(5, t)', whole: true}
+    y: {label: เงินรวม, unit: ' บาท', min: 0}
+    series:
+    - {label: ทบต้น, formula: 20000 * (1 + r / 100) ^ x}
+    - {label: เชิงเดี่ยว, formula: 20000 * (1 + r * x / 100)}
+    marks:
+    - {x: t, y: c, label: ทบต้น}
+  messages:
+  - {when: t == 1, tone: info, text: ปีแรกเท่ากัน เพราะยังไม่มีดอกเบี้ยให้ทบ}
+  - {when: t == 2, tone: ok, text: 'ต่างกัน {{d}} ตรงกับสูตร P × r² ใน 2 ปี'}
+  - {tone: info, text: 'ต่างกัน {{d}} ยิ่งนานยิ่งห่าง เพราะดอกเบี้ยทำดอกเบี้ย'}
+cases:
+- values: {s: 22000, c: 22050, d: 50}
+  tone: ok
+- with: {t: 1}
+  values: {d: 0}
+  tone: info

@@ -1,0 +1,44 @@
+type: calculator
+title: 'ลองเลื่อนส่วนซ้อน: น้อยสุดและมากสุดได้เท่าไร'
+description: แผนภาพเวนน์สองเซต ปรับจำนวนทั้งหมด จำนวนในแต่ละวิชา และส่วนที่ซ้อนกัน แล้วดูว่าแต่ละส่วนติดลบหรือไม่
+config:
+  inputs:
+  - {id: u, kind: range, label: นักศึกษาทั้งหมด, min: 40, max: 80, step: 5, default: 50, unit: ' คน'}
+  - {id: a, kind: range, label: ลงวิชา X, min: 10, max: 50, step: 1, default: 35, unit: ' คน'}
+  - {id: b, kind: range, label: ลงวิชา Y, min: 10, max: 50, step: 1, default: 28, unit: ' คน'}
+  - {id: o, kind: range, label: ลงทั้งสอง, min: 0, max: 50, step: 1, default: 20, unit: ' คน'}
+  values:
+  - {id: x1, formula: a - o}
+  - {id: x3, formula: b - o}
+  - {id: x4, formula: u - (a + b - o)}
+  - {id: un, label: ลงอย่างน้อยหนึ่งวิชา, formula: a + b - o, unit: ' คน'}
+  - {id: mn, label: ซ้อนน้อยสุด, formula: 'max(0, a + b - u)', unit: ' คน'}
+  - {id: mx, label: ซ้อนมากสุด, formula: 'min(a, b)', unit: ' คน'}
+  chart:
+    kind: figure
+    label: นักศึกษา {{u}}
+    x: [-1, 11]
+    y: [-0.5, 7]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], ['10', '0'], ['10', '6'], ['0', '6']], fill: false}
+    - {kind: circle, at: ['3.4', '3'], r: '2.4', fill: true, tone: 1}
+    - {kind: circle, at: ['6.6', '3'], r: '2.4', fill: true, tone: 2}
+    - {kind: text, at: ['2.1', '3'], text: '{{x1}}', strong: true}
+    - {kind: text, at: ['5', '3'], text: '{{o}}', strong: true}
+    - {kind: text, at: ['7.9', '3'], text: '{{x3}}', strong: true}
+    - {kind: text, at: ['9.3', '0.5'], text: '{{x4}}', strong: true}
+    - {kind: text, at: ['3.4', '5.7'], text: X, strong: true}
+    - {kind: text, at: ['6.6', '5.7'], text: Y, strong: true}
+  messages:
+  - {when: x1 < 0 or x3 < 0, tone: error, text: 'ส่วนที่ลงวิชาเดียวติดลบ ซ้อนได้ไม่เกิน {{mx}}'}
+  - {when: x4 < 0, tone: error, text: 'ส่วนที่ไม่ลงเลยติดลบ ต้องซ้อนอย่างน้อย {{mn}}'}
+  - {tone: ok, text: 'เป็นไปได้ ส่วนซ้อนอยู่ระหว่าง {{mn}} ถึง {{mx}}'}
+cases:
+- values: {un: 43, mn: 13, mx: 28}
+  tone: ok
+- with: {o: 12}
+  values: {un: 51}
+  tone: error
+- with: {o: 29}
+  values: {un: 34}
+  tone: error

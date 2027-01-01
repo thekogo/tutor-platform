@@ -1,0 +1,35 @@
+type: calculator
+title: 'ลองเติมน้ำ: นมคงที่ อัตราส่วนเปลี่ยน'
+description: นมกับน้ำ 4:1 รวม 50 ลิตร เติมเฉพาะน้ำ แล้วดูอัตราส่วนนมต่อน้ำ
+config:
+  inputs:
+  - {id: a, kind: range, label: เติมน้ำ, min: 0, max: 40, step: 1, default: 5, unit: ' ลิตร'}
+  values:
+  - {id: w, label: น้ำ, formula: 10 + a, unit: ' ลิตร'}
+  - {id: r, label: นม ÷ น้ำ, formula: 40 / w, digits: 2}
+  - {id: t, label: รวม, formula: 40 + w, unit: ' ลิตร'}
+  chart:
+    kind: bar
+    label: ลิตร
+    unit: ' ลิตร'
+    bars:
+    - {label: นม, to: '40', highlight: '1'}
+    - {label: น้ำ, to: w}
+    highlight: คงที่
+    references:
+    - {at: '20', label: เป้าของน้ำ}
+    min: 0
+    max: 55
+  messages:
+  - {when: a == 10, tone: ok, text: 'ได้ 2:1 พอดี รวมเป็น {{t}}'}
+  - {when: a < 10, tone: info, text: 'ตอนนี้นม 40 ต่อน้ำ {{w}} เท่ากับ {{r}} ต่อ 1 ยังต้องเติมน้ำอีก'}
+  - {tone: info, text: 'เติมเกินแล้ว เหลือ {{r}} ต่อ 1'}
+cases:
+- values: {w: 15, r: 2.67}
+  tone: info
+- with: {a: 10}
+  values: {w: 20, r: 2, t: 60}
+  tone: ok
+- with: {a: 20}
+  values: {r: 1.33}
+  tone: info

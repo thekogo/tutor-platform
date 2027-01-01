@@ -1,0 +1,28 @@
+type: calculator
+title: 'ลองเลื่อนค่าเงินบาท: ใครได้ ใครเสีย'
+description: เงินบาทที่ผู้ส่งออกได้รับและผู้ที่เป็นหนี้ดอลลาร์ต้องจ่าย เมื่ออัตราแลกเปลี่ยนเปลี่ยนจาก 33 บาทต่อดอลลาร์
+config:
+  inputs:
+  - {id: fx, kind: range, label: ค่าเงินใหม่, min: 28, max: 40, step: 1, default: 36, unit: ' บาทต่อดอลลาร์'}
+  - {id: usd, kind: range, label: มูลค่า, min: 100, max: 1000, step: 100, default: 100, unit: ' ดอลลาร์'}
+  values:
+  - {id: b0, label: เดิมที่ 33 บาท, formula: 33 * usd, unit: ' บาท'}
+  - {id: b1, label: ตอนนี้, formula: fx * usd, unit: ' บาท'}
+  - {id: diff, label: ต่างกัน, formula: b1 - b0, unit: ' บาท'}
+  chart:
+    kind: bar
+    label: เงินบาทที่แลกได้หรือต้องจ่าย
+    unit: ' บาท'
+    bars:
+    - {label: เดิม 33 บาท, to: b0}
+    - {label: ใหม่, to: b1, highlight: '1'}
+    highlight: อัตราใหม่
+    min: 0
+  messages:
+  - {when: fx > 33, tone: info, text: 'บาทอ่อน ผู้ส่งออกได้เพิ่ม {{diff}} แต่คนที่ต้องจ่ายหนี้ดอลลาร์ก็จ่ายเพิ่มเท่ากัน'}
+  - {when: fx < 33, tone: info, text: บาทแข็ง ผู้ส่งออกได้เงินบาทน้อยลง ผู้นำเข้าและคนเป็นหนี้ดอลลาร์จ่ายน้อยลง}
+  - {tone: ok, text: ค่าเงินเท่าเดิม ไม่มีใครได้หรือเสีย}
+cases:
+- values: {b0: 3300, b1: 3600, diff: 300}
+- with: {fx: 32}
+  values: {diff: -100}

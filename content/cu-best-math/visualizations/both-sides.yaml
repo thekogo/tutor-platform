@@ -1,0 +1,33 @@
+type: calculator
+title: 'ลองดูสมการเป็นสองเส้น: ตัดกันที่ไหน'
+description: แต่ละข้างของสมการ px + q = rx + s เป็นเส้นตรงหนึ่งเส้น คำตอบคือค่า x ที่จุดตัด
+config:
+  inputs:
+  - {id: p, kind: range, label: p (ซ้าย), min: -5, max: 5, step: 1, default: 4}
+  - {id: q, kind: range, label: q (ซ้าย), min: -9, max: 9, step: 1, default: -9}
+  - {id: r, kind: range, label: r (ขวา), min: -5, max: 5, step: 1, default: 1}
+  - {id: s, kind: range, label: s (ขวา), min: -9, max: 9, step: 1, default: 6}
+  values:
+  - {id: sol, label: x, formula: (s - q) / (p - r), digits: 2, none: ไม่มีค่าเดียว}
+  chart:
+    kind: line
+    x: {label: x, min: -10, max: 10, whole: true}
+    y: {label: ค่าของแต่ละข้าง, min: -40, max: 40}
+    series:
+    - {label: ซ้าย px + q, formula: p * x + q}
+    - {label: ขวา rx + s, formula: r * x + s}
+    marks:
+    - {x: sol, y: p * sol + q, label: คำตอบ}
+  messages:
+  - {when: p == r and q == s, tone: info, text: เป็นเส้นเดียวกัน ทุกค่า x เป็นคำตอบ}
+  - {when: p == r, tone: error, text: ความชันเท่ากันแต่คนละเส้น ขนานกัน ไม่มีคำตอบ}
+  - {tone: ok, text: 'สองข้างเท่ากันที่ x = {{sol}}'}
+cases:
+- values: {sol: 5}
+  tone: ok
+- with: {p: 1}
+  values: {sol: none}
+  tone: error
+- with: {p: 1, q: 6}
+  values: {sol: none}
+  tone: info

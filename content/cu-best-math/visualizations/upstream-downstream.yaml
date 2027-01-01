@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองเพิ่มกระแสน้ำ: ได้เปรียบขาไป เสียเปรียบขากลับ'
+description: เรือไปกลับระยะ 15 กิโลเมตร เวลาตามน้ำลดลงแต่เวลาทวนน้ำเพิ่มมากกว่า
+config:
+  inputs:
+  - {id: b, kind: range, label: เรือในน้ำนิ่ง, min: 5, max: 20, step: 1, default: 8, unit: ' กม./ชม.'}
+  - {id: c, kind: range, label: กระแสน้ำ, min: 0, max: 8, step: 0.5, default: 2, unit: ' กม./ชม.'}
+  values:
+  - {id: dn, label: ความเร็วตามน้ำ, formula: b + c, digits: 1, unit: ' กม./ชม.'}
+  - {id: up, label: ความเร็วทวนน้ำ, formula: b - c, digits: 1, unit: ' กม./ชม.'}
+  - {id: t1, label: เวลาตามน้ำ, formula: 15 / dn, digits: 2, unit: ' ชม.'}
+  - {id: t2, label: เวลาทวนน้ำ, formula: 'if(up > 0, 15 / up, 0 / 0)', digits: 2, unit: ' ชม.', none: กลับไม่ได้}
+  - {id: t, label: รวม, formula: t1 + t2, digits: 2, unit: ' ชม.', none: กลับไม่ได้}
+  - {id: still, label: ถ้าน้ำนิ่ง, formula: 30 / b, digits: 2, unit: ' ชม.'}
+  chart:
+    kind: bar
+    label: ชั่วโมง
+    unit: ' ชม.'
+    digits: 2
+    bars:
+    - {label: ตามน้ำ, to: t1}
+    - {label: ทวนน้ำ, from: '0', to: 'if(up > 0, t2, 0)'}
+    - {label: รวม, from: '0', to: 'if(up > 0, t, 0)', highlight: '1'}
+    - {label: น้ำนิ่ง, to: still}
+    highlight: ไปกลับ
+    min: 0
+  messages:
+  - {when: up <= 0, tone: error, text: กระแสน้ำแรงเท่าหรือเกินเรือ แล่นทวนกลับไม่ได้}
+  - {when: c == 0, tone: info, text: น้ำนิ่ง ไปกลับใช้เวลาเท่ากัน}
+  - {tone: info, text: 'รวม {{t}} นานกว่าน้ำนิ่ง {{still}} เสมอ เพราะใช้เวลากับขาทวนน้ำนานกว่า'}
+cases:
+- values: {dn: 10, up: 6, t1: 1.5, t2: 2.5, t: 4, still: 3.75}
+  tone: info
+- with: {c: 8}
+  values: {t: none}
+  tone: error
+- with: {c: 0}
+  values: {t: 3.75}
+  tone: info

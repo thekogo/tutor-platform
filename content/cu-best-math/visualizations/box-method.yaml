@@ -1,0 +1,38 @@
+type: calculator
+title: 'ลองใช้กล่องล้อม: หักสามมุมออก'
+description: สามเหลี่ยมที่มีจุดยอด (0, 0), (a, b), (c, d) อยู่ในกล่องสี่เหลี่ยม พื้นที่คือกล่องลบสามเหลี่ยมมุมฉากสามรูป
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: 3, max: 8, step: 1, default: 4}
+  - {id: b, kind: range, label: b, min: 0, max: 3, step: 1, default: 1}
+  - {id: e, kind: range, label: c, min: 0, max: 3, step: 1, default: 1}
+  - {id: d, kind: range, label: d, min: 3, max: 6, step: 1, default: 3}
+  values:
+  - {id: box, label: กล่อง a × d, formula: a * d}
+  - {id: t1, label: มุมล่าง, formula: a * b / 2, digits: 1}
+  - {id: t2, label: มุมขวาบน, formula: (a - e) * (d - b) / 2, digits: 1}
+  - {id: t3, label: มุมซ้าย, formula: e * d / 2, digits: 1}
+  - {id: s, label: พื้นที่สามเหลี่ยม, formula: box - t1 - t2 - t3, digits: 1}
+  - {id: f, label: ตรวจด้วยสูตร ½|ad − bc|, formula: abs(a * d - b * e) / 2, digits: 1}
+  chart:
+    kind: figure
+    label: กล่องล้อมรอบ
+    x: [-2, 10]
+    y: [-1, 7]
+    axes: true
+    shapes:
+    - {kind: polygon, at: [['0', '0'], [a, '0'], [a, d], ['0', d]], fill: false, dashed: true}
+    - {kind: polygon, at: [['0', '0'], [a, '0'], [a, b]], tone: 2, when: b > 0}
+    - {kind: polygon, at: [[a, b], [a, d], [e, d]], tone: 2, when: b < d and e < a}
+    - {kind: polygon, at: [['0', '0'], [e, d], ['0', d]], tone: 2, when: e > 0}
+    - {kind: polygon, at: [['0', '0'], [a, b], [e, d]], tone: 1}
+    - {kind: dot, at: [a, b], label: '({{a}}, {{b}})', side: e}
+    - {kind: dot, at: [e, d], label: '({{e}}, {{d}})', side: n}
+  messages:
+  - {when: s == 0, tone: error, text: สามจุดอยู่บนเส้นเดียวกัน พื้นที่เป็น 0}
+  - {tone: info, text: '{{box}} − {{t1}} − {{t2}} − {{t3}} = {{s}} ตรงกับสูตร'}
+cases:
+- values: {box: 12, t1: 2, t2: 3, t3: 1.5, s: 5.5, f: 5.5}
+- with: {a: 3, b: 3, e: 3}
+  values: {s: 0}
+  tone: error

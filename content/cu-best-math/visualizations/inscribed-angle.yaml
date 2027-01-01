@@ -1,0 +1,35 @@
+type: calculator
+title: 'ลองเลื่อนจุดบนวงกลม: มุมเป็นครึ่งหนึ่งเสมอ'
+description: จุด A และ B ตรึงอยู่ จุด C เลื่อนบนส่วนโค้งใหญ่ มุมที่ C เป็นครึ่งหนึ่งของมุมที่จุดศูนย์กลาง
+config:
+  inputs:
+  - {id: w, kind: range, label: มุม AOB, min: 40, max: 180, step: 10, default: 80, unit: °}
+  - {id: p, kind: range, label: ตำแหน่งของ C, min: 50, max: 130, step: 5, default: 110, unit: °}
+  values:
+  - {id: i, label: มุม ACB, formula: w / 2, unit: °}
+  - {id: o, label: มุม OAB, formula: (180 - w) / 2, unit: °}
+  chart:
+    kind: figure
+    label: O เป็นจุดศูนย์กลาง
+    x: [-5.5, 5.5]
+    y: [-4, 4]
+    points: {O: ['0', '0'], A: [3*cos(270 - w/2), 3*sin(270 - w/2)], B: [3*cos(270 + w/2), 3*sin(270 + w/2)], C: [3*cos(p), 3*sin(p)]}
+    shapes:
+    - {kind: circle, at: O, r: '3'}
+    - {kind: line, at: [A, O, B], tone: 2}
+    - {kind: line, at: [A, C, B], tone: 1}
+    - {kind: line, at: [A, B], dashed: true}
+    - {kind: angle, at: [A, O, B], tone: 2}
+    - {kind: angle, at: [A, C, B], tone: 1}
+    - {kind: text, at: [3.5*cos(270 - w/2), 3.5*sin(270 - w/2)], text: A, strong: true}
+    - {kind: text, at: [3.5*cos(270 + w/2), 3.5*sin(270 + w/2)], text: B, strong: true}
+    - {kind: text, at: [3.5*cos(p), 3.5*sin(p)], text: C, strong: true}
+    - {kind: text, at: ['-0.4', '0.3'], text: O}
+  messages:
+  - {when: w == 180, tone: ok, text: 'AB เป็นเส้นผ่านศูนย์กลาง มุมในครึ่งวงกลมจึงเป็น {{i}}'}
+  - {tone: info, text: 'เลื่อน C ไปที่ไหนบนส่วนโค้งนี้ มุม ACB ก็ยังเป็น {{i}} ครึ่งหนึ่งของ {{w}}'}
+cases:
+- values: {i: 40, o: 50}
+- with: {w: 180}
+  values: {i: 90, o: 0}
+  tone: ok

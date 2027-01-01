@@ -1,0 +1,36 @@
+type: calculator
+title: 'ลองให้ B กลับก่อน: งานเสร็จช้าลงเท่าไร'
+description: งาน 30 หน่วย A ทำ 3 B ทำ 2 หน่วยต่อวัน เริ่มพร้อมกัน B ออกไปก่อนงานเสร็จ
+config:
+  inputs:
+  - {id: e, kind: range, label: B ออกก่อนงานเสร็จ, min: 0, max: 10, step: 1, default: 5, unit: ' วัน'}
+  values:
+  - {id: t, label: งานเสร็จใน, formula: (30 + 2 * e) / 5, digits: 1, unit: ' วัน'}
+  - {id: tb, label: B ทำงาน, formula: t - e, digits: 1, unit: ' วัน'}
+  - {id: wa, label: A ทำได้, formula: 3 * t, digits: 1, unit: ' หน่วย'}
+  - {id: wb, label: B ทำได้, formula: 2 * tb, digits: 1, unit: ' หน่วย'}
+  chart:
+    kind: bar
+    label: วันที่ทำงาน
+    unit: ' วัน'
+    digits: 1
+    bars:
+    - {label: A, from: '0', to: t}
+    - {label: B, from: '0', to: tb}
+    - {label: B หายไป, from: tb, to: t, highlight: '1'}
+    highlight: B ไม่อยู่
+    min: 0
+    max: 10.5
+  messages:
+  - {when: e == 0, tone: info, text: 'B อยู่จนจบ เสร็จใน {{t}}'}
+  - {when: tb == 0, tone: error, text: 'B ไม่ได้ทำเลย A ทำคนเดียว {{t}}'}
+  - {tone: ok, text: '{{wa}} + {{wb}} รวมได้ 30 หน่วย งานเสร็จใน {{t}}'}
+cases:
+- values: {t: 8, tb: 3, wa: 24, wb: 6}
+  tone: ok
+- with: {e: 0}
+  values: {t: 6}
+  tone: info
+- with: {e: 10}
+  values: {t: 10, tb: 0}
+  tone: error

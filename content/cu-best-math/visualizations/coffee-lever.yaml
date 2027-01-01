@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองเล่นคานงัด: จุดสมดุลอยู่ใกล้ฝั่งที่หนักกว่า'
+description: คานที่ปลายซ้ายคือกาแฟกิโลกรัมละ 200 บาท ปลายขวา 350 บาท จุดหมุนคือราคาเฉลี่ยตามน้ำหนัก
+config:
+  inputs:
+  - {id: w1, kind: range, label: กาแฟ 200 บาท, min: 1, max: 10, step: 1, default: 1, unit: ' กก.'}
+  - {id: w2, kind: range, label: กาแฟ 350 บาท, min: 1, max: 10, step: 1, default: 1, unit: ' กก.'}
+  values:
+  - {id: m, label: ราคาเฉลี่ย, formula: (200 * w1 + 350 * w2) / (w1 + w2), digits: 1, unit: ' บาท'}
+  - {id: d1, label: ห่างจาก 200, formula: m - 200, digits: 1}
+  - {id: d2, label: ห่างจาก 350, formula: 350 - m, digits: 1}
+  - {id: t1, label: น้ำหนัก × ระยะ ฝั่งซ้าย, formula: w1 * d1, digits: 1}
+  - {id: t2, label: น้ำหนัก × ระยะ ฝั่งขวา, formula: w2 * d2, digits: 1}
+  - {id: p, formula: (m - 200) / 15}
+  chart:
+    kind: figure
+    label: คานงัดราคา
+    x: [-2, 12]
+    y: [-2.6, 3.6]
+    shapes:
+    - {kind: line, at: [['0', '0'], ['10', '0']]}
+    - {kind: polygon, at: [[p, '0'], [p - 0.5, '-0.9'], [p + 0.5, '-0.9']], tone: 3}
+    - {kind: circle, at: ['0', 0.35 * sqrt(w1)], r: 0.35 * sqrt(w1), fill: true, tone: 1}
+    - {kind: circle, at: ['10', 0.35 * sqrt(w2)], r: 0.35 * sqrt(w2), fill: true, tone: 2}
+    - {kind: text, at: ['0', '-0.6'], text: '200', strong: true}
+    - {kind: text, at: ['10', '-0.6'], text: '350', strong: true}
+    - {kind: text, at: [p, '-1.5'], text: '{{m}}', strong: true}
+    - {kind: text, at: ['0', 0.7 * sqrt(w1) + 0.6], text: '{{w1}}'}
+    - {kind: text, at: ['10', 0.7 * sqrt(w2) + 0.6], text: '{{w2}}'}
+  messages:
+  - {when: abs(m - 260) < 0.01, tone: ok, text: 'ได้ 260 บาทพอดี อัตราส่วน 3:2 ตรงกับระยะ 90:60 ที่สลับกัน'}
+  - {when: w1 == w2, tone: info, text: น้ำหนักเท่ากัน ราคาเฉลี่ยจึงอยู่กึ่งกลาง}
+  - {tone: info, text: 'ราคาเฉลี่ย {{m}} เอียงเข้าหาฝั่งที่ใส่มากกว่า น้ำหนัก × ระยะสองฝั่งเท่ากันเสมอ'}
+cases:
+- values: {m: 275}
+  tone: info
+- with: {w1: 3, w2: 2}
+  values: {m: 260, d1: 60, d2: 90, t1: 180, t2: 180}
+  tone: ok

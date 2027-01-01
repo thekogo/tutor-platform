@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองลดหนึ่งส่วน: วงกลมทั้งวงเปลี่ยนตาม'
+description: แผนภูมิวงกลมของยอดขาย สินค้า Q เปลี่ยนเป็นร้อยละขณะที่ส่วนอื่นคงเดิม ดูส่วนแบ่งและมุมใหม่
+config:
+  inputs:
+  - {id: q, kind: range, label: ส่วนแบ่งเดิมของ Q, min: 10, max: 80, step: 5, default: 40, unit: '%'}
+  - {id: g, kind: range, label: ยอดขาย Q เปลี่ยน, min: -75, max: 100, step: 5, default: -25, unit: '%'}
+  values:
+  - {id: nq, label: ยอด Q ใหม่ (เดิมรวม 100), formula: q * (100 + g) / 100, digits: 1}
+  - {id: t, label: ยอดรวมใหม่, formula: 100 - q + nq, digits: 1}
+  - {id: s, label: ส่วนแบ่งใหม่, formula: nq / t * 100, digits: 1, unit: '%'}
+  - {id: an, label: มุมใหม่, formula: s * 3.6, unit: °}
+  - {id: bad, label: ถ้าลดส่วนแบ่งตรง ๆ, formula: q * (100 + g) / 100, digits: 1, unit: '%'}
+  chart:
+    kind: figure
+    label: 'ซ้าย: เดิม ขวา: ใหม่'
+    x: [-7.5, 7.5]
+    y: [-3.8, 3.6]
+    shapes:
+    - {kind: circle, at: ['-3.7', '0'], r: '3'}
+    - {kind: sector, at: ['-3.7', '0'], r: '3', from: 90 - 3.6 * q, to: '90', tone: 1}
+    - {kind: circle, at: ['3.7', '0'], r: '3'}
+    - {kind: sector, at: ['3.7', '0'], r: '3', from: 90 - an, to: '90', tone: 1}
+    - {kind: text, at: ['-3.7', '-3.45'], text: '{{q}}', strong: true}
+    - {kind: text, at: ['3.7', '-3.45'], text: '{{s}}', strong: true}
+  messages:
+  - {when: g == 0, tone: info, text: ยอดขายไม่เปลี่ยน ส่วนแบ่งเท่าเดิม}
+  - {tone: info, text: 'ส่วนแบ่งใหม่ {{s}} ไม่ใช่ {{bad}} เพราะยอดรวมเปลี่ยนเป็น {{t}} ด้วย'}
+cases:
+- values: {nq: 30, t: 90, s: 33.3, an: 120, bad: 30}
+- with: {g: 0}
+  values: {s: 40}
