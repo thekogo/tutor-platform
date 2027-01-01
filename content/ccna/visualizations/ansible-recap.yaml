@@ -1,0 +1,65 @@
+type: flow-simulator
+title: 'Try it: ok, changed, failed or unreachable?'
+description: One task should give a device the line logging host 10.1.1.50. Choose the device, whether it is the first run, a second run or a dry run with
+  --check, and the module. The diagram shows what Ansible does on the way, and the result is the status that the play recap counts.
+config:
+  inputs:
+  - {id: host, kind: select, label: Device, options: ['r1, line is missing', 'r2, line is there', 'sw1, no answer on SSH']}
+  - {id: run, kind: select, label: Run, options: [first run, the same playbook again, first run with --check]}
+  - {id: mod, kind: select, label: Module, options: [ios_config, ios_command]}
+  rows:
+  - - {id: ctl, label: Control node, note: playbook}
+  - - {id: ssh, label: SSH to the device}
+  - - {id: cmp, label: Compare, note: with running config}
+    - {id: exe, label: EXEC prompt}
+  - - {id: push, label: Push the line}
+    - {id: same, label: Nothing to do}
+  edges: [[ctl, ssh], [ssh, cmp], [ssh, exe], [cmp, push], [cmp, same]]
+  rules:
+  - {go: [ssh]}
+  - when: {host: 'sw1, no answer on SSH'}
+    steps:
+    - {problem: true, text: No connection.}
+    result: {status: unreachable=1, tone: error, at: ssh, summary: 'No task ran on sw1, so it still lacks the line. Repair SSH and run again with `--limit
+        sw1`.'}
+  - when: {mod: ios_command, run: first run with --check}
+    go: [exe]
+    steps: ['In check mode `ios_command` runs only show commands, so it does not send this line.']
+    result: {status: Not tested, tone: info, at: exe, summary: 'The dry run does not find the mistake: this module cannot configure anything.'}
+  - when: {mod: ios_command}
+    go: [exe]
+    steps:
+    - {problem: true, text: 'The device answers `% Invalid input detected`, because this is a configuration command.'}
+    result: {status: failed=1, tone: error, at: exe, summary: '`ios_command` is for show commands. Use `ios_config` here.'}
+  - {go: [cmp], steps: ['`ios_config` reads the running configuration first.']}
+  - when: {host: 'r2, line is there'}
+    go: [same]
+    steps: [The line is already there.]
+    result: {status: ok=1 changed=0, tone: ok, summary: 'Nothing was sent. This is the normal result, not a failure.'}
+  - when: {run: the same playbook again}
+    go: [same]
+    steps: ['The first run added the line, so now it is there.']
+    result: {status: ok=1 changed=0, tone: ok, summary: 'Idempotent: a second run changes nothing.'}
+  - when: {run: first run with --check}
+    go: [same]
+    steps: [The line is missing. With `--check` Ansible reports it but sends nothing.]
+    result: {status: ok=1 changed=1, tone: info, summary: 'It means: would change. With `--diff` you also see the line.'}
+  - go: [push]
+    steps: ['The line is missing, so Ansible sends it.']
+    result: {status: ok=1 changed=1, tone: ok, summary: r1 was different from the playbook and is now the same.}
+cases:
+- {status: ok=1 changed=1, reaches: push}
+- with: {run: the same playbook again}
+  status: ok=1 changed=0
+  reaches: same
+- with: {host: 'r2, line is there'}
+  status: ok=1 changed=0
+- with: {host: 'sw1, no answer on SSH'}
+  status: unreachable=1
+  at: ssh
+- with: {mod: ios_command}
+  status: failed=1
+  at: exe
+- with: {run: first run with --check}
+  status: ok=1 changed=1
+  reaches: same

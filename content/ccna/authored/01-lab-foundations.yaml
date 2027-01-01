@@ -48,6 +48,10 @@ lessons:
 
       `exit` goes up one level; `end` or **Ctrl+Z** goes straight to privileged EXEC. To run an EXEC command from configuration mode, prefix it with `do` (for example `do show ip interface brief`).
 
+      Try it: pick a prompt and a command, and see whether IOS accepts it there and which prompt you get next.
+
+      {{visualization: ios-modes}}
+
       ### CLI habits that save time
 
       - `?` lists what can come next (`show ?`, `ip route ?`); `sh?` lists commands that start with `sh`.
@@ -370,6 +374,10 @@ lessons:
       ```
 
       Reading it: from R1 the default source is the R1–R2 link address 10.1.12.1, and R3 has a static route back to 10.1.12.0/24, so it works. Sourced from the LAN (10.1.1.1), the echo reaches the server but R3 has no route back to 10.1.1.0/24, so replies die. Fix: on R3, `ip route 10.1.1.0 255.255.255.0 10.1.23.2` (or a default route toward R2). Extended ping with a LAN source found it in two commands.
+
+      Try it: change the source of the ping and the fault, and see where the echo or its reply is lost.
+
+      {{visualization: extended-ping}}
 
       ## IOS commands
 

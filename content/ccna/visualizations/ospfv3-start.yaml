@@ -1,0 +1,61 @@
+type: flow-simulator
+title: 'Try it: does OSPFv3 start on R2?'
+description: R2 is a new router with ipv6 ospf 1 area 0 on its link to R1. Choose whether IPv6 routing is enabled, whether R2 has any IPv4 address, whether
+  the router ID is set by hand, and how the link compares with R1. OSPFv3 needs a 32-bit router ID before it starts. After that the neighbours meet over
+  link-local addresses, so different global prefixes do not matter.
+config:
+  inputs:
+  - {id: routing, kind: toggle, label: ipv6 unicast-routing on R2, default: true}
+  - {id: v4, kind: toggle, label: R2 has an IPv4 address}
+  - {id: rid, kind: toggle, label: router-id 2.2.2.2 is set}
+  - {id: link, kind: select, label: Link to R1, options: [same area and prefix, 'same area, new prefix', area 1 on R2]}
+  rows:
+  - - {id: proc, label: OSPFv3 on R2}
+  - - {id: id, label: Router ID, note: 32 bits}
+  - - {id: hello, label: Hellos, note: 'fe80::2 to ff02::5'}
+  - - {id: full, label: FULL, note: neighbour of R1}
+  edges: [[proc, id], [id, hello], [hello, full]]
+  rules:
+  - when: {routing: false}
+    steps:
+    - {problem: true, text: IPv6 routing is off.}
+    result: {status: Not running, tone: error, at: proc, summary: Type `ipv6 unicast-routing` first.}
+  - {go: [id]}
+  - when: {rid: false, v4: false}
+    steps:
+    - {problem: true, text: 'No router ID is configured, and there is no IPv4 address to take one from.'}
+    result: {status: No router ID, tone: error, at: id, summary: 'The log says `could not pick a router-id, please configure manually`. Set `router-id 2.2.2.2`.'}
+  - when: {rid: true}
+    go: [hello]
+    steps: ['The router ID is 2.2.2.2, set by hand. It looks like an IPv4 address but is only a number.']
+  - when: {rid: false}
+    go: [hello]
+    steps: [R2 takes its IPv4 address as router ID. Setting one by hand is still better.]
+  - when: {link: area 1 on R2}
+    steps:
+    - {problem: true, text: R1 expects area 0. The Hello says area 1.}
+    result: {status: No neighbour, tone: error, at: hello, summary: 'The same rule as in OSPFv2: the area must match.'}
+  - when: {link: 'same area, new prefix'}
+    go: [full]
+    steps: ['The Hellos come from link-local addresses, so the global prefixes are not compared.']
+    result: {status: FULL, tone: ok, summary: In OSPFv2 a different subnet would stop them. In OSPFv3 it does not.}
+  - go: [full]
+    steps: ['Area, timers and network type match.']
+    result: {status: FULL, tone: ok, summary: 'The next hop in the routing table will be a link-local address, fe80::.'}
+cases:
+- {status: No router ID, at: id}
+- with: {rid: true}
+  status: FULL
+  reaches: full
+- with: {v4: true}
+  status: FULL
+  reaches: full
+- with: {rid: true, link: 'same area, new prefix'}
+  status: FULL
+  reaches: full
+- with: {rid: true, link: area 1 on R2}
+  status: No neighbour
+  at: hello
+- with: {rid: true, routing: false}
+  status: Not running
+  at: proc

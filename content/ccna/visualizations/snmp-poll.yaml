@@ -1,0 +1,55 @@
+type: flow-simulator
+title: 'Try it: does the agent answer?'
+description: 'The monitoring system at 10.1.1.60 sends an SNMPv2c request to the agent on R1. Choose the request (Get sysUpTime or Set sysContact), the
+  community string it uses, and which address access list 10 permits. R1 has the communities N3tM0n-RO (read-only) and N3tM0n-RW (read-write). A wrong string
+  and a wrong ACL look the same to the manager: a timeout.'
+config:
+  inputs:
+  - {id: op, kind: select, label: Request, options: [Get sysUpTime, Set sysContact]}
+  - {id: com, kind: select, label: Community in the request, options: [N3tM0n-RO, N3tM0n-RW, n3tm0n-ro (wrong case)]}
+  - {id: acl, kind: select, label: access-list 10 permit host, options: [10.1.1.61, 10.1.1.60]}
+  rows:
+  - - {id: nms, label: NMS, note: 10.1.1.60}
+  - - {id: com, label: Community, note: 'known?'}
+  - - {id: acl, label: ACL 10, note: 'source allowed?'}
+  - - {id: mib, label: MIB, note: read or write}
+  - - {id: back, label: Response}
+  edges: [[nms, com], [com, acl], [acl, mib], [mib, back]]
+  rules:
+  - {go: [com], steps: [The request goes to UDP 161 on R1.]}
+  - when: {com: n3tm0n-ro (wrong case)}
+    steps:
+    - {problem: true, text: 'Community strings are case-sensitive, and R1 has no such string.'}
+    result: {status: Timeout, tone: error, at: com, summary: R1 does not answer and counts `Unknown community name` in `show snmp`.}
+  - {go: [acl], steps: ['The string {{com}} exists on R1.']}
+  - when: {acl: 10.1.1.61}
+    steps:
+    - {problem: true, text: 'The request comes from 10.1.1.60, and only .61 is permitted.'}
+    result: {status: Timeout, tone: error, at: acl, summary: 'R1 ignores it. Ping still works, because this ACL filters only SNMP.'}
+  - {go: [mib]}
+  - when: {op: Get sysUpTime}
+    go: [back]
+    steps: [Reading is allowed with both communities.]
+    result: {status: Value returned, tone: ok, summary: The string went over the wire in clear text. SNMPv3 with authPriv would encrypt it.}
+  - when: {com: N3tM0n-RO}
+    steps:
+    - {problem: true, text: A read-only community may not write.}
+    result: {status: Set refused, tone: info, at: mib, summary: Nothing changes on R1. In production this is what you want.}
+  - go: [back]
+    steps: [R1 writes the new value.]
+    result: {status: Changed, tone: info, summary: The running configuration now has a new `snmp-server contact`. Whoever reads this string on the wire
+        can do the same.}
+cases:
+- {status: Timeout, at: acl}
+- with: {acl: 10.1.1.60}
+  status: Value returned
+  reaches: back
+- with: {com: n3tm0n-ro (wrong case), acl: 10.1.1.60}
+  status: Timeout
+  at: com
+- with: {op: Set sysContact, acl: 10.1.1.60}
+  status: Set refused
+  at: mib
+- with: {op: Set sysContact, com: N3tM0n-RW, acl: 10.1.1.60}
+  status: Changed
+  reaches: back

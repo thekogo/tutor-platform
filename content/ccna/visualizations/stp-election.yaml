@@ -1,0 +1,132 @@
+type: calculator
+title: 'Try it: who is root, and which port is blocked?'
+description: 'The triangle of the example: SW1, SW2 and SW3 with MAC addresses 0000.1111.1111, 0000.2222.2222 and 0000.3333.3333 and three links. Change
+  the bridge priorities and the link speeds. The drawing shows the root bridge, the root and designated ports, and the one port that is blocked, with its
+  link dashed.'
+config:
+  inputs:
+  - id: p1
+    kind: select
+    label: SW1 priority
+    options:
+    - {label: '0', value: 0}
+    - {label: '4096', value: 4096}
+    - {label: '24576', value: 24576}
+    - {label: '28672', value: 28672}
+    - {label: '32768', value: 32768}
+    default: 32768
+  - id: p2
+    kind: select
+    label: SW2 priority
+    options:
+    - {label: '0', value: 0}
+    - {label: '4096', value: 4096}
+    - {label: '24576', value: 24576}
+    - {label: '28672', value: 28672}
+    - {label: '32768', value: 32768}
+    default: 32768
+  - id: p3
+    kind: select
+    label: SW3 priority
+    options:
+    - {label: '0', value: 0}
+    - {label: '4096', value: 4096}
+    - {label: '24576', value: 24576}
+    - {label: '28672', value: 28672}
+    - {label: '32768', value: 32768}
+    default: 32768
+  - id: c12
+    kind: select
+    label: Link SW1 to SW2
+    options:
+    - {label: '100 Mbps, cost 19', value: 19}
+    - {label: '1 Gbps, cost 4', value: 4}
+    - {label: '10 Gbps, cost 2', value: 2}
+    default: 4
+  - id: c13
+    kind: select
+    label: Link SW1 to SW3
+    options:
+    - {label: '100 Mbps, cost 19', value: 19}
+    - {label: '1 Gbps, cost 4', value: 4}
+    - {label: '10 Gbps, cost 2', value: 2}
+    default: 4
+  - id: c23
+    kind: select
+    label: Link SW2 to SW3
+    options:
+    - {label: '100 Mbps, cost 19', value: 19}
+    - {label: '1 Gbps, cost 4', value: 4}
+    - {label: '10 Gbps, cost 2', value: 2}
+    default: 4
+  values:
+  - {id: rb, label: 'Root bridge: SW', formula: 'if(p1 <= p2 and p1 <= p3, 1, if(p2 <= p3, 2, 3))'}
+  - {id: rc1, label: Root path cost of SW1, formula: 'if(rb == 1, 0, if(rb == 2, min(c12, c13 + c23), min(c13, c12 + c23)))'}
+  - {id: via1, formula: 'if(rb == 1, 0, if(rb == 2, if(c12 <= c13 + c23, 2, 3), if(c13 <= c12 + c23, 3, 2)))'}
+  - {id: rc2, label: Root path cost of SW2, formula: 'if(rb == 2, 0, if(rb == 1, min(c12, c23 + c13), min(c23, c12 + c13)))'}
+  - {id: via2, formula: 'if(rb == 2, 0, if(rb == 1, if(c12 <= c23 + c13, 1, 3), if(c23 <= c12 + c13, 3, 1)))'}
+  - {id: rc3, label: Root path cost of SW3, formula: 'if(rb == 3, 0, if(rb == 1, min(c13, c23 + c12), min(c23, c13 + c12)))'}
+  - {id: via3, formula: 'if(rb == 3, 0, if(rb == 1, if(c13 <= c23 + c12, 1, 2), if(c23 <= c13 + c12, 2, 1)))'}
+  - {id: x12, formula: 'if(rb == 1 or via1 == 2 or rc1 < rc2 or (rc1 == rc2 and p1 * 10 + 1 < p2 * 10 + 2), 0, 1)'}
+  - {id: x13, formula: 'if(rb == 1 or via1 == 3 or rc1 < rc3 or (rc1 == rc3 and p1 * 10 + 1 < p3 * 10 + 3), 0, 1)'}
+  - {id: x21, formula: 'if(rb == 2 or via2 == 1 or rc2 < rc1 or (rc2 == rc1 and p2 * 10 + 2 < p1 * 10 + 1), 0, 1)'}
+  - {id: x23, formula: 'if(rb == 2 or via2 == 3 or rc2 < rc3 or (rc2 == rc3 and p2 * 10 + 2 < p3 * 10 + 3), 0, 1)'}
+  - {id: x31, formula: 'if(rb == 3 or via3 == 1 or rc3 < rc1 or (rc3 == rc1 and p3 * 10 + 3 < p1 * 10 + 1), 0, 1)'}
+  - {id: x32, formula: 'if(rb == 3 or via3 == 2 or rc3 < rc2 or (rc3 == rc2 and p3 * 10 + 3 < p2 * 10 + 2), 0, 1)'}
+  - {id: sw, formula: x12 + x13 + 2 * (x21 + x23) + 3 * (x31 + x32)}
+  - {id: to, formula: x21 + x31 + 2 * (x12 + x32) + 3 * (x13 + x23)}
+  chart:
+    kind: figure
+    label: Port roles in VLAN 1
+    x: [-1.2, 11.2]
+    y: [0, 7]
+    points: {A: ['5', '6'], B: ['0.7', '1'], C: ['9.3', '1']}
+    shapes:
+    - {kind: line, at: [A, B], when: x12 + x21 == 0, tone: 1}
+    - {kind: line, at: [A, B], when: x12 + x21 > 0, dashed: true}
+    - {kind: line, at: [A, C], when: x13 + x31 == 0, tone: 1}
+    - {kind: line, at: [A, C], when: x13 + x31 > 0, dashed: true}
+    - {kind: line, at: [B, C], when: x23 + x32 == 0, tone: 1}
+    - {kind: line, at: [B, C], when: x23 + x32 > 0, dashed: true}
+    - {kind: text, at: ['3.09', '4.75'], text: root, when: via1 == 2}
+    - {kind: text, at: ['3.09', '4.75'], text: blocked, when: x12 == 1, strong: true}
+    - {kind: text, at: ['3.09', '4.75'], text: desg, when: via1 != 2 and x12 == 0}
+    - {kind: text, at: ['1.11', '2.45'], text: root, when: via2 == 1}
+    - {kind: text, at: ['1.11', '2.45'], text: blocked, when: x21 == 1, strong: true}
+    - {kind: text, at: ['1.11', '2.45'], text: desg, when: via2 != 1 and x21 == 0}
+    - {kind: text, at: ['6.91', '4.75'], text: root, when: via1 == 3}
+    - {kind: text, at: ['6.91', '4.75'], text: blocked, when: x13 == 1, strong: true}
+    - {kind: text, at: ['6.91', '4.75'], text: desg, when: via1 != 3 and x13 == 0}
+    - {kind: text, at: ['8.89', '2.45'], text: root, when: via3 == 1}
+    - {kind: text, at: ['8.89', '2.45'], text: blocked, when: x31 == 1, strong: true}
+    - {kind: text, at: ['8.89', '2.45'], text: desg, when: via3 != 1 and x31 == 0}
+    - {kind: text, at: ['3.02', '0.5'], text: root, when: via2 == 3}
+    - {kind: text, at: ['3.02', '0.5'], text: blocked, when: x23 == 1, strong: true}
+    - {kind: text, at: ['3.02', '0.5'], text: desg, when: via2 != 3 and x23 == 0}
+    - {kind: text, at: ['6.98', '0.5'], text: root, when: via3 == 2}
+    - {kind: text, at: ['6.98', '0.5'], text: blocked, when: x32 == 1, strong: true}
+    - {kind: text, at: ['6.98', '0.5'], text: desg, when: via3 != 2 and x32 == 0}
+    - {kind: dot, at: A, label: 'SW1, root bridge', side: n, when: rb == 1, tone: 1}
+    - {kind: dot, at: A, label: SW1, side: n, when: rb != 1}
+    - {kind: dot, at: B, label: 'SW2, root bridge', side: s, when: rb == 2, tone: 1}
+    - {kind: dot, at: B, label: SW2, side: s, when: rb != 2}
+    - {kind: dot, at: C, label: 'SW3, root bridge', side: s, when: rb == 3, tone: 1}
+    - {kind: dot, at: C, label: SW3, side: s, when: rb != 3}
+  messages:
+  - when: (rb == 1 and p1 < p2 and p1 < p3) or (rb == 2 and p2 < p1 and p2 < p3) or (rb == 3 and p3 < p1 and p3 < p2)
+    tone: ok
+    text: 'SW{{rb}} is the root: its priority is the lowest. SW{{sw}} blocks its port to SW{{to}}, the one port that is neither root nor designated.'
+  - tone: info
+    text: 'Lowest priority is a tie, so the lowest MAC address decides: SW{{rb}}, which may not be the switch you want. SW{{sw}} blocks its port to SW{{to}}.'
+cases:
+- values: {rb: 1, rc2: 4, rc3: 4, x32: 1, x23: 0, sw: 3, to: 2}
+  tone: info
+- with: {p2: 4096}
+  values: {rb: 2, rc1: 4, x31: 1}
+  tone: ok
+- with: {p3: 0}
+  values: {rb: 3, x21: 1, x12: 0}
+  tone: ok
+- with: {c13: 19}
+  values: {rc3: 8, via3: 2, x31: 1}
+  tone: info

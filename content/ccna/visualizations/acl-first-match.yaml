@@ -1,0 +1,108 @@
+type: flow-simulator
+title: 'Try it: which entry decides?'
+description: 'Sends one packet from Sales (192.168.20.10) through the access list SALES-IN of the worked policy. Choose the packet and a mistake: permit
+  ip any any placed on top, the last permit forgotten, or the list applied outbound instead of inbound. The diagram shows the first entry that matches,
+  and that the implicit deny takes what is left.'
+config:
+  inputs:
+  - id: pkt
+    kind: select
+    label: Packet
+    options: [HTTPS to 10.1.1.80, SSH to 10.1.1.80, DNS to 10.1.1.53, ping to 10.1.1.21, FTP to 10.1.1.21, HTTPS to the Internet, DHCP Discover]
+    default: SSH to 10.1.1.80
+  - {id: err, kind: select, label: Mistake, options: [none, any any on top, entry 60 missing, applied outbound]}
+  rows:
+  - - {id: pc, label: SALES-PC, note: 192.168.20.10}
+  - - {id: acl, label: R1 G0/0/1, note: SALES-IN}
+  - - {id: e5, label: Entry 5}
+    - {id: p, label: 10 to 40, note: permit}
+    - {id: d, label: '50', note: deny server LAN}
+    - {id: e60, label: '60', note: permit the rest}
+    - {id: end, label: Implicit deny}
+  - - {id: fwd, label: Forwarded}
+    - {id: drop, label: Dropped}
+  edges:
+  - [pc, acl]
+  - [acl, e5]
+  - [acl, p]
+  - [acl, d]
+  - [acl, e60]
+  - [acl, end]
+  - [e5, fwd]
+  - [p, fwd]
+  - [e60, fwd]
+  - [d, drop]
+  - [end, drop]
+  rules:
+  - {go: [acl]}
+  - when: {err: applied outbound, pkt: DHCP Discover}
+    steps: ['The list does not look at packets that come in from Sales, and R1 is not filtered by its own outbound list.']
+    result: {status: Not filtered, tone: info, summary: 'DHCP still works, while everything else for Sales fails. A confusing symptom.'}
+  - when: {err: applied outbound}
+    go: [end, drop]
+    steps:
+    - The packet from Sales is not checked and reaches its destination.
+    - {problem: true, text: 'The answer goes out of G0/0/1 to Sales. Its source is not 192.168.20.x, so no entry matches.'}
+    result: {status: Answer dropped, tone: error, at: drop, summary: 'Sales loses everything. For traffic from Sales, use `in` on the Sales interface.'}
+  - when: {err: any any on top}
+    go: [e5, fwd]
+    steps: [Entry 5 matches every packet.]
+    result: {status: Permitted, tone: error, at: e5, summary: 'First match wins, so nothing below is ever read. The counters of all other entries stay at
+        0.'}
+  - when: {pkt: HTTPS to 10.1.1.80}
+    go: [p, fwd]
+    steps: [Entry 10 is for port 80. Entry 20 matches.]
+    result: {status: Permitted by 20, tone: ok, summary: 'TCP, from Sales, to 10.1.1.80, destination port 443.'}
+  - when: {pkt: DNS to 10.1.1.53}
+    go: [p, fwd]
+    steps: [Entry 30 matches.]
+    result: {status: Permitted by 30, tone: ok, summary: 'It stands above the deny at 50. Below it, names would stop working.'}
+  - when: {pkt: ping to 10.1.1.21}
+    go: [p, fwd]
+    steps: [Entry 40 matches.]
+    result: {status: Permitted by 40, tone: ok, summary: 'Sales may ping any address, also servers it cannot use.'}
+  - when: {pkt: SSH to 10.1.1.80}
+    go: [d, drop]
+    steps:
+    - {problem: true, text: Entries 10 and 20 match the host but not port 22. Entry 50 matches.}
+    result: {status: Denied by 50, tone: info, summary: 'As intended: Sales may browse the web server but not log in to it.'}
+  - when: {pkt: FTP to 10.1.1.21}
+    go: [d, drop]
+    steps:
+    - {problem: true, text: Entries 10 to 40 do not match TCP 21. Entry 50 matches.}
+    result: {status: Denied by 50, tone: info, summary: 'As intended. To allow it, insert an entry 45 above the deny.'}
+  - when: {pkt: DHCP Discover}
+    go: [end, drop]
+    steps:
+    - {problem: true, text: 'A Discover has the source 0.0.0.0. R1 is the DHCP relay here, and every entry asks for 192.168.20.x.'}
+    result: {status: Implicit deny, tone: error, at: drop, summary: Sales gets no address. Permit `udp any any eq bootps` near the top.}
+  - when: {err: entry 60 missing}
+    go: [end, drop]
+    steps:
+    - {problem: true, text: 'The destination is not in the server LAN, and nothing else matches.'}
+    result: {status: Implicit deny, tone: error, at: drop, summary: 'Without a last permit, Sales has no Internet.'}
+  - go: [e60, fwd]
+    steps: ['The destination is not in the server LAN, so 50 does not match. Entry 60 does.']
+    result: {status: Permitted by 60, tone: ok, summary: 'Without this last permit, the implicit deny would take it.'}
+cases:
+- {status: Denied by 50, reaches: drop}
+- with: {pkt: HTTPS to 10.1.1.80}
+  status: Permitted by 20
+  reaches: fwd
+- with: {pkt: DNS to 10.1.1.53}
+  status: Permitted by 30
+- with: {pkt: ping to 10.1.1.21}
+  status: Permitted by 40
+- with: {pkt: FTP to 10.1.1.21}
+  status: Denied by 50
+- with: {pkt: HTTPS to the Internet}
+  status: Permitted by 60
+- with: {pkt: HTTPS to the Internet, err: entry 60 missing}
+  status: Implicit deny
+- with: {pkt: DHCP Discover}
+  status: Implicit deny
+- with: {err: any any on top}
+  status: Permitted
+  reaches: fwd
+- with: {err: applied outbound, pkt: HTTPS to 10.1.1.80}
+  status: Answer dropped

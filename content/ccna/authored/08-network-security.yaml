@@ -115,6 +115,10 @@ lessons:
 
       Wildcard check: does `permit 10.10.48.0 0.0.3.255` match 10.10.50.7? The wildcard's third octet is 3 (00000011), so only the low two bits of the third octet are ignored: 48–51 match. 50 is in range → yes, it matches (it is 10.10.48.0/22).
 
+      Try it: move the third octet of the packet from 50 to 52, then change the wildcard.
+
+      {{visualization: wildcard-bits}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -335,6 +339,10 @@ lessons:
 
       A subtler bug: `deny tcp 10.2.2.0 0.0.0.255 eq 22 any` denies packets whose **source** port is 22, which client traffic never has (clients use random high source ports), so SSH would still pass.
 
+      Try it: send each packet through SALES-IN, then add one of the three mistakes and send them again.
+
+      {{visualization: acl-first-match}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -523,6 +531,10 @@ lessons:
       - Fa0/5: 2 MACs allowed and learned; 7 violations so far, frames from extra MACs are dropped and logged, the port is still up (restrict).
       - Fa0/6: one violation in **shutdown** mode, so the port is now err-disabled (`show interfaces fa0/6 status` → err-disabled). Users on it are offline.
       - Fa0/7: protect mode never increments the counter, so 0 does **not** prove there was no extra device. Use restrict if you need visibility.
+
+      Try it: change the violation mode while three devices sit behind a port that allows two.
+
+      {{visualization: port-security}}
 
       ## IOS commands
 
@@ -746,6 +758,10 @@ lessons:
       2. Clients still fail. R1 is an IOS DHCP server; the switch is inserting option 82 with giaddr 0, and R1 discards those requests (`show ip dhcp server statistics` shows no Discovers handled, or `debug ip dhcp server packet` reports "inconsistent relay information"). Add `no ip dhcp snooping information option` on SW1.
       3. Clients now get addresses and the binding table fills. The printer at static 10.1.10.5 cannot be reached: DAI drops its ARP (no binding). Add an ARP ACL for it, or move it to DHCP with a reservation.
 
+      Try it: this is the fault of the example. Trust the uplink, then try the other frames and turn the features off.
+
+      {{visualization: first-hop-security}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -893,6 +909,10 @@ lessons:
       | Protects | the payload; original IP header stays visible | the **entire original packet**, inside a new IP header |
       | New header | no | yes (gateway to gateway addresses) |
       | Use | host to host; protecting a **GRE** tunnel between two routers (GRE over IPsec) | **site-to-site** gateways; remote access |
+
+      Step through the five packets and watch two things: which addresses the ISP sees, and what is encrypted.
+
+      {{visualization: ipsec-packets}}
 
       ### Site-to-site VPNs
 

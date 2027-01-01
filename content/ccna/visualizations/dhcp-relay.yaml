@@ -1,0 +1,59 @@
+type: flow-simulator
+title: 'Try it: DHCP for VLAN 20 through a relay'
+description: 'A PC in VLAN 20 wants an address from the DHCP server R1 (10.0.0.1), two hops away. Turn on the helper address on the SVI of VLAN 20, and
+  change three things on R1: the pool, the route back and the default router. The diagram follows the Discover to the server and the Offer back, and shows
+  at which point a fault stops it and what the PC ends up with.'
+config:
+  inputs:
+  - {id: helper, kind: toggle, label: ip helper-address on Vlan20, group: DSW1, default: false}
+  - {id: pool, kind: toggle, label: Pool for 192.168.20.0/24, group: R1, default: true}
+  - {id: route, kind: toggle, label: Route back to 192.168.20.0/24, group: R1, default: true}
+  - {id: gw, kind: select, label: default-router in the pool, group: R1, options: [192.168.20.1, 192.168.20.254]}
+  rows:
+  - - {id: pc, label: PC in VLAN 20, note: Discover}
+  - - {id: svi, label: DSW1 Vlan20, note: 192.168.20.1}
+  - - {id: srv, label: R1, note: DHCP server}
+  - - {id: 'off', label: Offer, note: sent to giaddr}
+  - - {id: lease, label: PC has a lease}
+  edges: [[pc, svi], [svi, srv], [srv, 'off'], ['off', lease]]
+  rules:
+  - {go: [svi], steps: ['The PC broadcasts a Discover. Everything in VLAN 20 hears it, also the SVI.']}
+  - when: {helper: false}
+    steps:
+    - {problem: true, text: 'A router does not forward broadcasts, and this SVI has no helper.'}
+    result:
+      status: 169.254.x.x
+      tone: error
+      at: svi
+      summary: The Discover dies in VLAN 20. Add `ip helper-address 10.0.0.1` on the interface that faces the clients.
+  - {go: [srv], steps: ['The relay sends it on as a unicast to 10.0.0.1 and writes its own address, 192.168.20.1, in giaddr.']}
+  - when: {pool: false}
+    steps:
+    - {problem: true, text: R1 looks for a pool whose network contains giaddr 192.168.20.1 and finds none.}
+    result: {status: 169.254.x.x, tone: error, at: srv, summary: 'No matching pool, no Offer. VLAN 10 still works, because it has a pool.'}
+  - {go: ['off'], steps: [R1 takes the pool 192.168.20.0/24 and makes an Offer.]}
+  - when: {route: false}
+    steps:
+    - {problem: true, text: R1 has no route to 192.168.20.1.}
+    result: {status: 169.254.x.x, tone: error, at: 'off', summary: 'The server did its work, but the Offer never leaves R1.'}
+  - {go: [lease], steps: [The relay hands the Offer to the PC. Request and Ack take the same way.]}
+  - when: {gw: 192.168.20.254}
+    steps:
+    - {problem: true, text: The gateway 192.168.20.254 does not exist.}
+    result: {status: Local only, tone: error, at: lease, summary: 'The PC has a good address, but reaches only its own subnet. Correct `default-router`
+        and renew.'}
+  - result: {status: Lease, tone: ok, summary: The PC has an address in 192.168.20.0/24 with gateway 192.168.20.1. Check it with `show ip dhcp binding`.}
+cases:
+- {status: 169.254.x.x, at: svi}
+- with: {helper: true}
+  status: Lease
+  reaches: lease
+- with: {helper: true, pool: false}
+  status: 169.254.x.x
+  at: srv
+- with: {helper: true, route: false}
+  status: 169.254.x.x
+  at: 'off'
+- with: {helper: true, gw: 192.168.20.254}
+  status: Local only
+  at: lease

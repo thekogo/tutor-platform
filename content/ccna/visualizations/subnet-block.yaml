@@ -1,0 +1,49 @@
+type: calculator
+title: 'Try it: which subnet is this address in?'
+description: Starts with the worked example 172.16.45.200/20. Change the third octet, the fourth octet and the prefix length (/16 to /30). The chart shows
+  the block of the interesting octet and where the address lies in it, and the text gives the network, the first and last host and the broadcast address.
+config:
+  inputs:
+  - {id: c, kind: range, label: Third octet, min: 0, max: 255, step: 1, default: 45}
+  - {id: d, kind: range, label: Fourth octet, min: 0, max: 255, step: 1, default: 200}
+  - {id: p, kind: range, label: Prefix length, min: 16, max: 30, step: 1, default: 20}
+  values:
+  - {id: oct, label: Interesting octet, formula: 'if(p >= 24, 4, 3)'}
+  - {id: block, label: Block size, formula: 'if(p >= 24, 2^(32 - p), 2^(24 - p))'}
+  - {id: hosts, label: Usable hosts, formula: 2^(32 - p) - 2}
+  - {id: o, formula: 'if(p >= 24, d, c)'}
+  - {id: s, formula: floor(o / block) * block}
+  - {id: e, formula: s + block - 1}
+  - {id: nc, formula: 'if(p >= 24, c, s)'}
+  - {id: nd, formula: 'if(p >= 24, s, 0)'}
+  - {id: bc, formula: 'if(p >= 24, c, e)'}
+  - {id: bd, formula: 'if(p >= 24, e, 255)'}
+  - {id: first, formula: nd + 1}
+  - {id: last, formula: bd - 1}
+  chart:
+    kind: bar
+    label: Interesting octet, 0 to 255
+    bars:
+    - {label: The subnet, from: s, to: e + 1}
+    - {label: All values, from: '0', to: '256'}
+    references:
+    - {at: o, label: your address}
+    min: 0
+    max: 256
+  messages:
+  - when: c == nc and d == nd
+    tone: error
+    text: '172.16.{{c}}.{{d}} is the network address of this /{{p}} itself. No host may use it. Broadcast: 172.16.{{bc}}.{{bd}}.'
+  - {when: c == bc and d == bd, tone: error, text: '172.16.{{c}}.{{d}} is the broadcast address of 172.16.{{nc}}.{{nd}}/{{p}}. No host may use it.'}
+  - tone: ok
+    text: Network 172.16.{{nc}}.{{nd}}/{{p}}, hosts 172.16.{{nc}}.{{first}} to 172.16.{{bc}}.{{last}}, broadcast 172.16.{{bc}}.{{bd}}. The network is the
+      largest multiple of {{block}} that is not above {{o}}.
+cases:
+- values: {oct: 3, block: 16, hosts: 4094, nc: 32, nd: 0, bc: 47, bd: 255}
+  tone: ok
+- with: {c: 8, d: 80, p: 28}
+  values: {block: 16, nd: 80, bd: 95, hosts: 14}
+  tone: error
+- with: {d: 130, p: 26}
+  values: {block: 64, nd: 128, bd: 191, hosts: 62}
+  tone: ok

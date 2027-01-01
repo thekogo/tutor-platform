@@ -1,0 +1,63 @@
+type: calculator
+title: 'Try it: what does logging trap let through?'
+description: Choose the level of logging trap on R1, from 0 (emergencies) to 7 (debugging). The chart shows seven messages with their severity and marks
+  those that are sent to the syslog server 10.1.1.50. The level passes its own severity and every lower number. The start value is notifications, as in
+  the example.
+config:
+  inputs:
+  - id: level
+    kind: select
+    label: logging trap
+    options:
+    - {label: emergencies (0), value: 0}
+    - {label: alerts (1), value: 1}
+    - {label: critical (2), value: 2}
+    - {label: errors (3), value: 3}
+    - {label: warnings (4), value: 4}
+    - {label: notifications (5), value: 5}
+    - {label: informational (6), value: 6}
+    - {label: debugging (7), value: 7}
+    default: 5
+  values:
+  - {id: sent, label: 'Of these 7 messages, sent', formula: (2 <= level) + (3 <= level) + (4 <= level) + (5 <= level) + (5 <= level) + (6 <= level) + (7
+      <= level)}
+  - {id: lost, formula: 7 - sent}
+  chart:
+    kind: bar
+    label: Severity of the message
+    bars:
+    - {label: SPANTREE-2, to: 2, highlight: 2 <= level}
+    - {label: LINK-3, to: 3, highlight: 3 <= level}
+    - {label: CDP-4, to: 4, highlight: 4 <= level}
+    - {label: LINEPROTO-5, to: 5, highlight: 5 <= level}
+    - {label: OSPF-5, to: 5, highlight: 5 <= level}
+    - {label: SEC-6, to: 6, highlight: 6 <= level}
+    - {label: debug (7), to: 7, highlight: 7 <= level}
+    highlight: sent to the server
+    references:
+    - {at: level, label: level}
+    min: 0
+    max: 7
+  messages:
+  - {when: sent == 0, tone: error, text: 'Nothing in this list reaches the server. A cable fault, severity 3, would go unnoticed.'}
+  - when: level < 5
+    tone: info
+    text: 'Interface messages come in only partly: %LINK-3 may pass, but %LINEPROTO-5 and %OSPF-5 do not. They are still in the local buffer.'
+  - {when: level == 5, tone: ok, text: 'Interface and OSPF changes arrive. The ACL log, severity 6, stays on the router.'}
+  - {when: level == 6, tone: ok, text: This is the default. The ACL log arrives too.}
+  - {tone: info, text: 'Everything is sent, also debug output. This can flood the server and the link to it.'}
+cases:
+- values: {sent: 5}
+  tone: ok
+- with: {level: 4}
+  values: {sent: 3}
+  tone: info
+- with: {level: 6}
+  values: {sent: 6}
+  tone: ok
+- with: {level: 0}
+  values: {sent: 0}
+  tone: error
+- with: {level: 7}
+  values: {sent: 7}
+  tone: info

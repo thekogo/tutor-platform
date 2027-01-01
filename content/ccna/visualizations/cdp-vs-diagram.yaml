@@ -1,0 +1,49 @@
+type: annotated-passage
+title: Read the neighbour table against the diagram
+description: 'The two rows of show cdp neighbors on SW1 from the example. Tap each field to see whether it describes SW1 itself or the neighbour. Then judge
+  what the documentation claims: SW1 Gi0/1 to R1 G0/0/1, and SW1 Gi0/2 to SW2 Gi0/2.'
+config:
+  roles:
+  - {id: mine, label: SW1}
+  - {id: theirs, label: Neighbour}
+  verdicts: {'yes': Correct, 'no': Wrong}
+  passages:
+  - label: First row
+    parts:
+    - {text: 'Device ID: '}
+    - {id: dev, text: R1, role: theirs, note: The hostname of the device at the other end.}
+    - {text: ' | Local Intrfce: '}
+    - {id: loc, text: Gig 0/1, role: mine, note: The port on the switch where you typed the command.}
+    - {text: ' | Platform: '}
+    - {text: ISR4331, role: theirs, note: The model of the other device.}
+    - {text: ' | Port ID: '}
+    - {id: rem, text: Gig 0/0/0, role: theirs, note: The port the neighbour uses. Many people take this for their own port.}
+    question: Is the documentation right?
+    statements:
+    - {text: SW1 Gi0/1 goes to R1., verdict: 'yes', because: The device and the local port are as drawn., from: [dev, loc]}
+    - text: The cable is in port G0/0/1 of R1.
+      verdict: 'no'
+      because: Port ID says `Gig 0/0/0`. Correct the drawing, or move the cable if R1 is configured for G0/0/1.
+      from: [rem]
+    - {text: The neighbour is a router., verdict: 'yes', because: 'ISR4331 is a router, and its capability code is R.', from: [dev]}
+  - label: Second row
+    parts:
+    - {text: 'Device ID: '}
+    - {id: dev, text: SW3, role: theirs, note: The hostname of the device at the other end.}
+    - {text: ' | Local Intrfce: '}
+    - {id: loc, text: Gig 0/2, role: mine, note: The port on SW1.}
+    - {text: ' | Platform: '}
+    - {text: '2960', role: theirs, note: The model of the other device.}
+    - {text: ' | Port ID: '}
+    - {id: rem, text: Gig 0/1, role: theirs, note: 'The port SW3 uses, not a port of SW1.'}
+    question: Is the documentation right?
+    statements:
+    - text: SW1 Gi0/2 goes to SW2.
+      verdict: 'no'
+      because: The neighbour is SW3. The cable is in the wrong switch, or the drawing is wrong.
+      from: [dev, loc]
+    - text: This output proves that SW2 is switched off.
+      verdict: 'no'
+      because: It proves only that SW1 hears no CDP from it. The link may not exist, may be down, or CDP may be off.
+      from: [dev]
+    - {text: SW3 uses its port Gi0/1 for this link., verdict: 'yes', because: That is what Port ID means., from: [rem]}

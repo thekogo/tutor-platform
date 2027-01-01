@@ -1,0 +1,69 @@
+type: flow-simulator
+title: 'Try it: what does the resolver answer?'
+description: 'Uses the faulty zone of the example. Choose a query (an A or AAAA record for www, an A record for shop, or the MX record of the domain), whether
+  the DNS server can be reached, and whether the zone is repaired. The result shows the different failures: a timeout, NXDOMAIN, a name without the requested
+  record, and an answer that is useless.'
+config:
+  inputs:
+  - {id: q, kind: select, label: Query, options: ['www, type A', 'www, type AAAA', 'shop, type A', 'example.com, type MX'], default: 'shop, type A'}
+  - {id: up, kind: toggle, label: DNS server answers, default: true}
+  - {id: fixed, kind: toggle, label: Zone is repaired}
+  rows:
+  - - {id: pc, label: Client}
+  - - {id: dns, label: DNS server}
+  - - {id: www, label: www, note: A 203.0.113.80}
+    - {id: shop, label: shop, note: CNAME}
+    - {id: mx, label: '@', note: MX 10}
+  - - {id: res, label: Answer}
+  edges: [[pc, dns], [dns, www], [dns, shop], [dns, mx], [www, res], [shop, res], [mx, res]]
+  rules:
+  - when: {up: false}
+    go: [dns]
+    steps:
+    - {problem: true, text: No reply at all.}
+    result: {status: Timeout, tone: error, at: dns, summary: This says nothing about the name. Check the DNS server setting and the path to it.}
+  - {go: [dns]}
+  - when: {q: 'www, type A'}
+    go: [www, res]
+    result: {status: 203.0.113.80, tone: ok, summary: Cached for the TTL of 300 seconds.}
+  - when: {q: 'www, type AAAA'}
+    go: [www]
+    steps: ['The name www exists, but it has only an A record.']
+    result: {status: 'NOERROR, no answer', tone: info, summary: 'Not an error: the name is there, this type is not (NODATA). The client uses IPv4.'}
+  - when: {q: 'shop, type A', fixed: false}
+    go: [shop]
+    steps:
+    - shop is an alias for ww.example.com.
+    - {problem: true, text: ww.example.com does not exist.}
+    result: {status: NXDOMAIN, tone: error, at: shop, summary: The alias is there and its target is not. A typing error of one letter.}
+  - when: {q: 'shop, type A'}
+    go: [shop, res]
+    steps: [shop is an alias for www.example.com., www.example.com has an A record.]
+    result: {status: 203.0.113.80, tone: ok, summary: The client gets the alias and the address in one answer.}
+  - when: {fixed: false}
+    go: [mx]
+    steps:
+    - {problem: true, text: The MX record holds an IP address. It must hold a name.}
+    result: {status: Unusable, tone: error, at: mx, summary: Other mail servers look up `203.0.113.25` as if it were a name and fail. No mail arrives.}
+  - go: [mx, res]
+    steps: ['The MX record says mail.example.com, which has the A record 203.0.113.25.']
+    result: {status: mail.example.com, tone: ok, summary: 'Two steps: first the name of the mail server, then its address.'}
+cases:
+- {status: NXDOMAIN, at: shop}
+- with: {q: 'www, type A'}
+  status: 203.0.113.80
+  reaches: res
+- with: {q: 'www, type AAAA'}
+  status: NOERROR, no answer
+- with: {fixed: true}
+  status: 203.0.113.80
+  reaches: res
+- with: {q: 'example.com, type MX'}
+  status: Unusable
+  at: mx
+- with: {q: 'example.com, type MX', fixed: true}
+  status: mail.example.com
+  reaches: res
+- with: {up: false}
+  status: Timeout
+  at: dns

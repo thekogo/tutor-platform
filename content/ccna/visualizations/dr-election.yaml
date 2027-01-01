@@ -1,0 +1,142 @@
+type: calculator
+title: 'Try it: who is DR, and who stays DR?'
+description: 'Four routers R1 to R4 with router IDs 1.1.1.1 to 4.4.4.4 share one Ethernet segment, as in the example. Set their OSPF priorities and move
+  through the events: all boot together, R5 (9.9.9.9) joins, the DR fails, the old DR returns. The drawing shows DR, BDR and DROTHER. A new or returning
+  router never takes over from a working DR.'
+config:
+  inputs:
+  - id: ev
+    kind: select
+    label: Event
+    options:
+    - {label: 1. R1 to R4 boot together, value: 0}
+    - {label: 2. R5 (9.9.9.9) joins, value: 1}
+    - {label: 3. The DR fails, value: 2}
+    - {label: 4. The old DR returns, value: 3}
+    default: 0
+  - id: p1
+    kind: select
+    label: R1 priority
+    options:
+    - {label: '0, never', value: 0}
+    - {label: '1, default', value: 1}
+    - {label: '100', value: 100}
+    - {label: '200', value: 200}
+    default: 1
+  - id: p2
+    kind: select
+    label: R2 priority
+    options:
+    - {label: '0, never', value: 0}
+    - {label: '1, default', value: 1}
+    - {label: '100', value: 100}
+    - {label: '200', value: 200}
+    default: 1
+  - id: p3
+    kind: select
+    label: R3 priority
+    options:
+    - {label: '0, never', value: 0}
+    - {label: '1, default', value: 1}
+    - {label: '100', value: 100}
+    - {label: '200', value: 200}
+    default: 1
+  - id: p4
+    kind: select
+    label: R4 priority
+    options:
+    - {label: '0, never', value: 0}
+    - {label: '1, default', value: 1}
+    - {label: '100', value: 100}
+    - {label: '200', value: 200}
+    default: 0
+  values:
+  - {id: s1, formula: 'if(p1 > 0, p1 * 10 + 1, 0)'}
+  - {id: s2, formula: 'if(p2 > 0, p2 * 10 + 2, 0)'}
+  - {id: s3, formula: 'if(p3 > 0, p3 * 10 + 3, 0)'}
+  - {id: s4, formula: 'if(p4 > 0, p4 * 10 + 4, 0)'}
+  - {id: m1, formula: 'max(s1, s2, s3, s4)'}
+  - {id: a0, formula: 'mod(m1, 10)'}
+  - {id: m2, formula: 'max(if(s1 == m1, 0, s1), if(s2 == m1, 0, s2), if(s3 == m1, 0, s3), if(s4 == m1, 0, s4))'}
+  - {id: b0, formula: 'mod(m2, 10)'}
+  - {id: a1, formula: 'if(a0 == 0, 5, a0)'}
+  - {id: b1, formula: 'if(a0 == 0, 0, if(b0 == 0, 5, b0))'}
+  - {id: a2, formula: b1}
+  - id: m3
+    formula: max(if(a1 == 1 or a2 == 1, 0, s1), if(a1 == 2 or a2 == 2, 0, s2), if(a1 == 3 or a2 == 3, 0, s3), if(a1 == 4 or a2 == 4, 0, s4), if(a1 == 5
+      or a2 == 5, 0, 15))
+  - {id: b2, formula: 'if(a2 == 0, 0, mod(m3, 10))'}
+  - {id: a3, formula: 'if(a2 == 0, a1, a2)'}
+  - {id: b3, formula: 'if(a2 == 0, 0, if(b2 == 0, a1, b2))'}
+  - {id: dr, formula: 'if(ev == 0, a0, if(ev == 1, a1, if(ev == 2, a2, a3)))'}
+  - {id: bdr, formula: 'if(ev == 0, b0, if(ev == 1, b1, if(ev == 2, b2, b3)))'}
+  - {id: dn, label: DR is R, formula: 'if(dr > 0, dr, 0 / 0)', none: none}
+  - {id: bn, label: BDR is R, formula: 'if(bdr > 0, bdr, 0 / 0)', none: none}
+  chart:
+    kind: figure
+    label: Roles on 10.0.0.0/24
+    x: [0, 12]
+    y: [0, 7]
+    shapes:
+    - {kind: line, at: [['0.2', '3'], ['11.8', '3']], tone: 1}
+    - {kind: text, at: ['10.3', '2.4'], text: Ethernet segment}
+    - {kind: line, at: [['1.2', '4.45'], ['1.2', '3']]}
+    - {kind: text, at: ['1.2', '6.3'], text: R1, strong: true}
+    - {kind: text, at: ['1.2', '5.4'], text: down, when: ev == 2 and a1 == 1}
+    - {kind: text, at: ['1.2', '5.4'], text: DR, when: dr == 1, strong: true}
+    - {kind: text, at: ['1.2', '5.4'], text: BDR, when: bdr == 1, strong: true}
+    - {kind: text, at: ['1.2', '5.4'], text: DROTHER, when: dr != 1 and bdr != 1 and (ev != 2 or a1 != 1)}
+    - {kind: line, at: [['4.4', '4.45'], ['4.4', '3']]}
+    - {kind: text, at: ['4.4', '6.3'], text: R2, strong: true}
+    - {kind: text, at: ['4.4', '5.4'], text: down, when: ev == 2 and a1 == 2}
+    - {kind: text, at: ['4.4', '5.4'], text: DR, when: dr == 2, strong: true}
+    - {kind: text, at: ['4.4', '5.4'], text: BDR, when: bdr == 2, strong: true}
+    - {kind: text, at: ['4.4', '5.4'], text: DROTHER, when: dr != 2 and bdr != 2 and (ev != 2 or a1 != 2)}
+    - {kind: line, at: [['7.6', '4.45'], ['7.6', '3']]}
+    - {kind: text, at: ['7.6', '6.3'], text: R3, strong: true}
+    - {kind: text, at: ['7.6', '5.4'], text: down, when: ev == 2 and a1 == 3}
+    - {kind: text, at: ['7.6', '5.4'], text: DR, when: dr == 3, strong: true}
+    - {kind: text, at: ['7.6', '5.4'], text: BDR, when: bdr == 3, strong: true}
+    - {kind: text, at: ['7.6', '5.4'], text: DROTHER, when: dr != 3 and bdr != 3 and (ev != 2 or a1 != 3)}
+    - {kind: line, at: [['10.8', '4.45'], ['10.8', '3']]}
+    - {kind: text, at: ['10.8', '6.3'], text: R4, strong: true}
+    - {kind: text, at: ['10.8', '5.4'], text: down, when: ev == 2 and a1 == 4}
+    - {kind: text, at: ['10.8', '5.4'], text: DR, when: dr == 4, strong: true}
+    - {kind: text, at: ['10.8', '5.4'], text: BDR, when: bdr == 4, strong: true}
+    - {kind: text, at: ['10.8', '5.4'], text: DROTHER, when: dr != 4 and bdr != 4 and (ev != 2 or a1 != 4)}
+    - {kind: line, at: [['6', '1.6'], ['6', '3']], when: ev >= 1}
+    - {kind: text, at: ['6', '0.8'], text: R5, when: ev >= 1, strong: true}
+    - {kind: text, at: ['6', '0.15'], text: down, when: ev >= 1 and ev == 2 and a1 == 5}
+    - {kind: text, at: ['6', '0.15'], text: DR, when: ev >= 1 and dr == 5, strong: true}
+    - {kind: text, at: ['6', '0.15'], text: BDR, when: ev >= 1 and bdr == 5, strong: true}
+    - {kind: text, at: ['6', '0.15'], text: DROTHER, when: ev >= 1 and dr != 5 and bdr != 5 and (ev != 2 or a1 != 5)}
+  messages:
+  - when: dr == 0
+    tone: error
+    text: No router may be DR, so the neighbours stay in 2-WAY and exchange no routes. At least one router needs a priority above 0.
+  - {when: bdr == 0, tone: error, text: 'R{{dr}} is DR, and nobody is left to be BDR. If R{{dr}} fails, the segment has to start again.'}
+  - {when: ev == 0, tone: ok, text: 'Highest priority first, then the highest router ID: R{{dr}} is DR and R{{bdr}} is BDR.'}
+  - when: ev == 1 and dr != 5 and bdr != 5
+    tone: info
+    text: 'R{{dr}} stays DR although R5 has the highest router ID: the election is not repeated. R{{bdr}} is BDR.'
+  - {when: ev == 1, tone: info, text: 'There was a free place, so R5 takes it. DR is R{{dr}}, BDR is R{{bdr}}.'}
+  - {when: ev == 2, tone: info, text: 'The BDR, R{{dr}}, is promoted at once. Only the BDR is elected anew: R{{bdr}}.'}
+  - {tone: info, text: 'The old DR comes back and finds a working DR, R{{dr}}. It does not get its role back, whatever its priority. BDR is R{{bdr}}.'}
+cases:
+- values: {dr: 3, bdr: 2}
+  tone: ok
+- with: {ev: 1}
+  values: {dr: 3, bdr: 2}
+  tone: info
+- with: {ev: 2}
+  values: {dr: 2, bdr: 5}
+  tone: info
+- with: {ev: 3}
+  values: {dr: 2, bdr: 5}
+  tone: info
+- with: {p1: 0, p2: 0, p3: 0}
+  values: {dr: 0}
+  tone: error
+- with: {p4: 200}
+  values: {dr: 4, bdr: 3}
+  tone: ok

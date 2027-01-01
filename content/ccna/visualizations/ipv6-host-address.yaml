@@ -1,0 +1,62 @@
+type: flow-simulator
+title: 'Try it: how does PC1 get its IPv6 address?'
+description: PC1 asks for a Router Advertisement. Choose the flags that R1 puts in it (SLAAC only, stateless DHCPv6 or stateful DHCPv6), the prefix length,
+  and whether IPv6 routing is enabled on R1. The result shows where the address and the DNS server come from, and that the gateway always comes from the
+  advertisement.
+config:
+  inputs:
+  - {id: flags, kind: select, label: Flags in the RA, options: ['A=1, O=0, M=0', 'A=1, O=1, M=0', 'A=0, O=1, M=1']}
+  - {id: prefix, kind: select, label: Prefix on R1 G0/0/0, options: [/64, /80]}
+  - {id: routing, kind: toggle, label: ipv6 unicast-routing on R1, default: true}
+  rows:
+  - - {id: pc, label: PC1, note: sends an RS}
+  - - {id: ra, label: R1, note: sends an RA}
+  - - {id: slaac, label: SLAAC, note: A flag}
+    - {id: both, label: SLAAC + DHCPv6, note: A and O flags}
+    - {id: dhcp, label: DHCPv6, note: M flag}
+  - - {id: ready, label: PC1 ready}
+  edges: [[pc, ra], [ra, slaac], [ra, both], [ra, dhcp], [slaac, ready], [both, ready], [dhcp, ready]]
+  rules:
+  - {go: [ra], steps: ['PC1 already has a link-local address (fe80::) and asks all routers, FF02::2.']}
+  - when: {routing: false}
+    steps:
+    - {problem: true, text: 'Without `ipv6 unicast-routing`, R1 sends no RA.'}
+    result: {status: Link-local only, tone: error, at: ra, summary: 'No prefix and no gateway: PC1 can talk to its own link and nothing else.'}
+  - {steps: ['The RA brings the gateway: the link-local address of R1, fe80::1.']}
+  - when: {flags: 'A=1, O=0, M=0'}
+    go: [slaac]
+  - when: {flags: 'A=1, O=1, M=0'}
+    go: [both]
+  - when: {flags: 'A=1, O=0, M=0', prefix: /80}
+    steps:
+    - {problem: true, text: 'SLAAC needs 64 bits for the interface ID, and a /80 leaves 48.'}
+    result: {status: No global address, tone: error, at: slaac, summary: A LAN must be a /64 for SLAAC.}
+  - when: {flags: 'A=1, O=1, M=0', prefix: /80}
+    steps:
+    - {problem: true, text: 'SLAAC needs 64 bits for the interface ID, and a /80 leaves 48.'}
+    result: {status: No global address, tone: error, at: both, summary: 'The DHCPv6 server would give the DNS server only, so it cannot help with the address.'}
+  - when: {flags: 'A=1, O=0, M=0'}
+    go: [ready]
+    steps: ['PC1 joins the prefix 2001:db8:acad:1::/64 and its own interface ID, and checks with DAD that nobody uses it.']
+    result: {status: Address by SLAAC, tone: ok, summary: No server keeps a list. The DNS server must come from the RA (RDNSS) or be set by hand.}
+  - when: {flags: 'A=1, O=1, M=0'}
+    go: [ready]
+    steps: [PC1 builds its own address from the prefix., The O flag sends it to a DHCPv6 server for other information.]
+    result: {status: SLAAC plus DNS, tone: ok, summary: 'Stateless DHCPv6: the address is made by PC1, the DNS server comes from DHCPv6.'}
+  - {go: [dhcp, ready], steps: [The M flag sends PC1 to a DHCPv6 server for a whole address.]}
+  - when: {prefix: /80}
+    result: {status: Address by DHCPv6, tone: info, summary: 'It works here because the server hands out the whole address. Still use a /64: SLAAC and EUI-64
+        need it.'}
+  - result: {status: Address by DHCPv6, tone: ok, summary: 'Stateful: the server knows who has which address. The gateway still comes from the RA.'}
+cases:
+- {status: Address by SLAAC, reaches: ready}
+- with: {flags: 'A=1, O=1, M=0'}
+  status: SLAAC plus DNS
+- with: {flags: 'A=0, O=1, M=1'}
+  status: Address by DHCPv6
+- with: {routing: false, flags: 'A=0, O=1, M=1'}
+  status: Link-local only
+  at: ra
+- with: {prefix: /80}
+  status: No global address
+  at: slaac

@@ -1,0 +1,73 @@
+type: flow-simulator
+title: 'Try it: which router forwards for the gateway address?'
+description: PC1 uses the virtual address 10.1.10.1 as its gateway. R1 has priority 110 and R2 has 100. Choose the protocol (HSRP with or without preempt
+  on R1, or VRRP), the event, and whether R1 tracks its uplink. The diagram shows which router forwards, that HSRP does not hand the role back by default
+  while VRRP does, and that a dead uplink goes unnoticed without tracking.
+config:
+  inputs:
+  - {id: proto, kind: select, label: Protocol, options: ['HSRP, default', 'HSRP, preempt on R1', 'VRRP, default']}
+  - {id: event, kind: select, label: Event, options: [both routers up, R1 fails, R1 comes back, uplink of R1 fails]}
+  - {id: track, kind: toggle, label: 'R1 tracks its uplink (minus 20), R2 may preempt'}
+  rows:
+  - - {id: pc, label: PC1, note: gateway 10.1.10.1}
+  - - {id: r1, label: R1, note: '10.1.10.2, priority 110'}
+    - {id: r2, label: R2, note: '10.1.10.3, priority 100'}
+  - - {id: isp, label: Internet}
+  edges:
+  - from: pc
+    to: r1
+    brokenWhen: {event: R1 fails}
+  - [pc, r2]
+  - from: r1
+    to: isp
+    brokenWhen: {event: uplink of R1 fails}
+  - [r2, isp]
+  rules:
+  - when: {event: both routers up}
+    go: [r1, isp]
+    steps: ['The higher priority wins: 110 against 100.']
+    result: {status: R1 forwards, tone: ok, summary: R1 answers for 10.1.10.1 with the virtual MAC address. R2 waits.}
+  - when: {event: R1 fails, proto: 'VRRP, default'}
+    go: [r2, isp]
+    steps: ['R2 misses three advertisements, about 3 seconds.', R2 takes over the virtual IP and MAC address.]
+    result: {status: R2 forwards, tone: ok, summary: PC1 notices a short gap and changes nothing.}
+  - when: {event: R1 fails}
+    go: [r2, isp]
+    steps: [R2 hears no hello for the hold time of 10 seconds., R2 takes over the virtual IP and MAC address.]
+    result: {status: R2 forwards, tone: ok, summary: PC1 notices a short gap and changes nothing.}
+  - when: {event: R1 comes back, proto: 'HSRP, default'}
+    go: [r2, isp]
+    steps: [R1 is back with priority 110 and hears an active router., HSRP does not preempt unless you configure it.]
+    result: {status: R2 forwards, tone: info, summary: 'R1 becomes standby, although its priority is higher. Not a fault.'}
+  - when: {event: R1 comes back, proto: 'HSRP, preempt on R1'}
+    go: [r1, isp]
+    steps: [R1 is back with priority 110., '`standby 10 preempt` lets it take the role from R2.']
+    result: {status: R1 forwards, tone: ok, summary: Preempt belongs on the router that should win the role back.}
+  - when: {event: R1 comes back}
+    go: [r1, isp]
+    steps: [R1 is back with priority 110., VRRP preempts by default.]
+    result: {status: R1 forwards, tone: ok, summary: 'The same event, a different default than in HSRP.'}
+  - when: {track: true}
+    go: [r2, isp]
+    steps: [R1 loses its uplink and lowers its priority to 110 - 20 = 90., R2 has 100 and may preempt.]
+    result: {status: R2 forwards, tone: ok, summary: The gateway moves to the router that still has a way out.}
+  - go: [r1]
+    steps:
+    - R1 still sends its hellos on the LAN, so R2 sees no problem.
+    - {problem: true, text: R1 has no way out.}
+    result: {status: Traffic lost, tone: error, at: r1, summary: 'The protocol watches the LAN, not the uplink. Use tracking.'}
+cases:
+- {status: R1 forwards, reaches: isp}
+- with: {event: R1 fails}
+  status: R2 forwards
+- with: {event: R1 comes back}
+  status: R2 forwards
+- with: {event: R1 comes back, proto: 'HSRP, preempt on R1'}
+  status: R1 forwards
+- with: {event: R1 comes back, proto: 'VRRP, default'}
+  status: R1 forwards
+- with: {event: uplink of R1 fails}
+  status: Traffic lost
+  at: r1
+- with: {event: uplink of R1 fails, track: true}
+  status: R2 forwards

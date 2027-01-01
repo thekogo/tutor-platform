@@ -1,0 +1,100 @@
+type: flow-simulator
+title: 'Try it: will these two ends form a channel?'
+description: SW1 and SW2 are joined by two links. Choose the channel-group mode at each end (active and passive for LACP, desirable and auto for PAgP, on
+  for a static channel) and whether one member has a different native VLAN. The result shows if a channel forms, and the flags that show etherchannel summary
+  prints on SW1.
+config:
+  inputs:
+  - {id: a, kind: select, label: SW1 mode, options: [active, passive, 'on', desirable, auto], default: passive}
+  - {id: b, kind: select, label: SW2 mode, options: [active, passive, 'on', desirable, auto], default: passive}
+  - {id: diff, kind: toggle, label: Gi1/0/2 has another native VLAN}
+  rows:
+  - - {id: two, label: Two links, note: Gi1/0/1 and Gi1/0/2}
+  - - {id: nego, label: Negotiation}
+  - - {id: same, label: 'Same settings?'}
+  - - {id: po, label: Port-channel 1}
+  edges: [[two, nego], [nego, same], [same, po]]
+  rules:
+  - {go: [nego]}
+  - when: {a: passive, b: passive}
+    steps:
+    - {problem: true, text: Passive only answers. Nobody sends the first LACPDU.}
+    result:
+      status: No channel
+      tone: error
+      at: nego
+      summary: '`Po1(SD)` with members `(I)`. Spanning tree sees two parallel links and blocks one. Set one end to `active`, or better both.'
+  - when: {a: auto, b: auto}
+    steps:
+    - {problem: true, text: Auto only answers. Nobody sends the first PAgP packet.}
+    result: {status: No channel, tone: error, at: nego, summary: '`Po1(SD)` with members `(I)`. At least one end must be `desirable`.'}
+  - when:
+      a: 'on'
+      b: {not: 'on'}
+    steps:
+    - {problem: true, text: 'SW1 bundles without asking. SW2 waits for a {{b}} partner that never speaks.'}
+    result: {status: Unsafe, tone: error, at: nego, summary: 'SW1 shows `Po1(SU)`, SW2 does not bundle. The ends disagree, which can cause a loop or lost
+        frames.'}
+  - when:
+      b: 'on'
+      a: {not: 'on'}
+    steps:
+    - {problem: true, text: 'SW2 bundles without asking. SW1 waits for a {{a}} partner that never speaks.'}
+    result: {status: Unsafe, tone: error, at: nego, summary: 'SW1 does not bundle and SW2 bundles anyway. The ends disagree, which can cause a loop or lost
+        frames.'}
+  - when: {a: [active, passive], b: [desirable, auto]}
+    steps:
+    - {problem: true, text: SW1 speaks LACP and SW2 speaks PAgP.}
+    result: {status: No channel, tone: error, at: nego, summary: Two different protocols never agree. Use LACP at both ends.}
+  - when: {a: [desirable, auto], b: [active, passive]}
+    steps:
+    - {problem: true, text: SW1 speaks PAgP and SW2 speaks LACP.}
+    result: {status: No channel, tone: error, at: nego, summary: Two different protocols never agree. Use LACP at both ends.}
+  - when: {a: 'on'}
+    go: [same]
+    steps: [Both ends are static. Nothing is negotiated and nothing is checked between them.]
+  - when: {a: [active, passive]}
+    go: [same]
+    steps: ['At least one end is active, so LACPDUs are exchanged.']
+  - when: {a: [desirable, auto]}
+    go: [same]
+    steps: ['At least one end is desirable, so PAgP packets are exchanged.']
+  - when: {diff: true}
+    go: [po]
+    steps:
+    - {problem: true, text: Gi1/0/2 differs from the other member and is left out.}
+    result:
+      status: Half a channel
+      tone: info
+      summary: '`Po1(SU)  Gi1/0/1(P)  Gi1/0/2(s)`. The channel is up with one link. Make the native VLAN the same on every member.'
+  - when: {a: 'on'}
+    go: [po]
+    steps: ['Speed, duplex, mode and VLANs are the same.']
+    result: {status: Channel up, tone: info, summary: '`Po1(SU)` with both members `(P)`. It works, but a wrong cable would go unnoticed. LACP would notice.'}
+  - when: {a: [desirable, auto]}
+    go: [po]
+    steps: ['Speed, duplex, mode and VLANs are the same.']
+    result: {status: Channel up, tone: ok, summary: '`Po1(SU)` with both members `(P)`. PAgP works between Cisco devices only.'}
+  - go: [po]
+    steps: ['Speed, duplex, mode and VLANs are the same.']
+    result: {status: Channel up, tone: ok, summary: '`Po1(SU)` with both members `(P)`. Spanning tree sees one port, Po1.'}
+cases:
+- {status: No channel, at: nego}
+- with: {a: active}
+  status: Channel up
+  reaches: po
+- with: {a: active, b: active}
+  status: Channel up
+  reaches: po
+- with: {a: auto, b: auto}
+  status: No channel
+- with: {a: desirable, b: auto}
+  status: Channel up
+- with: {a: 'on', b: 'on'}
+  status: Channel up
+- with: {a: active, b: 'on'}
+  status: Unsafe
+- with: {a: active, b: desirable}
+  status: No channel
+- with: {a: active, diff: true}
+  status: Half a channel

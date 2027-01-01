@@ -1,0 +1,72 @@
+type: flow-simulator
+title: 'Try it: at which check does the client fail?'
+description: In the lab network, a wireless laptop belongs in VLAN 20 (10.1.20.0/24) and wants to open http://intranet.corp.local. Choose a fault, such
+  as a wrong passphrase, an AP port in the wrong VLAN, a wrong gateway or a wrong DNS server. The diagram goes through the checks link, address, gateway,
+  remote address, name and application, and stops at the first one that fails, with the output that gives it away.
+config:
+  inputs:
+  - id: fault
+    kind: select
+    label: Fault
+    options: [none, wrong passphrase, AP port in unused VLAN, AP port in VLAN 10, gateway 10.1.20.254, DNS server 8.8.8.8, web service stopped]
+    default: DNS server 8.8.8.8
+  rows:
+  - - {id: link, label: 1. Link, note: 'associated?'}
+  - - {id: addr, label: 2. Address, note: 'right subnet?'}
+  - - {id: gw, label: 3. Gateway, note: 'answers ping?'}
+  - - {id: ip, label: 4. Remote IP, note: ping 10.1.10.53}
+  - - {id: dns, label: 5. Name, note: nslookup}
+  - - {id: app, label: 6. Application, note: browser}
+  edges: [[link, addr], [addr, gw], [gw, ip], [ip, dns], [dns, app]]
+  rules:
+  - when: {fault: wrong passphrase}
+    steps:
+    - {problem: true, text: The passphrase is case-sensitive and does not match.}
+    result: {status: Not associated, tone: error, at: link, summary: 'No link, so nothing above it can work. Check SSID, security type and passphrase.'}
+  - {go: [addr], steps: [The laptop is associated to CORP.]}
+  - when: {fault: AP port in unused VLAN}
+    steps:
+    - {problem: true, text: No DHCP server answers in that VLAN.}
+    result: {status: 169.254.x.x, tone: error, at: addr, summary: 'Wi-Fi works and DHCP does not: look at the wired side, `show vlan brief`.'}
+  - when: {fault: AP port in VLAN 10}
+    steps:
+    - {problem: true, text: 'The address is 10.1.10.x, but this SSID belongs to 10.1.20.0/24.'}
+    result:
+      status: Wrong subnet
+      tone: error
+      at: addr
+      summary: The laptop may even reach the Internet. It is in the wrong VLAN with the wrong access rules all the same.
+  - {go: [gw], steps: [The address 10.1.20.100 is in the right subnet.]}
+  - when: {fault: gateway 10.1.20.254}
+    steps:
+    - {problem: true, text: Nobody answers on 10.1.20.254.}
+    result: {status: Local only, tone: error, at: gw, summary: 'Other laptops in 10.1.20.0/24 answer, everything else does not. Correct `default-router`
+        in the pool.'}
+  - {go: [ip, dns], steps: [The gateway 10.1.20.1 answers., 'The server 10.1.10.53 answers by IP address, so routing is fine.']}
+  - when: {fault: DNS server 8.8.8.8}
+    steps:
+    - {problem: true, text: '`nslookup` shows `Server: 8.8.8.8`, a public server that does not know corp.local.'}
+    result: {status: NXDOMAIN, tone: error, at: dns, summary: 'IP works and the name fails: DNS. The server is wrong, not the name.'}
+  - {go: [app], steps: [The name resolves to 10.1.10.53.]}
+  - when: {fault: web service stopped}
+    steps:
+    - {problem: true, text: The server refuses the connection on TCP 80.}
+    result: {status: Page fails, tone: error, at: app, summary: 'Every network check passed. Now it is a matter for the server, a proxy or a firewall.'}
+  - result: {status: Page opens, tone: ok, summary: All six checks pass.}
+cases:
+- {status: NXDOMAIN, at: dns}
+- with: {fault: none}
+  status: Page opens
+  reaches: app
+- with: {fault: wrong passphrase}
+  status: Not associated
+  at: link
+- with: {fault: AP port in unused VLAN}
+  status: 169.254.x.x
+  at: addr
+- with: {fault: AP port in VLAN 10}
+  status: Wrong subnet
+  at: addr
+- with: {fault: gateway 10.1.20.254}
+  status: Local only
+  at: gw

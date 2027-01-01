@@ -1,0 +1,60 @@
+type: flow-simulator
+title: 'Try it: forward, flood or filter?'
+description: A frame from 0001.4316.9d01 enters SW1 on Fa0/1. Choose its destination MAC address and whether the learned entries have aged out after 300
+  seconds. SW1 learns the source, looks up the destination in its MAC address table, and forwards the frame out of one port, floods it to all other ports
+  of the VLAN, or filters it.
+config:
+  inputs:
+  - {id: dst, kind: select, label: Destination MAC, options: [0001.4316.9d02, 00d0.ba12.3402, 00d0.ba12.3499, ffff.ffff.ffff, a MAC also on Fa0/1]}
+  - {id: aged, kind: toggle, label: Other entries aged out}
+  rows:
+  - - {id: inp, label: Frame in, note: on Fa0/1}
+  - - {id: learn, label: Learn, note: the source}
+  - - {id: look, label: Look up, note: the destination}
+  - - {id: fa2, label: Fa0/2}
+    - {id: gi1, label: Gi0/1}
+    - {id: flood, label: All ports, note: but Fa0/1}
+    - {id: drop, label: Filter, note: no port}
+  edges: [[inp, learn], [learn, look], [look, fa2], [look, gi1], [look, flood], [look, drop]]
+  rules:
+  - {go: [learn, look], steps: ['Learn: 0001.4316.9d01 is on Fa0/1. Its 300 second timer starts again.']}
+  - when: {dst: ffff.ffff.ffff}
+    go: [flood]
+    steps: [This is the broadcast address. It is never in the table.]
+    result: {status: Flood, tone: info, summary: 'Every port in VLAN 1 except Fa0/1, with or without a full table.'}
+  - when: {aged: true}
+    go: [flood]
+    steps: [The table has no entry for this destination any more.]
+    result: {status: Flood, tone: info, summary: 'Unknown unicast: every port in VLAN 1 except Fa0/1. The answer teaches SW1 the port, and the next frame
+        is forwarded.'}
+  - when: {dst: 0001.4316.9d02}
+    go: [fa2]
+    steps: [The table says Fa0/2.]
+    result: {status: Forward, tone: ok, summary: Out of Fa0/2 only. No other host sees the frame.}
+  - when: {dst: 00d0.ba12.3402}
+    go: [gi1]
+    steps: ['The table says Gi0/1, where another switch is connected.']
+    result: {status: Forward, tone: ok, summary: Out of Gi0/1 only. The next switch repeats the same steps with its own table.}
+  - when: {dst: 00d0.ba12.3499}
+    go: [flood]
+    steps: [The table has no entry for this destination.]
+    result: {status: Flood, tone: info, summary: 'Unknown unicast is flooded, not dropped: every port in VLAN 1 except Fa0/1.'}
+  - go: [drop]
+    steps: ['The table says Fa0/1, the port it came from.']
+    result: {status: Filter, tone: info, summary: 'Both hosts are behind Fa0/1, for example on a hub, so the other one already has the frame.'}
+cases:
+- {status: Forward, reaches: fa2}
+- with: {dst: 00d0.ba12.3402}
+  status: Forward
+  reaches: gi1
+- with: {dst: 00d0.ba12.3499}
+  status: Flood
+  reaches: flood
+- with: {dst: ffff.ffff.ffff}
+  status: Flood
+- with: {dst: a MAC also on Fa0/1}
+  status: Filter
+  reaches: drop
+- with: {aged: true}
+  status: Flood
+  reaches: flood

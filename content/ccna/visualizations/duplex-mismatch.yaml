@@ -1,0 +1,83 @@
+type: flow-simulator
+title: 'Try it: speed and duplex on both ends'
+description: A link between the switch port SW1 Fa0/5 and the network card of PC5. Set each end to auto, 100/full, 100/half or 10/full. The result is no
+  link, a duplex mismatch, a half-duplex link or a clean full-duplex link, with the counters that each side would show. It shows that one fixed end and
+  one auto end make a mismatch.
+config:
+  inputs:
+  - {id: sw, kind: select, label: SW1 Fa0/5, options: [auto, 100/full, 100/half, 10/full]}
+  - {id: pc, kind: select, label: PC5 network card, options: [auto, 100/full, 100/half, 10/full], default: 100/full}
+  rows:
+  - - {id: link, label: Cable plugged in}
+  - - {id: speed, label: 'Same speed?'}
+  - - {id: dup, label: 'Same duplex?'}
+  - - {id: good, label: Link works}
+  edges: [[link, speed], [speed, dup], [dup, good]]
+  rules:
+  - {go: [speed]}
+  - when: {sw: [100/full, 100/half], pc: 10/full}
+    steps:
+    - {problem: true, text: 'SW1 sends at 100 Mb/s, the PC at 10 Mb/s.'}
+    result: {status: No link, tone: error, at: speed, summary: Both ends show `down/down` (notconnect). A speed mismatch never comes up.}
+  - when: {sw: 10/full, pc: [100/full, 100/half]}
+    steps:
+    - {problem: true, text: 'SW1 sends at 10 Mb/s, the PC at 100 Mb/s.'}
+    result: {status: No link, tone: error, at: speed, summary: Both ends show `down/down` (notconnect). A speed mismatch never comes up.}
+  - {go: [dup]}
+  - when: {sw: auto, pc: auto}
+    go: [good]
+    steps: [Both ends advertise what they can do and agree on the best.]
+    result: {status: 100/full, tone: ok, summary: No collisions are possible. This is the setting to prefer.}
+  - when: {sw: auto, pc: 100/half}
+    go: [good]
+    steps: [SW1 hears no negotiation. It detects 100 Mb/s from the signal and falls back to half duplex., The PC happens to be half duplex too.]
+    result: {status: 100/half, tone: info, summary: 'It works, slowly. Collisions are normal here, late collisions are not.'}
+  - when: {pc: auto, sw: 100/half}
+    go: [good]
+    steps: [The PC hears no negotiation. It detects 100 Mb/s from the signal and falls back to half duplex., SW1 is half duplex too.]
+    result: {status: 100/half, tone: info, summary: 'It works, slowly. Collisions are normal here, late collisions are not.'}
+  - when: {sw: auto, pc: [100/full, 10/full]}
+    steps:
+    - SW1 hears no negotiation. It detects the speed from the signal.
+    - {problem: true, text: 'It cannot detect the duplex, so it falls back to half. The PC is full.'}
+    result:
+      status: Duplex mismatch
+      tone: error
+      at: dup
+      summary: The link is up and ping works, but file copies crawl. SW1 (half) counts late collisions, the PC (full) CRC errors and runts.
+  - when: {pc: auto, sw: [100/full, 10/full]}
+    steps:
+    - The PC hears no negotiation. It detects the speed from the signal.
+    - {problem: true, text: 'It cannot detect the duplex, so it falls back to half. SW1 is full.'}
+    result:
+      status: Duplex mismatch
+      tone: error
+      at: dup
+      summary: The link is up and ping works, but file copies crawl. Now SW1 (full) counts CRC errors and runts, and the PC (half) late collisions.
+  - when: {sw: 100/full, pc: 100/half}
+    steps:
+    - {problem: true, text: 'SW1 is full, the PC is half.'}
+    result: {status: Duplex mismatch, tone: error, at: dup, summary: 'SW1 (full) counts CRC errors and runts, the PC (half) late collisions.'}
+  - when: {sw: 100/half, pc: 100/full}
+    steps:
+    - {problem: true, text: 'SW1 is half, the PC is full.'}
+    result: {status: Duplex mismatch, tone: error, at: dup, summary: 'SW1 (half) counts late collisions, the PC (full) CRC errors and runts.'}
+  - when: {sw: 100/half}
+    go: [good]
+    steps: [Both ends are fixed to the same values.]
+    result: {status: 100/half, tone: info, summary: 'It works, slowly. Collisions are normal on half duplex.'}
+  - go: [good]
+    steps: [Both ends are fixed to the same values.]
+    result: {status: Full duplex, tone: ok, summary: 'It works, but only while nobody changes one end. Auto on both ends is safer.'}
+cases:
+- {status: Duplex mismatch, at: dup}
+- with: {pc: auto}
+  status: 100/full
+- with: {sw: 100/full, pc: auto}
+  status: Duplex mismatch
+- with: {sw: 10/full}
+  status: No link
+- with: {sw: 100/full}
+  status: Full duplex
+- with: {pc: 100/half}
+  status: 100/half

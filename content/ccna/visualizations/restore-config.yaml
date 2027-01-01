@@ -1,0 +1,50 @@
+type: flow-simulator
+title: 'Try it: merge or replace?'
+description: 'R1 was backed up to flash:R1-good.cfg and then changed in three ways: its hostname, a deleted interface address and a user that was added
+  later. Choose one change and one way to restore the backup. Copying to the running configuration merges the file, so a line that is not in the backup
+  stays. The other two ways give back exactly the backup.'
+config:
+  inputs:
+  - {id: change, kind: select, label: Since the backup, options: [hostname changed, IP address deleted, a new user added], default: a new user added}
+  - {id: how, kind: select, label: Restore with, options: [copy to running-config, configure replace, 'copy to startup, reload']}
+  rows:
+  - - {id: file, label: R1-good.cfg, note: the backup}
+  - - {id: m, label: Merge, note: line by line}
+    - {id: rep, label: Replace, note: only differences}
+    - {id: rl, label: Startup, note: read at boot}
+  - - {id: run, label: Running config}
+  edges: [[file, m], [file, rep], [file, rl], [m, run], [rep, run], [rl, run]]
+  rules:
+  - when: {how: copy to running-config}
+    go: [m, run]
+    steps: ['IOS types every line of the file, as you would at the prompt.']
+  - when: {how: configure replace}
+    go: [rep, run]
+    steps: ['IOS compares the two configurations, adds what is missing and removes what is extra.']
+  - when: {how: 'copy to startup, reload'}
+    go: [rl, run]
+    steps: [After the reload R1 starts empty and reads the file as its startup configuration.]
+  - when: {how: copy to running-config, change: a new user added}
+    steps:
+    - {problem: true, text: The file has no line that removes the user.}
+    result: {status: User is still there, tone: error, at: run, summary: A merge adds and overwrites. It never deletes what the file does not mention.}
+  - when: {how: copy to running-config, change: hostname changed}
+    steps: ['The file says `hostname R1`, which overwrites BROKEN.']
+    result: {status: Restored, tone: ok, summary: 'One hostname only, so the new line replaces the old one.'}
+  - when: {how: copy to running-config, change: IP address deleted}
+    steps: ['The file has the `ip address` line, so it is set again.']
+    result: {status: Restored, tone: ok, summary: 'A missing line is added. Merging looks fine here, which is why people trust it too much.'}
+  - when: {how: configure replace}
+    result: {status: Restored, tone: ok, summary: 'The running configuration is the backup again, without a reload.'}
+  - result: {status: Restored, tone: info, summary: 'The running configuration is the backup again, but every connection through R1 dropped during the reload.'}
+cases:
+- {status: User is still there, at: run}
+- with: {change: hostname changed}
+  status: Restored
+- with: {change: IP address deleted}
+  status: Restored
+- with: {how: configure replace}
+  status: Restored
+  reaches: run
+- with: {how: 'copy to startup, reload'}
+  status: Restored

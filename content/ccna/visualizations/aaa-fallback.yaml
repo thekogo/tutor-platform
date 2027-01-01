@@ -1,0 +1,76 @@
+type: flow-simulator
+title: 'Try it: who can log in, and who decides?'
+description: 'R1 is configured as in the example: SSH logins use the list TACACS+ then local, and the console uses local only. Choose how you connect, which
+  account you use and whether the ISE server answers. Alice exists only in ISE, breakglass only on R1. The result shows that the local database is asked
+  only when ISE gives no answer, not when it says no.'
+config:
+  inputs:
+  - {id: via, kind: select, label: Connect with, options: [SSH, Telnet, console]}
+  - {id: user, kind: select, label: Log in as, options: ['alice, right password', 'alice, wrong password', breakglass], default: breakglass}
+  - {id: ise, kind: toggle, label: ISE answers, default: true}
+  rows:
+  - - {id: who, label: Admin}
+  - - {id: line, label: Line on R1, note: VTY or console}
+  - - {id: ise, label: ISE, note: 'TACACS+, TCP 49'}
+    - {id: loc, label: Local users, note: breakglass}
+  - - {id: inn, label: Logged in}
+    - {id: 'no', label: Refused}
+  edges: [[who, line], [line, ise], [line, loc], [ise, loc], [ise, inn], [ise, 'no'], [loc, inn], [loc, 'no']]
+  rules:
+  - {go: [line]}
+  - when: {via: Telnet}
+    steps:
+    - {problem: true, text: '`transport input ssh` allows only SSH on the VTY lines.'}
+    result: {status: Connection refused, tone: error, at: line, summary: No password is ever asked. Telnet would send it in clear text.}
+  - when: {via: console}
+    go: [loc]
+    steps: ['The console uses the list CONSOLE, which is local only. ISE is not asked.']
+  - when: {via: SSH, ise: false}
+    go: [loc]
+    steps: ['ISE gives no answer. After the timeout R1 tries the next method, local.']
+  - when: {via: SSH, ise: true}
+    go: [ise]
+    steps: ['The list `default` says: TACACS+ first.']
+  - when: {via: SSH, ise: true, user: 'alice, right password'}
+    go: [inn]
+    steps: [ISE accepts alice.]
+    result: {status: Logged in, tone: ok, summary: ISE decided. The local database was not used.}
+  - when: {via: SSH, ise: true, user: 'alice, wrong password'}
+    go: ['no']
+    steps:
+    - {problem: true, text: ISE rejects the password.}
+    result: {status: Refused, tone: error, at: 'no', summary: 'A reject is an answer, so R1 does not try local.'}
+  - when: {via: SSH, ise: true, user: breakglass}
+    go: ['no']
+    steps:
+    - {problem: true, text: ISE does not know breakglass and rejects it.}
+    result:
+      status: Refused
+      tone: error
+      at: 'no'
+      summary: 'The password is right, but R1 never looks at its own list: ISE has answered. This account is for the day when ISE is down.'
+  - when: {user: breakglass}
+    go: [inn]
+    steps: [R1 finds breakglass in its local database.]
+    result: {status: Logged in, tone: ok, summary: This is why the list ends in `local`.}
+  - go: ['no']
+    steps:
+    - {problem: true, text: There is no alice in the local database.}
+    result: {status: Refused, tone: error, at: 'no', summary: 'Alice exists only in ISE, so here even her right password does not help.'}
+cases:
+- {status: Refused, at: 'no'}
+- with: {ise: false}
+  status: Logged in
+  reaches: inn
+- with: {user: 'alice, right password'}
+  status: Logged in
+- with: {user: 'alice, wrong password'}
+  status: Refused
+- with: {user: 'alice, right password', ise: false}
+  status: Refused
+  at: 'no'
+- with: {via: Telnet}
+  status: Connection refused
+  at: line
+- with: {via: console}
+  status: Logged in

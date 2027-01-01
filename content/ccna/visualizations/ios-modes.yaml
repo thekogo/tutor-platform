@@ -1,0 +1,138 @@
+type: flow-simulator
+title: 'Try it: which mode am I in now?'
+description: Choose the prompt you are at (user EXEC, privileged EXEC, global configuration or interface configuration) and the command you type. The diagram
+  shows whether IOS accepts the command in that mode and which mode you are in afterwards. The same command can work in one mode and be rejected in the
+  next.
+config:
+  inputs:
+  - {id: at, kind: select, label: You are at, options: [R1>, R1#, R1(config)#, R1(config-if)#], default: R1#}
+  - id: cmd
+    kind: select
+    label: You type
+    options: [enable, configure terminal, interface g0/0/0, hostname R1, no shutdown, show ip interface brief, exit, end]
+    default: configure terminal
+  rows:
+  - - {id: cmd, label: You type}
+  - - {id: u1, label: R1>}
+    - {id: p1, label: R1#}
+    - {id: g1, label: (config)#}
+    - {id: i1, label: (config-if)#}
+  - - {id: out, label: logged out}
+    - {id: u2, label: R1>}
+    - {id: p2, label: R1#}
+    - {id: g2, label: (config)#}
+    - {id: i2, label: (config-if)#}
+  edges:
+  - [cmd, u1]
+  - [cmd, p1]
+  - [cmd, g1]
+  - [cmd, i1]
+  - [u1, out]
+  - [u1, u2]
+  - [u1, p2]
+  - [p1, out]
+  - [p1, p2]
+  - [p1, g2]
+  - [g1, p2]
+  - [g1, g2]
+  - [g1, i2]
+  - [i1, p2]
+  - [i1, g2]
+  - [i1, i2]
+  rules:
+  - when: {at: R1>}
+    go: [u1]
+    steps: [You are in user EXEC mode.]
+  - when: {at: R1#}
+    go: [p1]
+    steps: [You are in privileged EXEC mode.]
+  - when: {at: R1(config)#}
+    go: [g1]
+    steps: [You are in global configuration mode.]
+  - when: {at: R1(config-if)#}
+    go: [i1]
+    steps: [You are in interface configuration mode.]
+  - when: {at: R1>, cmd: enable}
+    go: [p2]
+    result: {status: R1#, tone: ok, summary: '`enable` takes you to privileged EXEC. It asks for the `enable secret` if one is set.'}
+  - when: {at: R1#, cmd: enable}
+    go: [p2]
+    result: {status: R1#, tone: info, summary: 'Accepted, but nothing changes: you are already privileged.'}
+  - when: {at: R1#, cmd: configure terminal}
+    go: [g2]
+    result: {status: R1(config)#, tone: ok, summary: From here you change the running configuration.}
+  - when: {at: R1(config)#, cmd: interface g0/0/0}
+    go: [i2]
+    result: {status: R1(config-if)#, tone: ok, summary: The next commands apply to this one interface.}
+  - when: {at: R1(config-if)#, cmd: interface g0/0/0}
+    go: [i2]
+    steps: [IOS runs a global command from a sub-mode too.]
+    result: {status: R1(config-if)#, tone: ok, summary: You can go straight from one interface to the next. No `exit` is needed.}
+  - when: {at: R1(config)#, cmd: hostname R1}
+    go: [g2]
+    result: {status: R1(config)#, tone: ok, summary: 'The name changes at once, and so does the prompt.'}
+  - when: {at: R1(config-if)#, cmd: hostname R1}
+    go: [g2]
+    steps: ['`hostname` is a global command, so IOS runs it and leaves the interface.']
+    result: {status: R1(config)#, tone: info, summary: 'Look at the prompt: you are no longer on the interface.'}
+  - when: {at: R1(config-if)#, cmd: no shutdown}
+    go: [i2]
+    result: {status: R1(config-if)#, tone: ok, summary: The interface is enabled. You stay in the same mode.}
+  - when: {at: R1>, cmd: show ip interface brief}
+    go: [u2]
+    result: {status: R1>, tone: ok, summary: User EXEC allows a limited set of `show` commands. This is one of them.}
+  - when: {at: R1#, cmd: show ip interface brief}
+    go: [p2]
+    result: {status: R1#, tone: ok, summary: Privileged EXEC allows every `show` command.}
+  - when: {at: [R1(config)#, R1(config-if)#], cmd: show ip interface brief}
+    steps:
+    - {problem: true, text: '`show` is an EXEC command.'}
+    result: {status: Rejected, tone: error, at: cmd, summary: '`% Invalid input detected`. Put `do` in front: `do show ip interface brief`.'}
+  - when: {at: [R1>, R1#], cmd: exit}
+    go: [out]
+    result: {status: Session ends, tone: info, summary: 'In EXEC mode `exit` logs you out. To go from `R1#` back to `R1>`, use `disable`.'}
+  - when: {at: R1(config)#, cmd: [exit, end]}
+    go: [p2]
+    result: {status: R1#, tone: ok, summary: 'From global configuration, `exit` and `end` both lead to privileged EXEC.'}
+  - when: {at: R1(config-if)#, cmd: exit}
+    go: [g2]
+    result: {status: R1(config)#, tone: ok, summary: '`exit` goes up one level only.'}
+  - when: {at: R1(config-if)#, cmd: end}
+    go: [p2]
+    result: {status: R1#, tone: ok, summary: '`end` (or Ctrl+Z) goes straight to privileged EXEC.'}
+  - when: {at: R1>}
+    steps:
+    - {problem: true, text: This command does not exist in user EXEC.}
+    result: {status: Rejected, tone: error, at: u1, summary: 'Type `enable` first, then look at the prompt again.'}
+  - when: {at: R1#}
+    steps:
+    - {problem: true, text: This is a configuration command.}
+    result: {status: Rejected, tone: error, at: p1, summary: Type `configure terminal` first. Interface commands also need `interface g0/0/0`.}
+  - when: {at: R1(config)#}
+    steps:
+    - {problem: true, text: This command belongs to another mode.}
+    result: {status: Rejected, tone: error, at: g1, summary: '`no shutdown` needs an interface first. `enable` and `configure terminal` are EXEC commands.'}
+  - when: {at: R1(config-if)#}
+    steps:
+    - {problem: true, text: This command belongs to EXEC mode.}
+    result: {status: Rejected, tone: error, at: i1, summary: You are already in configuration mode.}
+cases:
+- {status: R1(config)#, reaches: g2}
+- with: {cmd: no shutdown}
+  status: Rejected
+- with: {at: R1>, cmd: enable}
+  status: R1#
+  reaches: p2
+- with: {at: R1>, cmd: configure terminal}
+  status: Rejected
+  at: u1
+- with: {at: R1(config-if)#, cmd: end}
+  status: R1#
+  reaches: p2
+- with: {at: R1(config-if)#, cmd: exit}
+  status: R1(config)#
+  reaches: g2
+- with: {at: R1(config)#, cmd: show ip interface brief}
+  status: Rejected
+- with: {at: R1(config)#, cmd: interface g0/0/0}
+  status: R1(config-if)#

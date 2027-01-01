@@ -98,7 +98,7 @@ lessons:
 
       - `default` applies to every line that does not name a list; a named list applies only where you configure `login authentication NAME`.
       - The next method (`local`) is used **only if the previous one returns an error** (server unreachable, no response). If TACACS+ answers **"reject"**, the login fails; local is **not** tried.
-      - **Lock-out risk**: `aaa new-model` immediately changes login on all lines to the default list (local by default). Create a local user **before** enabling AAA, and keep `local` as a fallback, or you can lock yourself out.
+      - **Lock-out risk**: `aaa new-model` takes effect immediately, and line passwords are no longer used. With no default list, VTY logins check the local database, so with no local user nobody gets in over SSH or Telnet. The console may behave differently: Cisco's command reference describes it as letting you in without a check when no default list is set. Create a local user **before** enabling AAA, set a default list explicitly, and keep `local` as a fallback.
 
       ### Other management access (for context)
 
@@ -131,6 +131,10 @@ lessons:
       ```
 
       Behaviour: user "alice" exists in ISE → SSH login succeeds via TACACS+. Alice types the wrong password → ISE rejects → login fails (no fallback). ISE is down → after the timeout, R1 tries local → only "breakglass" works. On the console, ISE is never consulted.
+
+      Try it: log in with each account while ISE is up, then switch ISE off and try again.
+
+      {{visualization: aaa-fallback}}
 
       ## IOS commands
 
@@ -225,12 +229,12 @@ lessons:
 
       ### Break it and fix it
 
-      1. On R1, type `aaa new-model` on a fresh router with no local users and no AAA server, then exit and try to log in on the console again (do this in a copy).
+      1. On R1, type `aaa new-model` on a fresh router with no local users and no AAA server, then try to log in over SSH or Telnet (do this in a copy, and keep the console session open).
       2. Change the key on R1 to `WrongKey`. Log in as alice.
 
       ### Fix
 
-      1. With `aaa new-model` and no method list, login on all lines uses the local database, which is empty, so you are locked out (password recovery needed on real gear). Always create a local user first.
+      1. With `aaa new-model` and no method list, VTY logins use the local database, which is empty, so remote access is locked out. From the console session, create a local user and set `aaa authentication login default local`. Always do both before you rely on AAA.
       2. A key mismatch makes the server unable to decrypt/validate the request; logins fail (and may fall back to local if the server reports an error). Keys must match on client and server.
 
       ## Common mistakes
@@ -295,7 +299,7 @@ lessons:
       R1#copy scp://admin@10.10.10.20/images/isr4300-universalk9.17.12.04.SPA.bin flash:
       ```
 
-      IOS prompts for anything missing (address, filename, password). You can store defaults: `ip scp server enable` (server side, below), `ip ssh source-interface`, `ip ftp username`/`password` for FTP.
+      IOS prompts for anything missing (address, filename, password). You can store defaults: `ip ssh source-interface` for SCP and SFTP, `ip ftp username`/`password` for FTP.
 
       **Important**: `copy <file> running-config` **merges** the file into the running config (commands are executed line by line); it does not replace it. To replace cleanly, use `configure replace flash:R1-good.cfg` (IOS feature) or copy to startup-config and reload.
 
@@ -310,7 +314,7 @@ lessons:
       ip scp server enable
       ```
 
-      (SSH must already work, and the user must have privilege 15.) SFTP server support exists on IOS XE (`ip sftp server enable` on recent releases); SFTP client (`copy ... sftp:`) is widely available.
+      (SSH must already work, and the user must have privilege 15.) For SFTP, IOS XE is only a **client** (`copy ... sftp:`); Cisco's guide lists the SFTP server as not supported. A laptop with OpenSSH 9 or later uses SFTP by default, so force the old protocol: `scp -O file admin@10.0.0.1:flash:file`.
 
       ### Upgrading IOS: the workflow
 
@@ -356,6 +360,10 @@ lessons:
       ```
 
       If the computed hash differs from Cisco's published one, delete and recopy the file; never boot it.
+
+      Try it: choose a change and a way to restore, and see which one leaves something behind.
+
+      {{visualization: restore-config}}
 
       ## IOS commands
 
@@ -510,7 +518,7 @@ lessons:
 
       ```text
       R1(config)#access-list 1 permit 192.168.0.0 0.0.255.255
-      R1(config)#ip nat pool PUBLIC 203.0.113.16 203.0.113.30 netmask 255.255.255.240
+      R1(config)#ip nat pool PUBLIC 203.0.113.17 203.0.113.30 netmask 255.255.255.240
       R1(config)#ip nat inside source list 1 pool PUBLIC
       ```
 
@@ -540,12 +548,12 @@ lessons:
       ---  203.0.113.10        192.168.1.10        ---                 ---
       tcp  203.0.113.2:8080    192.168.1.20:80     198.51.100.7:51544  198.51.100.7:51544
       tcp  203.0.113.2:1029    192.168.1.51:1029   8.8.8.8:443         8.8.8.8:443
-      udp  203.0.113.2:1030    192.168.1.52:53001  1.1.1.1:53          1.1.1.1:53
+      tcp  203.0.113.2:1030    192.168.1.52:1029   8.8.8.8:443         8.8.8.8:443
       ```
 
       - Line 1: a static NAT entry (always present).
       - Line 2: an outside client using the port-forward to the web server.
-      - Lines 3–4: PAT: two inside hosts share 203.0.113.2, told apart by the global port (1029, 1030). The router keeps the original source port when it is free, otherwise picks another.
+      - Lines 3–4: PAT: two inside hosts share 203.0.113.2, told apart by the global port (1029, 1030). The router keeps the original source port when it is free (1029 in line 3). In line 4 another host uses the same port 1029, which is taken, so the router picks 1030.
 
       `show ip nat statistics` shows inside/outside interfaces, hits, misses (a dynamic pool running out shows as misses) and the number of active translations. `clear ip nat translation *` removes dynamic entries (needed before changing some NAT config). `debug ip nat` prints each translation (lab only).
 
@@ -580,6 +588,10 @@ lessons:
       ```
 
       The inside/outside labels are swapped: the LAN (G0/0/0) is marked outside and the ISP link inside. Packets from the LAN arrive on an "outside" interface, so the inside-source rule never matches; `show ip nat translations` stays empty. Fix: `ip nat inside` on G0/0/0 and `ip nat outside` on G0/0/1. Then `show ip nat translations` fills with `203.0.113.2:<port>` entries.
+
+      Try it: send traffic from each PC, then change the ACL, the rule or the outside interface.
+
+      {{visualization: nat-path}}
 
       ## IOS commands
 
@@ -790,6 +802,10 @@ lessons:
       1. `shop` is a CNAME to `ww.example.com.` (typo); that name does not exist → NXDOMAIN for shop. Fix: `shop CNAME www.example.com.`
       2. The MX points to an **IP address**, which is invalid: MX must name a host. Fix: `@ MX 10 mail.example.com.` (which has an A record).
       3. Also check that `25.113.0.203.in-addr.arpa` has a PTR to `mail.example.com` (set by whoever owns the IP block, often the ISP), or other mail servers may reject the mail.
+
+      Try it: look up each name, then repair the zone and look again.
+
+      {{visualization: dns-lookup}}
 
       ## IOS commands
 

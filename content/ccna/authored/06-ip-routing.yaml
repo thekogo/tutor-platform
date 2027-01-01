@@ -82,6 +82,10 @@ lessons:
 
       AD is local to the router and can be changed (that is how a floating static route works).
 
+      Try it: look up the four addresses, then let a second source offer 10.2.2.0/24 or take G0/0/2 down.
+
+      {{visualization: longest-match}}
+
       ### Step 3: metric (choosing between paths from the same source)
 
       Within one routing protocol, the lowest **metric** wins (OSPF cost, EIGRP composite metric, RIP hop count). Equal metrics → **ECMP**: both next hops are installed and traffic is shared:
@@ -305,6 +309,10 @@ lessons:
 
       The AD-10 default is not shown: it floats. Unplug G0/0/0 and it appears as `S* 0.0.0.0/0 [10/0] via 198.51.100.1`. Traffic to 10.50.0.10 uses the /32 via R3 (longest match); the rest of 10.50.0.0/24 goes via R2. R2 and R3 each need routes back to R1's networks.
 
+      Try it: fail the primary link in two ways, and then give the backup route AD 1.
+
+      {{visualization: floating-static}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -471,6 +479,10 @@ lessons:
       | Loading | LSRs/LSUs fetch the missing LSAs |
       | **Full** | LSDBs synchronised: fully adjacent |
 
+      Try it: change one setting on R2 and see at which state the neighbours stop.
+
+      {{visualization: ospf-adjacency}}
+
       ### Cost
 
       **Cost = reference bandwidth ÷ interface bandwidth**, minimum 1, rounded down. The default reference bandwidth is **100 Mbps**, so FastEthernet, GigabitEthernet and 10 GigabitEthernet all cost **1**: OSPF cannot tell them apart. Fix it on **every** router:
@@ -481,6 +493,10 @@ lessons:
       ```
 
       Then 1 Gbps = 100, 10 Gbps = 10, 100 Mbps = 1000. Alternatively set cost per interface (`ip ospf cost 50`) or change the `bandwidth` (which only affects metrics, not real speed). The route's metric is the sum of the **outgoing** interface costs from this router to the destination network.
+
+      Try it: set the reference bandwidth to 100 Mbps and slow down a link. OSPF does not notice.
+
+      {{visualization: ospf-cost}}
 
       ### Configuration
 
@@ -629,12 +645,14 @@ lessons:
       3.3.3.3           1   FULL/BDR        00:00:31    10.0.13.3       GigabitEthernet0/0/1
       R1#show ip route ospf
       O*E2  0.0.0.0/0 [110/1] via 10.0.13.3, 00:02:11, GigabitEthernet0/0/1
-      O     2.2.2.2/32 [110/100] via 10.0.12.2, ...
+      O     2.2.2.2/32 [110/101] via 10.0.12.2, ...
       O     192.168.2.0/24 [110/200] via 10.0.12.2, ...
       O     10.0.23.0/24 [110/200] via 10.0.12.2, ...
                          [110/200] via 10.0.13.3, ...
       R1#show ip protocols | include ID|Passive|Reference
       ```
+
+      2.2.2.2/32 costs 101: 100 for R1's link plus 1 for R2's loopback, whose OSPF cost stays 1.
 
       (DR/BDR labels depend on which router started first; the next Lesson explains them.)
 
@@ -731,7 +749,7 @@ lessons:
       1.1.1.1         255   FULL/DR         00:00:35    10.0.0.1        GigabitEthernet0/0/0
       2.2.2.2           1   FULL/BDR        00:00:33    10.0.0.2        GigabitEthernet0/0/0
       4.4.4.4           1   2WAY/DROTHER    00:00:39    10.0.0.4        GigabitEthernet0/0/0
-      5.5.5.5           1   FULL/  -        00:00:32    10.0.35.5       GigabitEthernet0/0/1
+      5.5.5.5           0   FULL/  -        00:00:32    10.0.35.5       GigabitEthernet0/0/1
       ```
 
       - R3 is itself a DROTHER on Gi0/0/0 (it is FULL with DR and BDR, 2WAY with the other DROTHER 4.4.4.4).
@@ -755,6 +773,10 @@ lessons:
       3. Adjacencies: R1 FULL with R3 and R2, 2-WAY with R4. R4 FULL with R3 and R2, 2-WAY with R1.
 
       Now R5 (RID 9.9.9.9, priority 1) joins. **Nothing changes**: no preemption; R5 becomes a DROTHER. Then R3 fails: R2 (BDR) becomes DR, and a new BDR is elected among R1 and R5: **R5** (higher RID). If R3 comes back, it becomes a DROTHER.
+
+      Try it: play the events in order, then give R1 priority 200 and play them again.
+
+      {{visualization: dr-election}}
 
       ## IOS commands
 
@@ -942,6 +964,10 @@ lessons:
 
       Second, a different fault: R3's link to R1 has `ipv6 ospf 1 area 1` while R1's side has area 0: Hellos are rejected with an area mismatch, exactly as in OSPFv2.
 
+      Try it: this is the router of the example. Set a router ID, or give it an IPv4 address, and then change the link.
+
+      {{visualization: ospfv3-start}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -1084,7 +1110,7 @@ lessons:
 
       HSRP can **track** an uplink (`standby 10 track g0/0/1 20`): if the WAN interface goes down, the router's priority drops by 20, letting the other router (with preempt) take over. Without tracking, a router with a dead uplink can stay active and black-hole traffic.
 
-      ### VRRP (IETF standard, RFC 5798)
+      ### VRRP (IETF standard, RFC 9568, which replaced RFC 5798)
 
       | Item | VRRP |
       |---|---|
@@ -1159,6 +1185,10 @@ lessons:
       3. Add `standby 10 preempt` on R1: R1 takes over as active within moments.
 
       Same scenario with VRRP: step 2 would be different: VRRP preempts by default, so R1 (priority 110) would become master again automatically.
+
+      Try it: play the events for each protocol, and then turn on tracking for the last event.
+
+      {{visualization: gateway-failover}}
 
       ## IOS commands
 

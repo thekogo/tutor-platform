@@ -81,6 +81,10 @@ lessons:
 
       Reading it: two hosts are local on Fa0/1 and Fa0/2. Three MACs sit behind Gi0/1, so Gi0/1 leads to another switch (or router/AP) with hosts behind it. A frame from Fa0/1 to `00d0.ba12.3402` is forwarded out Gi0/1 only. A frame to `00d0.ba12.3499` (not in the table) is flooded out Fa0/2, Gi0/1 and every other VLAN 1 port, but not back out Fa0/1. After 300 s of silence from a host, its entry disappears and the next frame to it is flooded again.
 
+      Try it: send frames from Fa0/1 to different destinations, then empty the table and send the same frames again.
+
+      {{visualization: mac-forwarding}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -175,7 +179,7 @@ lessons:
       | 1002–1005 | Reserved legacy (FDDI/Token Ring); cannot be deleted |
       | 1006–4094 | Extended range |
 
-      VLANs are stored in `flash:vlan.dat` (normal range), not in the running-config, on switches in VTP server/transparent mode.
+      Normal-range VLANs are stored in `flash:vlan.dat`. On switches in VTP server or client mode they do not appear in the running-config; in **transparent** mode they are in the running-config as well.
 
       ### Access ports
 
@@ -237,6 +241,10 @@ lessons:
       | Virtualized host | trunk with allowed VLANs; LACP port channel only if the host runs LACP |
       | Network appliance (firewall, load balancer, NAS) | access in one VLAN, or trunk if the appliance has subinterfaces/VLANs; LACP to dual-homed appliances |
 
+      Pick a device to see its port configuration and which frames on the cable carry a VLAN tag.
+
+      {{visualization: edge-port-recipes}}
+
       ### Port channel to an edge host
 
       Servers, NAS boxes and firewalls often connect with two links in an **LACP** bundle for bandwidth and redundancy. Both ends must agree (switch `channel-group N mode active`, host LACP/802.3ad bonding). See the EtherChannel Lesson; the edge-specific rule is: never bundle unless the host is configured to bundle too.
@@ -258,7 +266,10 @@ lessons:
       SW1#show vlan brief
       VLAN Name                 Status    Ports
       ---- -------------------- --------- -------------------------------
-      1    default              active    Gi0/1, Gi0/2
+      1    default              active    Fa0/7, Fa0/8, Fa0/9, Fa0/10
+                                          Fa0/11, Fa0/12, Fa0/13, Fa0/14
+                                          Fa0/15, Fa0/16, Fa0/17, Fa0/18
+                                          Fa0/19, Gi0/1, Gi0/2
       10   USERS                active    Fa0/1, Fa0/2, Fa0/3, Fa0/4, Fa0/5
       20   PRINTERS             active    Fa0/6
       110  VOICE                active    Fa0/5
@@ -478,6 +489,10 @@ lessons:
       - Gi0/2: became a trunk through DTP (`auto`, so the neighbour must be desirable or trunk), native VLAN 1, allows everything. VLAN 20 is active but **not forwarding**: spanning tree blocks it on Gi0/2 (probably forwarding via Gi0/1 instead), which is normal with redundant links.
       - The natives differ (999 vs. 1). If Gi0/1 and Gi0/2 connect to the same neighbour, check that each matches its far end.
 
+      Try it: send a frame of each VLAN over the trunk, then turn on the faults of the lab below.
+
+      {{visualization: trunk-vlans}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -626,7 +641,7 @@ lessons:
       2. At least one port in that VLAN is **up and forwarding** (an access port in the VLAN, or a trunk carrying it in STP forwarding state).
       3. The SVI is not `shutdown`.
 
-      An SVI for a VLAN with no active ports shows `down/down`; one for a VLAN that was never created stays down too.
+      An SVI whose VLAN exists but has no active port shows `up/down` (status up, protocol down). If the VLAN was never created, the SVI shows `down/down`. Either way it does not route.
 
       ### Routed ports (Layer 3 physical interfaces)
 
@@ -661,7 +676,7 @@ lessons:
       DSW1#show ip interface brief | include Vlan
       Vlan10     10.0.10.1   YES manual up    up
       Vlan20     10.0.20.1   YES manual up    up
-      Vlan30     10.0.30.1   YES manual down  down
+      Vlan30     10.0.30.1   YES manual up    down
       DSW1#show vlan brief | include 30
       30   GUEST            active
       DSW1#show ip route | begin Gateway
@@ -670,7 +685,11 @@ lessons:
       C    10.0.20.0/24 is directly connected, Vlan20
       ```
 
-      Vlan30 is down/down although VLAN 30 exists: no ports are listed in VLAN 30 (`show vlan brief` shows none after "active"), and no trunk forwards it. Once a guest PC plugs into a VLAN 30 access port (or a trunk carries VLAN 30 in forwarding state), Vlan30 comes up and 10.0.30.0/24 appears as connected. The routing table also proves `ip routing` is on (an L2-only switch would show "Default gateway is ...").
+      Vlan30 is up/down: VLAN 30 exists, but no ports are listed in VLAN 30 (`show vlan brief` shows none after "active"), and no trunk forwards it. Once a guest PC plugs into a VLAN 30 access port (or a trunk carries VLAN 30 in forwarding state), Vlan30 comes up and 10.0.30.0/24 appears as connected. The routing table also proves `ip routing` is on (an L2-only switch would show "Default gateway is ...").
+
+      Try it: compare the two designs, then give both the same kind of fault.
+
+      {{visualization: inter-vlan-path}}
 
       ## IOS commands
 
@@ -757,7 +776,7 @@ lessons:
 
       1. R1 now expects VLAN 30 tags on .20, so frames tagged 20 from SW1 match no subinterface and PC2 cannot reach its gateway. Restore `encapsulation dot1Q 20`.
       2. Without `ip routing` the routing table disappears ("Default gateway is not set") and DSW1 stops forwarding between SVIs. Re-enable it (static routes may need re-entering on some versions).
-      3. Vlan20 goes down/down because no port in VLAN 20 is up: an SVI needs at least one active port in its VLAN. `no shutdown` brings it back.
+      3. Vlan20 goes up/down (protocol down) because no port in VLAN 20 is up: an SVI needs at least one active port in its VLAN. `no shutdown` brings it back.
 
       ## Common mistakes
 
@@ -854,6 +873,10 @@ lessons:
       1. SW1 Gi0/1 connects to R1, but to R1's **G0/0/0**, not G0/0/1: update the diagram (or move the cable, if the config on R1 expects G0/0/1).
       2. SW1 Gi0/2 connects to **SW3** Gi0/1, not SW2: either the diagram is wrong or the cable was patched to the wrong switch.
       3. SW2 does not appear at all: no link from SW1 to SW2 exists (or it is down, or CDP is disabled on it). Check `show interfaces status` and SW2.
+
+      Try it: in each row, decide which port belongs to SW1 and which to the neighbour. Then compare the row with the diagram.
+
+      {{visualization: cdp-vs-diagram}}
 
       ## IOS commands
 
@@ -1449,16 +1472,16 @@ questions:
       ```text
       DSW1#show ip interface brief | include Vlan
       Vlan10   10.0.10.1   YES manual up     up
-      Vlan30   10.0.30.1   YES manual down   down
+      Vlan30   10.0.30.1   YES manual up     down
       ```
-      VLAN 30 exists in the VLAN database, and the SVI is not shut down. Why is Vlan30 down/down?
+      VLAN 30 exists in the VLAN database, and the SVI is not shut down. Why is Vlan30 up/down?
     a: No access port or forwarding trunk in VLAN 30 is up
     x:
       - ip routing is disabled on DSW1
       - The SVI needs an encapsulation dot1Q 30 command
       - VLAN 30 has not been added to the routing table
     why: |
-      An SVI comes up only when its VLAN exists and at least one port in that VLAN is up and forwarding. `ip routing` affects routing between SVIs, not their status, and SVIs use no encapsulation command.
+      An SVI is up/up only when its VLAN exists and at least one port in that VLAN is up and forwarding. With no active port it shows up/down (protocol down); down/down would mean that the VLAN does not exist. `ip routing` affects routing between SVIs, not their status, and SVIs use no encapsulation command.
   - c: inter-vlan-routing
     d: 2
     f: troubleshooting
