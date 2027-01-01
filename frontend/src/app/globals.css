@@ -142,7 +142,9 @@ html[data-theme="dark"] :focus-visible { outline-color: #60a5fa; }
 .prose-lesson th, .prose-lesson td { @apply border border-slate-300 px-3 py-1.5 text-left; }
 .prose-lesson th { @apply bg-slate-100; }
 .prose-lesson code { @apply rounded bg-slate-100 px-1 py-0.5 text-sm; }
-.prose-lesson pre { @apply my-3 overflow-x-auto; }
+/* A code block is one box; only inline code gets its own background. */
+.prose-lesson pre:not(.viz *) { @apply my-3 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-3 text-sm leading-relaxed; }
+.prose-lesson pre code { @apply bg-transparent p-0; }
 .prose-lesson p > code, .prose-lesson li > code { overflow-wrap: anywhere; }
 .prose-lesson a { @apply text-blue-700 underline; }
 
