@@ -55,6 +55,10 @@ services:
       AI_TIMEOUT: ${AI_TIMEOUT:-25s}
       AI_MAX_TOKENS: ${AI_MAX_TOKENS:-800}
       AI_HELP_PER_HOUR: ${AI_HELP_PER_HOUR:-30}
+      AI_GENERATE_TIMEOUT: ${AI_GENERATE_TIMEOUT:-2m}
+      AI_GENERATE_MAX_TOKENS: ${AI_GENERATE_MAX_TOKENS:-4000}
+      AI_GENERATE_MODEL: ${AI_GENERATE_MODEL:-}
+      AI_GENERATE_EXTRA_BODY: ${AI_GENERATE_EXTRA_BODY:-}
       AI_EXTRA_BODY: ${AI_EXTRA_BODY:-}
     ports:
       # Exposed so a local Claude client can reach the MCP endpoint at http://localhost:8080/mcp.

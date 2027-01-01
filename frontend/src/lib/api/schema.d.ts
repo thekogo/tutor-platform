@@ -183,6 +183,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/concepts/{conceptId}/faq": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conceptId: components["parameters"]["ConceptId"];
+            };
+            cookie?: never;
+        };
+        /** The current Learner's own FAQ Entries on a Concept, newest first. */
+        get: operations["listFaqEntries"];
+        put?: never;
+        /**
+         * Summarize a Concept Tutor Chat into a FAQ Entry and keep it for the Learner.
+         * @description Send the conversation so far (oldest first); it must contain at least one reply from the tutor.
+         *     The AI condenses it into one question and its answer, which are stored as the Learner's own
+         *     FAQ Entry on the Concept. Only available when the Concept has `helpAvailable: true`. Uses one
+         *     message of the per-Learner Tutor Chat rate limit.
+         */
+        post: operations["addFaqEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/faq/{faqEntryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                faqEntryId: components["parameters"]["FaqEntryId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one of the current Learner's FAQ Entries. */
+        delete: operations["deleteFaqEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/concepts/{conceptId}/question-generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conceptId: components["parameters"]["ConceptId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the AI to write more Questions on this Concept ("Generate Questions").
+         * @description Starts a background Question Generation and returns at once (poll `GET /question-generations/{id}`).
+         *     For each Question a writer model drafts the stem, choices, answer key and Explanation from the
+         *     Concept's Lesson; an independent verifier model then answers it from the stem and choices alone,
+         *     without the key. A Question is stored, as Active in the shared pool, only when the two agree;
+         *     otherwise it is discarded and another is written, up to two attempts per requested Question.
+         *     Each attempt uses one message of the per-Learner Tutor Chat rate limit. Only available when the
+         *     Concept has `questionGenerationAvailable: true`; one running Question Generation per Learner.
+         *     The optional `difficulty` picks the target Difficulty for every Question (default `mixed`); an
+         *     unknown value is rejected with 422 `invalid_difficulty`. The optional `language` picks the language
+         *     the Questions are written in (`en` = English, the default, or `th` = Thai); an unknown value is
+         *     rejected with 422 `invalid_language`.
+         */
+        post: operations["startQuestionGeneration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/question-generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the AI to write more Questions spread over the Course's Topics (for Mixed Quizzes).
+         * @description Like `POST /concepts/{id}/question-generations`, but the server picks a Concept for each Question:
+         *     it goes round the Topics, starting with those where the Learner has the fewest unanswered Questions
+         *     left, and within a Topic the Concept with the fewest. The result has `conceptId: null`; a Quiz started
+         *     from it (`generationId`) is a Mixed Quiz. Only available when the practice pool reports
+         *     `questionGenerationAvailable: true`. The optional `difficulty` picks the target Difficulty for
+         *     every Question (default `mixed`); an unknown value is rejected with 422 `invalid_difficulty`.
+         *     The optional `language` picks the language the Questions are written in (`en` = English, the
+         *     default, or `th` = Thai); an unknown value is rejected with 422 `invalid_language`.
+         */
+        post: operations["startCourseQuestionGeneration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/practice-pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        /** How many Quiz Questions the Learner has not answered yet, overall and per Topic. */
+        get: operations["getPracticePool"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/question-generations/{generationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                generationId: components["parameters"]["GenerationId"];
+            };
+            cookie?: never;
+        };
+        /** Progress of one of the current Learner's Question Generations. */
+        get: operations["getQuestionGeneration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/courses/{courseId}/mastery": {
         parameters: {
             query?: never;
@@ -590,6 +734,8 @@ export interface components {
             activeQuestionCount?: number;
             /** @description Whether the Tutor Chat can be opened on this Concept (when configured) */
             helpAvailable?: boolean;
+            /** @description Whether the Learner can ask the AI to generate more Questions on this Concept (when configured) */
+            questionGenerationAvailable?: boolean;
         };
         /** @enum {string} */
         MasteryLevel: "unassessed" | "weak" | "developing" | "mastered";
@@ -679,6 +825,22 @@ export interface components {
              * @description Required for exam
              */
             examId?: string;
+            /**
+             * Format: uuid
+             * @description Quiz only — a Quiz made of exactly the Questions one of the Learner's finished Question Generations created (instead of conceptId/topicId)
+             */
+            generationId?: string;
+            /**
+             * @description Quiz only — a Mixed Quiz: Questions drawn at random from across the Course's Topics (instead of
+             *     conceptId/topicId), unanswered ones first, spread over as many Topics as possible. The session
+             *     carries no conceptId or topicId, so the Topic of each Question is only revealed after answering.
+             */
+            mixed?: boolean;
+            /**
+             * @description Mixed Quiz only — how many Questions (default 10); fewer if the pool is smaller
+             * @enum {integer}
+             */
+            questionCount?: 10 | 20 | 30;
         };
         StudySession: {
             /** Format: uuid */
@@ -692,6 +854,8 @@ export interface components {
             topicId?: string | null;
             /** Format: uuid */
             examId?: string | null;
+            /** @description A Mixed Quiz drawn from across the Course's Topics (no conceptId or topicId) */
+            mixed?: boolean;
             /** @description null for adaptive Placement Tests */
             totalQuestions?: number | null;
             answeredCount: number;
@@ -732,12 +896,100 @@ export interface components {
             /** @description Markdown with $...$ math */
             reply: string;
         };
+        /** @description A Learner's own question and answer on a Concept, summarized by the AI from one Tutor Chat. */
+        FaqEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conceptId: string;
+            /** @description Markdown with $...$ math */
+            questionMd: string;
+            /** @description Markdown with $...$ math */
+            answerMd: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        StartQuestionGenerationRequest: {
+            /** @description How many Questions to generate */
+            count: number;
+            difficulty?: components["schemas"]["GenerationDifficulty"];
+            language?: components["schemas"]["GenerationLanguage"];
+        };
+        /**
+         * @description Target Difficulty: easy = 1, medium = 2, hard = 3 for every Question; mixed = a balanced spread of 1-3 in random order
+         * @default mixed
+         * @enum {string}
+         */
+        GenerationDifficulty: "easy" | "medium" | "hard" | "mixed";
+        /**
+         * @description Language of the generated Questions: en = English, th = Thai
+         * @default en
+         * @enum {string}
+         */
+        GenerationLanguage: "en" | "th";
+        /** @description A Learner's request for the AI to write more Questions on one Concept, and its progress. */
+        QuestionGeneration: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            courseId: string;
+            /**
+             * Format: uuid
+             * @description null when spread over the Course's Topics
+             */
+            conceptId: string | null;
+            /** @description How many Questions were asked for */
+            requested: number;
+            /** @description How many passed verification and are now Active */
+            created: number;
+            /** @description Questions written so far */
+            attempts: number;
+            /** @description The most Questions that will be written before giving up */
+            maxAttempts: number;
+            /** @enum {string} */
+            status: "running" | "finished";
+            difficulty: components["schemas"]["GenerationDifficulty"];
+            language: components["schemas"]["GenerationLanguage"];
+            /**
+             * @description Why it finished with fewer than `requested` Questions; null otherwise
+             * @enum {string|null}
+             */
+            stopReason?: "attempts_exhausted" | "rate_limited" | "model_failed" | "interrupted" | null;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
+        /** @description Active Questions that can be served in Quizzes (Exam Questions excluded), by Primary Concept's Topic. */
+        PracticePool: {
+            /** @description Questions the Learner has not answered yet */
+            freshCount: number;
+            activeCount: number;
+            /** @description Whether the Learner can ask the AI for more Questions */
+            questionGenerationAvailable: boolean;
+            topics: {
+                /** Format: uuid */
+                topicId: string;
+                topicName: string;
+                freshCount: number;
+                activeCount: number;
+            }[];
+        };
         AnswerResult: {
             recorded: boolean;
             correct?: boolean | null;
             /** Format: uuid */
             correctChoiceId?: string | null;
             explanationMd?: string | null;
+            /** @description The Concept the Question mainly tests and its Topic, revealed after answering (null in Exams until finished) */
+            primaryConcept?: {
+                /** Format: uuid */
+                conceptId: string;
+                conceptName: string;
+                /** Format: uuid */
+                topicId: string;
+                topicName: string;
+            } | null;
             masteryChanges?: {
                 /** Format: uuid */
                 conceptId: string;
@@ -813,6 +1065,8 @@ export interface components {
         ConceptId: string;
         SessionId: string;
         QuestionId: string;
+        FaqEntryId: string;
+        GenerationId: string;
         LearnerId: string;
     };
     requestBodies: never;
@@ -1045,6 +1299,188 @@ export interface operations {
             422: components["responses"]["Error"];
             429: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    listFaqEntries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conceptId: components["parameters"]["ConceptId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description FAQ Entries (private to the Learner) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaqEntry"][];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    addFaqEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conceptId: components["parameters"]["ConceptId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelpRequest"];
+            };
+        };
+        responses: {
+            /** @description The new FAQ Entry */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FaqEntry"];
+                };
+            };
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    deleteFaqEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                faqEntryId: components["parameters"]["FaqEntryId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    startQuestionGeneration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conceptId: components["parameters"]["ConceptId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartQuestionGenerationRequest"];
+            };
+        };
+        responses: {
+            /** @description Question Generation started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionGeneration"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    startCourseQuestionGeneration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartQuestionGenerationRequest"];
+            };
+        };
+        responses: {
+            /** @description Question Generation started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionGeneration"];
+                };
+            };
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getPracticePool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: components["parameters"]["CourseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Practice pool */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticePool"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    getQuestionGeneration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                generationId: components["parameters"]["GenerationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Question Generation state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionGeneration"];
+                };
+            };
+            404: components["responses"]["Error"];
         };
     };
     getMastery: {

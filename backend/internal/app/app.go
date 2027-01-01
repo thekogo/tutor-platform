@@ -46,7 +46,8 @@ type Service struct {
 	mu     sync.RWMutex
 	graphs map[uuid.UUID]*CourseGraph
 
-	help *helpState // Tutor Chat; nil = disabled (see SetHelp)
+	help *helpState     // Tutor Chat; nil = disabled (see SetHelp)
+	gen  *generateState // Question Generation; nil = disabled (see SetQuestionGeneration)
 }
 
 // New builds a Service.

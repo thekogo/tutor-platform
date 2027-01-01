@@ -70,6 +70,15 @@ type ExamQuestion struct {
 	Position   int32
 }
 
+type FaqEntry struct {
+	ID         uuid.UUID
+	LearnerID  uuid.UUID
+	ConceptID  uuid.UUID
+	QuestionMd string
+	AnswerMd   string
+	CreatedAt  time.Time
+}
+
 type Flag struct {
 	ID             uuid.UUID
 	QuestionID     uuid.UUID
@@ -148,6 +157,7 @@ type Question struct {
 	VerificationNote *string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	GenerationID     *uuid.UUID
 }
 
 type QuestionChoice struct {
@@ -170,6 +180,22 @@ type QuestionFormat struct {
 	Slug     string
 	Name     string
 	Position int32
+}
+
+type QuestionGeneration struct {
+	ID           uuid.UUID
+	LearnerID    uuid.UUID
+	ConceptID    *uuid.UUID
+	Requested    int32
+	Status       string
+	Attempts     int32
+	CreatedCount int32
+	StopReason   *string
+	StartedAt    time.Time
+	FinishedAt   *time.Time
+	CourseID     uuid.UUID
+	Difficulty   string
+	Language     string
 }
 
 type Session struct {
@@ -199,6 +225,7 @@ type StudySession struct {
 	StartedAt    time.Time
 	FinishedAt   *time.Time
 	Deadline     *time.Time
+	Mixed        bool
 }
 
 type Topic struct {

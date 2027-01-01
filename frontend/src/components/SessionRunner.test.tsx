@@ -179,3 +179,20 @@ describe("SessionRunner — Exam", () => {
     }
   });
 });
+
+describe("SessionRunner — Mixed Quiz", () => {
+  it("hides the Topic until the Learner answers, then reveals it", async () => {
+    const user = userEvent.setup();
+    const session = await createSession({ kind: "quiz", mixed: true, questionCount: 10 });
+    expect(session.mixed).toBe(true);
+    expect(session.conceptId ?? null).toBeNull();
+    render(<SessionRunner session={session} />);
+
+    await screen.findByTestId("question");
+    expect(screen.queryByTestId("answer-topic")).toBeNull();
+
+    await answerFirstChoice(user);
+    const feedback = await screen.findByTestId("answer-feedback");
+    expect(within(feedback).getByTestId("answer-topic")).toHaveTextContent(/ข้อนี้เป็นเรื่อง: .+ › .+/);
+  });
+});

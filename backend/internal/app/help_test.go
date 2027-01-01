@@ -14,9 +14,10 @@ import (
 )
 
 type fakeModel struct {
-	mu   sync.Mutex
-	last []llm.Message
-	err  error
+	mu    sync.Mutex
+	last  []llm.Message
+	err   error
+	reply string // default: a guiding question
 }
 
 func (f *fakeModel) Chat(_ context.Context, msgs []llm.Message) (llm.Reply, error) {
@@ -25,6 +26,9 @@ func (f *fakeModel) Chat(_ context.Context, msgs []llm.Message) (llm.Reply, erro
 	f.last = msgs
 	if f.err != nil {
 		return llm.Reply{}, f.err
+	}
+	if f.reply != "" {
+		return llm.Reply{Content: f.reply}, nil
 	}
 	return llm.Reply{Content: "What does the question ask you to compare?"}, nil
 }

@@ -125,7 +125,7 @@ func (q *Queries) CreateChoice(ctx context.Context, arg CreateChoiceParams) (Que
 const createQuestion = `-- name: CreateQuestion :one
 INSERT INTO questions (course_id, stem_md, explanation_md, difficulty, format, source, source_ref)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at
+RETURNING id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at, generation_id
 `
 
 type CreateQuestionParams struct {
@@ -162,6 +162,7 @@ func (q *Queries) CreateQuestion(ctx context.Context, arg CreateQuestionParams) 
 		&i.VerificationNote,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GenerationID,
 	)
 	return i, err
 }
@@ -185,7 +186,7 @@ func (q *Queries) DeleteQuestionConcepts(ctx context.Context, questionID uuid.UU
 }
 
 const getQuestion = `-- name: GetQuestion :one
-SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at FROM questions WHERE id = $1
+SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at, generation_id FROM questions WHERE id = $1
 `
 
 func (q *Queries) GetQuestion(ctx context.Context, id uuid.UUID) (Question, error) {
@@ -204,12 +205,13 @@ func (q *Queries) GetQuestion(ctx context.Context, id uuid.UUID) (Question, erro
 		&i.VerificationNote,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GenerationID,
 	)
 	return i, err
 }
 
 const getQuestionForUpdate = `-- name: GetQuestionForUpdate :one
-SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at FROM questions WHERE id = $1 FOR UPDATE
+SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at, generation_id FROM questions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetQuestionForUpdate(ctx context.Context, id uuid.UUID) (Question, error) {
@@ -228,6 +230,7 @@ func (q *Queries) GetQuestionForUpdate(ctx context.Context, id uuid.UUID) (Quest
 		&i.VerificationNote,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.GenerationID,
 	)
 	return i, err
 }
@@ -301,7 +304,7 @@ func (q *Queries) ListConceptsForQuestions(ctx context.Context, questionIds []uu
 }
 
 const listDraftQuestions = `-- name: ListDraftQuestions :many
-SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at FROM questions
+SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at, generation_id FROM questions
 WHERE course_id = $1 AND status = 'draft'
 ORDER BY created_at, id
 LIMIT $2
@@ -334,6 +337,7 @@ func (q *Queries) ListDraftQuestions(ctx context.Context, arg ListDraftQuestions
 			&i.VerificationNote,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GenerationID,
 		); err != nil {
 			return nil, err
 		}
@@ -346,7 +350,7 @@ func (q *Queries) ListDraftQuestions(ctx context.Context, arg ListDraftQuestions
 }
 
 const listQuestionsByIDs = `-- name: ListQuestionsByIDs :many
-SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at FROM questions WHERE id = ANY($1::uuid[])
+SELECT id, course_id, stem_md, explanation_md, difficulty, format, source, source_ref, status, verification_note, created_at, updated_at, generation_id FROM questions WHERE id = ANY($1::uuid[])
 `
 
 func (q *Queries) ListQuestionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Question, error) {
@@ -371,6 +375,62 @@ func (q *Queries) ListQuestionsByIDs(ctx context.Context, ids []uuid.UUID) ([]Qu
 			&i.VerificationNote,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.GenerationID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const mixedQuizCandidates = `-- name: MixedQuizCandidates :many
+SELECT q.id,
+       qc.concept_id                             AS primary_concept_id,
+       coalesce(h.times_answered, 0)::bigint     AS times_answered,
+       coalesce(h.last_answered_at, 'epoch'::timestamptz)::timestamptz AS last_answered_at
+FROM questions q
+JOIN question_concepts qc ON qc.question_id = q.id AND qc.is_primary AND qc.concept_id = ANY($1::uuid[])
+LEFT JOIN (
+    SELECT a.question_id, count(*) AS times_answered, max(a.answered_at) AS last_answered_at
+    FROM answers a WHERE a.learner_id = $2
+    GROUP BY a.question_id
+) h ON h.question_id = q.id
+WHERE q.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM exam_questions eq WHERE eq.question_id = q.id)
+`
+
+type MixedQuizCandidatesParams struct {
+	ConceptIds []uuid.UUID
+	LearnerID  uuid.UUID
+}
+
+type MixedQuizCandidatesRow struct {
+	ID               uuid.UUID
+	PrimaryConceptID uuid.UUID
+	TimesAnswered    int64
+	LastAnsweredAt   time.Time
+}
+
+// Active, non-Exam Questions whose Primary Concept is any of the given
+// Concepts, with that Concept and the Learner's history on each (Mixed Quiz).
+func (q *Queries) MixedQuizCandidates(ctx context.Context, arg MixedQuizCandidatesParams) ([]MixedQuizCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, mixedQuizCandidates, arg.ConceptIds, arg.LearnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MixedQuizCandidatesRow{}
+	for rows.Next() {
+		var i MixedQuizCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PrimaryConceptID,
+			&i.TimesAnswered,
+			&i.LastAnsweredAt,
 		); err != nil {
 			return nil, err
 		}

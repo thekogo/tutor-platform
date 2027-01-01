@@ -98,6 +98,21 @@ func (h *helpState) allow(learner uuid.UUID, now time.Time) bool {
 	return true
 }
 
+// remaining reports how many messages the Learner has left in the current
+// rolling hour, without spending one.
+func (h *helpState) remaining(learner uuid.UUID, now time.Time) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cutoff := now.Add(-helpRateLimitWindow)
+	used := 0
+	for _, t := range h.hits[learner] {
+		if t.After(cutoff) {
+			used++
+		}
+	}
+	return max(h.cfg.MaxPerHour-used, 0)
+}
+
 // AskHelp answers the Learner's latest message about a Question in one of
 // their open Quiz sessions. The model sees the answer key and Explanation as
 // confidential context and is instructed to guide, never to reveal them; the
@@ -191,6 +206,19 @@ func (s *Service) callTutor(ctx context.Context, a Actor, system string, msgs []
 }
 
 func validateHelpMessages(in []HelpMessage) ([]llm.Message, error) {
+	out, err := validateHelpTurns(in)
+	if err != nil {
+		return nil, err
+	}
+	if out[len(out)-1].Role != llm.RoleUser {
+		return nil, E(KindInvalid, "invalid_messages", "the last message must be from the Learner")
+	}
+	return out, nil
+}
+
+// validateHelpTurns checks the count, roles and lengths of a Tutor Chat
+// conversation, and trims each message.
+func validateHelpTurns(in []HelpMessage) ([]llm.Message, error) {
 	if len(in) == 0 || len(in) > helpMaxMessages {
 		return nil, E(KindInvalid, "invalid_messages", "send 1-%d messages", helpMaxMessages)
 	}
@@ -210,9 +238,6 @@ func validateHelpMessages(in []HelpMessage) ([]llm.Message, error) {
 			return nil, E(KindInvalid, "invalid_messages", "message %d must be 1-%d characters", i+1, limit)
 		}
 		out = append(out, llm.Message{Role: m.Role, Content: content})
-	}
-	if out[len(out)-1].Role != llm.RoleUser {
-		return nil, E(KindInvalid, "invalid_messages", "the last message must be from the Learner")
 	}
 	return out, nil
 }

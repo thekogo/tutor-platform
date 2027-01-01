@@ -11,14 +11,17 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/thekogo/tutor-platform/backend/internal/app"
 	"github.com/thekogo/tutor-platform/backend/internal/auth"
 	"github.com/thekogo/tutor-platform/backend/internal/httpapi"
+	"github.com/thekogo/tutor-platform/backend/internal/llm"
 	"github.com/thekogo/tutor-platform/backend/internal/testutil"
 )
 
@@ -617,4 +620,95 @@ func TestCourseAccess(t *testing.T) {
 	wantStatus(t, owner.do(http.MethodPut, "/api/admin/learners/"+ownerID+"/courses", map[string]any{"courseIds": []string{}}), http.StatusUnprocessableEntity, "owner_has_all_courses")
 	wantStatus(t, owner.do(http.MethodPut, "/api/admin/learners/"+uuid.NewString()+"/courses", map[string]any{"courseIds": []string{}}), http.StatusNotFound, "not_found")
 	wantStatus(t, owner.do(http.MethodPut, "/api/admin/learners/"+noneID+"/courses", map[string]any{"courseIds": []string{uuid.NewString()}}), http.StatusUnprocessableEntity, "unknown_course")
+}
+
+// genModel writes a Question whose correct choice starts with "RIGHT" and, as
+// the verifier, answers with that choice's label.
+type genModel struct{}
+
+var choiceLine = regexp.MustCompile(`(?m)^([A-E])\. RIGHT`)
+
+func (genModel) Chat(_ context.Context, msgs []llm.Message) (llm.Reply, error) {
+	if m := choiceLine.FindStringSubmatch(msgs[len(msgs)-1].Content); m != nil && strings.Contains(msgs[0].Content, "independently check") {
+		return llm.Reply{Content: `{"work": "ok", "answer": "` + m[1] + `"}`}, nil
+	}
+	return llm.Reply{Content: `{"stem_md": "Gen ` + uuid.NewString() + `", "choices": ["RIGHT", "w1", "w2", "w3", "w4"], "correct_index": 0, "explanation_md": "Because.", "difficulty": 1, "format": "standard"}`}, nil
+}
+
+func TestQuestionGeneration(t *testing.T) {
+	h := newHarness(t, true)
+	c := h.client()
+	c.devLogin("l@example.com")
+	other := h.client()
+	other.devLogin("o@example.com")
+	concept := "/api/concepts/" + h.env.Concepts["b"].String()
+
+	wantStatus(t, c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 2}), http.StatusServiceUnavailable, "generation_disabled")
+
+	h.env.App.SetHelp(app.HelpConfig{Model: genModel{}, MaxPerHour: 100})
+	h.env.App.SetQuestionGeneration(app.GenerateConfig{Model: genModel{}})
+	var d httpapi.ConceptDetail
+	c.do(http.MethodGet, concept, nil).json(t, &d)
+	if d.QuestionGenerationAvailable == nil || !*d.QuestionGenerationAvailable {
+		t.Fatalf("concept detail %+v", d)
+	}
+	wantStatus(t, c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 11}), http.StatusUnprocessableEntity, "")
+	wantStatus(t, c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 1, "difficulty": "bogus"}), http.StatusUnprocessableEntity, "invalid_difficulty")
+
+	r := c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 2})
+	wantStatus(t, r, http.StatusAccepted, "")
+	var g httpapi.QuestionGeneration
+	r.json(t, &g)
+	if g.Requested != 2 || g.MaxAttempts != 4 {
+		t.Fatalf("started %+v", g)
+	}
+	// An omitted difficulty defaults to mixed, an omitted language to en.
+	if g.Difficulty != httpapi.Mixed {
+		t.Fatalf("difficulty %q, want mixed", g.Difficulty)
+	}
+	if g.Language != httpapi.En {
+		t.Fatalf("language %q, want en", g.Language)
+	}
+	h.env.App.WaitQuestionGenerations()
+	c.do(http.MethodGet, "/api/question-generations/"+g.Id.String(), nil).json(t, &g)
+	if g.Status != httpapi.Finished || g.Created != 2 || g.StopReason != nil || g.FinishedAt == nil {
+		t.Fatalf("finished %+v", g)
+	}
+
+	// A chosen difficulty is returned by the start and kept on the generation.
+	r = c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 1, "difficulty": "easy"})
+	wantStatus(t, r, http.StatusAccepted, "")
+	var easy httpapi.QuestionGeneration
+	r.json(t, &easy)
+	if easy.Difficulty != httpapi.Easy {
+		t.Fatalf("difficulty %q, want easy", easy.Difficulty)
+	}
+	h.env.App.WaitQuestionGenerations()
+	c.do(http.MethodGet, "/api/question-generations/"+easy.Id.String(), nil).json(t, &easy)
+	if easy.Status != httpapi.Finished || easy.Difficulty != httpapi.Easy {
+		t.Fatalf("finished %+v", easy)
+	}
+
+	// The language is validated, defaults to en when omitted, and is kept on
+	// the generation.
+	wantStatus(t, c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 1, "language": "xx"}), http.StatusUnprocessableEntity, "invalid_language")
+	r = c.do(http.MethodPost, concept+"/question-generations", map[string]any{"count": 1, "language": "th"})
+	wantStatus(t, r, http.StatusAccepted, "")
+	var th httpapi.QuestionGeneration
+	r.json(t, &th)
+	if th.Language != httpapi.Th {
+		t.Fatalf("language %q, want th", th.Language)
+	}
+	h.env.App.WaitQuestionGenerations()
+	c.do(http.MethodGet, "/api/question-generations/"+th.Id.String(), nil).json(t, &th)
+	if th.Status != httpapi.Finished || th.Language != httpapi.Th {
+		t.Fatalf("finished %+v", th)
+	}
+
+	wantStatus(t, other.do(http.MethodGet, "/api/question-generations/"+g.Id.String(), nil), http.StatusNotFound, "not_found")
+
+	s := createSession(t, c, map[string]any{"kind": "quiz", "courseId": h.env.CourseID, "generationId": g.Id})
+	if s.TotalQuestions == nil || *s.TotalQuestions != 2 {
+		t.Fatalf("session %+v", s)
+	}
 }

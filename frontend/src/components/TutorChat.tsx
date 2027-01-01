@@ -14,6 +14,9 @@ const MAX_CHARS = 1000;
 /** Sends the conversation (oldest first, last turn the Learner's) to a Tutor Chat endpoint. */
 export type AskTutor = (messages: HelpMessage[]) => Promise<{ data?: HelpReply; error?: unknown }>;
 
+/** Keeps the conversation (oldest first, with at least one reply) as a FAQ Entry. */
+export type AddToFaq = (messages: HelpMessage[]) => Promise<{ data?: unknown; error?: unknown }>;
+
 type Props = {
   ask: AskTutor;
   /** Button label while collapsed. */
@@ -23,6 +26,8 @@ type Props = {
   placeholder?: string;
   /** Collapsed state as a card with a full-width primary button, for sidebars. */
   prominent?: boolean;
+  /** When set, offers "add to FAQ" once the tutor has replied. */
+  addToFaq?: AddToFaq;
 };
 
 /**
@@ -37,6 +42,7 @@ export function TutorChat({
   intro = "ช่วยชี้แนะทีละขั้น แต่จะไม่บอกคำตอบ ลองเล่าว่าคิดถึงไหนแล้ว",
   placeholder = "เช่น ไม่รู้จะเริ่มจากตรงไหน",
   prominent = false,
+  addToFaq,
 }: Props) {
   const [open, setOpen] = useState(false);
   /** Shown as a large centered dialog instead of inline; same conversation either way. */
@@ -45,6 +51,9 @@ export function TutorChat({
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** FAQ save: in flight, or done for the conversation up to this many messages. */
+  const [faqSaving, setFaqSaving] = useState(false);
+  const [faqSavedAt, setFaqSavedAt] = useState<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   /** Bumped by "new chat" so a reply still in flight for the old conversation is dropped. */
@@ -103,12 +112,27 @@ export function TutorChat({
     inputRef.current?.focus();
   }
 
+  async function saveToFaq() {
+    if (!addToFaq || faqSaving) return;
+    const snapshot = messages;
+    setFaqSaving(true);
+    setErr(null);
+    const mine = convo.current;
+    const { error } = await addToFaq(snapshot.slice(-MAX_TURNS));
+    if (mine !== convo.current) return;
+    setFaqSaving(false);
+    if (error) setErr(errorMessage(error, "สรุปลง FAQ ไม่ได้ในตอนนี้ กรุณาลองใหม่"));
+    else setFaqSavedAt(snapshot.length);
+  }
+
   function newChat() {
     convo.current++;
     setMessages([]);
     setDraft("");
     setErr(null);
     setPending(false);
+    setFaqSaving(false);
+    setFaqSavedAt(null);
     inputRef.current?.focus();
   }
 
@@ -164,6 +188,18 @@ export function TutorChat({
           <p className="text-sm text-slate-600">{intro}</p>
         </div>
         <div className={cn("flex shrink-0 gap-1", !expanded && "flex-wrap justify-end border-t border-slate-100 pt-2")}>
+          {addToFaq && messages.some((m) => m.role === "assistant") && (
+            <button
+              type="button"
+              className={btn.ghost}
+              onClick={() => void saveToFaq()}
+              disabled={pending || faqSaving || faqSavedAt === messages.length}
+              data-testid="tutor-chat-add-faq"
+              title="ให้ AI สรุปแชทนี้เป็นคำถาม-คำตอบ เก็บไว้ใน FAQ ของคุณใต้บทเรียน"
+            >
+              {faqSaving ? "กำลังสรุป…" : faqSavedAt === messages.length ? "✓ เพิ่มลง FAQ แล้ว" : "📌 เพิ่มลง FAQ"}
+            </button>
+          )}
           {(messages.length > 0 || pending) && (
             <button type="button" className={btn.ghost} onClick={newChat} data-testid="tutor-chat-new">
               แชทใหม่

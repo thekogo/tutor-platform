@@ -97,9 +97,9 @@ func (q *Queries) CreateExam(ctx context.Context, arg CreateExamParams) (Exam, e
 }
 
 const createStudySession = `-- name: CreateStudySession :one
-INSERT INTO study_sessions (learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, deadline)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline
+INSERT INTO study_sessions (learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, deadline, mixed)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline, mixed
 `
 
 type CreateStudySessionParams struct {
@@ -111,6 +111,7 @@ type CreateStudySessionParams struct {
 	ExamID       *uuid.UUID
 	MaxQuestions *int32
 	Deadline     *time.Time
+	Mixed        bool
 }
 
 func (q *Queries) CreateStudySession(ctx context.Context, arg CreateStudySessionParams) (StudySession, error) {
@@ -123,6 +124,7 @@ func (q *Queries) CreateStudySession(ctx context.Context, arg CreateStudySession
 		arg.ExamID,
 		arg.MaxQuestions,
 		arg.Deadline,
+		arg.Mixed,
 	)
 	var i StudySession
 	err := row.Scan(
@@ -137,6 +139,7 @@ func (q *Queries) CreateStudySession(ctx context.Context, arg CreateStudySession
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Deadline,
+		&i.Mixed,
 	)
 	return i, err
 }
@@ -154,7 +157,7 @@ func (q *Queries) ExcludeAnswersForQuestion(ctx context.Context, questionID uuid
 }
 
 const finishStudySession = `-- name: FinishStudySession :one
-UPDATE study_sessions SET finished_at = coalesce(finished_at, now()) WHERE id = $1 RETURNING id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline
+UPDATE study_sessions SET finished_at = coalesce(finished_at, now()) WHERE id = $1 RETURNING id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline, mixed
 `
 
 func (q *Queries) FinishStudySession(ctx context.Context, id uuid.UUID) (StudySession, error) {
@@ -172,6 +175,7 @@ func (q *Queries) FinishStudySession(ctx context.Context, id uuid.UUID) (StudySe
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Deadline,
+		&i.Mixed,
 	)
 	return i, err
 }
@@ -243,7 +247,7 @@ func (q *Queries) GetExam(ctx context.Context, id uuid.UUID) (Exam, error) {
 }
 
 const getStudySession = `-- name: GetStudySession :one
-SELECT id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline FROM study_sessions WHERE id = $1
+SELECT id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline, mixed FROM study_sessions WHERE id = $1
 `
 
 func (q *Queries) GetStudySession(ctx context.Context, id uuid.UUID) (StudySession, error) {
@@ -261,12 +265,13 @@ func (q *Queries) GetStudySession(ctx context.Context, id uuid.UUID) (StudySessi
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Deadline,
+		&i.Mixed,
 	)
 	return i, err
 }
 
 const getStudySessionForUpdate = `-- name: GetStudySessionForUpdate :one
-SELECT id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline FROM study_sessions WHERE id = $1 FOR UPDATE
+SELECT id, learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, started_at, finished_at, deadline, mixed FROM study_sessions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetStudySessionForUpdate(ctx context.Context, id uuid.UUID) (StudySession, error) {
@@ -284,6 +289,7 @@ func (q *Queries) GetStudySessionForUpdate(ctx context.Context, id uuid.UUID) (S
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Deadline,
+		&i.Mixed,
 	)
 	return i, err
 }

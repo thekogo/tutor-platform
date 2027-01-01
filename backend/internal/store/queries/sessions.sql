@@ -31,8 +31,8 @@ WHERE s.learner_id = $1 AND s.course_id = $2 AND s.kind = 'exam' AND s.finished_
 ORDER BY s.exam_id, s.finished_at DESC;
 
 -- name: CreateStudySession :one
-INSERT INTO study_sessions (learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, deadline)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO study_sessions (learner_id, course_id, kind, concept_id, topic_id, exam_id, max_questions, deadline, mixed)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
 -- name: GetStudySession :one

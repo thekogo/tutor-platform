@@ -5,7 +5,7 @@ import { Loaded } from "@/components/Loaded";
 import { SessionRunner } from "@/components/SessionRunner";
 import { api, unwrap } from "@/lib/api/client";
 import { useLoad } from "@/lib/api/use-load";
-import { SESSION_KIND_LABEL } from "@/lib/terms";
+import { SESSION_KIND_LABEL, T } from "@/lib/terms";
 import { useIdParam } from "@/lib/use-id-param";
 
 async function loadSession(id: string) {
@@ -13,7 +13,9 @@ async function loadSession(id: string) {
 
   // Contract gap: StudySession has no Concept/Exam name, so resolve it for the header.
   let title: string | undefined;
-  if (session.conceptId) {
+  if (session.mixed) {
+    title = T.mixedQuiz;
+  } else if (session.conceptId) {
     const c = await api().GET("/concepts/{conceptId}", { params: { path: { conceptId: session.conceptId } } });
     title = c.data?.name;
   } else if (session.examId) {

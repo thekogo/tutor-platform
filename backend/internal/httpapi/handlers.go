@@ -208,6 +208,7 @@ func (s *Server) GetConcept(ctx context.Context, req GetConceptRequestObject) (G
 		Id: d.ID, CourseId: d.CourseID, Slug: d.Slug, Name: d.Name, TopicId: d.TopicID, PrerequisiteIds: d.PrerequisiteIDs, HasLesson: &d.HasLesson,
 		TopicName: &d.TopicName, LessonMd: d.LessonMd, DependentIds: d.DependentIDs, Mastery: masteryJSON(d.Mastery),
 		ActiveQuestionCount: &d.ActiveQuestionCount, HelpAvailable: &d.HelpAvailable,
+		QuestionGenerationAvailable: &d.QuestionGenerationAvailable,
 	}, nil
 }
 
@@ -229,6 +230,162 @@ func (s *Server) AskConceptHelp(ctx context.Context, req AskConceptHelpRequestOb
 		return nil, err
 	}
 	return AskConceptHelp200JSONResponse{Reply: reply}, nil
+}
+
+// ListFaqEntries lists the Learner's own FAQ Entries on a Concept.
+func (s *Server) ListFaqEntries(ctx context.Context, req ListFaqEntriesRequestObject) (ListFaqEntriesResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	es, err := s.app.ListFaqEntries(ctx, a, req.ConceptId)
+	if err != nil {
+		return nil, err
+	}
+	out := make(ListFaqEntries200JSONResponse, 0, len(es))
+	for _, e := range es {
+		out = append(out, faqEntryJSON(e))
+	}
+	return out, nil
+}
+
+// AddFaqEntry summarizes a Concept Tutor Chat into a FAQ Entry.
+func (s *Server) AddFaqEntry(ctx context.Context, req AddFaqEntryRequestObject) (AddFaqEntryResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, app.E(app.KindBadRequest, "bad_request", "body required")
+	}
+	msgs := make([]app.HelpMessage, 0, len(req.Body.Messages))
+	for _, m := range req.Body.Messages {
+		msgs = append(msgs, app.HelpMessage{Role: string(m.Role), Content: m.Content})
+	}
+	e, err := s.app.AddFaqEntry(ctx, a, app.AddFaqEntryInput{ConceptID: req.ConceptId, Messages: msgs})
+	if err != nil {
+		return nil, err
+	}
+	return AddFaqEntry201JSONResponse(faqEntryJSON(e)), nil
+}
+
+// choiceFromBody maps the request's optional enum choice to the app's string
+// (nil, when the field is missing, means the app's default).
+func choiceFromBody[T ~string](v *T) string {
+	if v == nil {
+		return ""
+	}
+	return string(*v)
+}
+
+// generationFromBody maps the request body to the app's GenerationRequest;
+// an omitted choice means the app's default (mixed difficulty, English).
+func generationFromBody(body *StartQuestionGenerationRequest) app.GenerationRequest {
+	return app.GenerationRequest{Count: body.Count, Difficulty: choiceFromBody(body.Difficulty), Language: choiceFromBody(body.Language)}
+}
+
+// StartQuestionGeneration starts writing more Questions on a Concept.
+func (s *Server) StartQuestionGeneration(ctx context.Context, req StartQuestionGenerationRequestObject) (StartQuestionGenerationResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, app.E(app.KindBadRequest, "bad_request", "body required")
+	}
+	g, err := s.app.StartQuestionGeneration(ctx, a, req.ConceptId, generationFromBody(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return StartQuestionGeneration202JSONResponse(questionGenerationJSON(g)), nil
+}
+
+// StartCourseQuestionGeneration starts writing more Questions spread over a Course's Topics.
+func (s *Server) StartCourseQuestionGeneration(ctx context.Context, req StartCourseQuestionGenerationRequestObject) (StartCourseQuestionGenerationResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, app.E(app.KindBadRequest, "bad_request", "body required")
+	}
+	g, err := s.app.StartCourseQuestionGeneration(ctx, a, req.CourseId, generationFromBody(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return StartCourseQuestionGeneration202JSONResponse(questionGenerationJSON(g)), nil
+}
+
+// GetPracticePool reports how many Quiz Questions the Learner has left, per Topic.
+func (s *Server) GetPracticePool(ctx context.Context, req GetPracticePoolRequestObject) (GetPracticePoolResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.app.PracticePool(ctx, a, req.CourseId)
+	if err != nil {
+		return nil, err
+	}
+	out := GetPracticePool200JSONResponse{FreshCount: p.FreshCount, ActiveCount: p.ActiveCount, QuestionGenerationAvailable: p.QuestionGenerationAvailable}
+	for _, t := range p.Topics {
+		out.Topics = append(out.Topics, struct {
+			ActiveCount int                `json:"activeCount"`
+			FreshCount  int                `json:"freshCount"`
+			TopicId     openapi_types.UUID `json:"topicId"`
+			TopicName   string             `json:"topicName"`
+		}{ActiveCount: t.ActiveCount, FreshCount: t.FreshCount, TopicId: t.TopicID, TopicName: t.TopicName})
+	}
+	if out.Topics == nil {
+		out.Topics = make([]struct {
+			ActiveCount int                `json:"activeCount"`
+			FreshCount  int                `json:"freshCount"`
+			TopicId     openapi_types.UUID `json:"topicId"`
+			TopicName   string             `json:"topicName"`
+		}, 0)
+	}
+	return out, nil
+}
+
+// GetQuestionGeneration reports a Question Generation's progress.
+func (s *Server) GetQuestionGeneration(ctx context.Context, req GetQuestionGenerationRequestObject) (GetQuestionGenerationResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	g, err := s.app.GetQuestionGeneration(ctx, a, req.GenerationId)
+	if err != nil {
+		return nil, err
+	}
+	return GetQuestionGeneration200JSONResponse(questionGenerationJSON(g)), nil
+}
+
+func questionGenerationJSON(g app.QuestionGeneration) QuestionGeneration {
+	out := QuestionGeneration{
+		Id: g.ID, CourseId: g.CourseID, ConceptId: g.ConceptID, Requested: g.Requested, Created: g.Created, Attempts: g.Attempts, MaxAttempts: g.MaxAttempts,
+		Status: QuestionGenerationStatus(g.Status), Difficulty: GenerationDifficulty(g.Difficulty), Language: GenerationLanguage(g.Language),
+		StartedAt: g.StartedAt, FinishedAt: g.FinishedAt,
+	}
+	if g.StopReason != nil {
+		r := QuestionGenerationStopReason(*g.StopReason)
+		out.StopReason = &r
+	}
+	return out
+}
+
+// DeleteFaqEntry deletes one of the Learner's own FAQ Entries.
+func (s *Server) DeleteFaqEntry(ctx context.Context, req DeleteFaqEntryRequestObject) (DeleteFaqEntryResponseObject, error) {
+	a, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.app.DeleteFaqEntry(ctx, a, req.FaqEntryId); err != nil {
+		return nil, err
+	}
+	return DeleteFaqEntry204Response{}, nil
+}
+
+func faqEntryJSON(e app.FaqEntry) FaqEntry {
+	return FaqEntry{Id: e.ID, ConceptId: e.ConceptID, QuestionMd: e.QuestionMd, AnswerMd: e.AnswerMd, CreatedAt: e.CreatedAt}
 }
 
 // ── progress ────────────────────────────────────────────────────────────
@@ -350,7 +507,7 @@ func (s *Server) AbandonLearningPath(ctx context.Context, req AbandonLearningPat
 
 func sessionJSON(v app.SessionView) StudySession {
 	return StudySession{
-		Id: v.ID, Kind: SessionKind(v.Kind), CourseId: v.CourseID, ConceptId: v.ConceptID, TopicId: v.TopicID, ExamId: v.ExamID,
+		Id: v.ID, Kind: SessionKind(v.Kind), CourseId: v.CourseID, ConceptId: v.ConceptID, TopicId: v.TopicID, ExamId: v.ExamID, Mixed: &v.Mixed,
 		TotalQuestions: v.TotalQuestions, AnsweredCount: v.AnsweredCount, StartedAt: v.StartedAt, Deadline: v.Deadline, FinishedAt: v.FinishedAt,
 	}
 }
@@ -366,6 +523,14 @@ func (s *Server) CreateSession(ctx context.Context, req CreateSessionRequestObje
 	}
 	v, err := s.app.CreateSession(ctx, a, app.CreateSessionInput{
 		Kind: string(req.Body.Kind), CourseID: req.Body.CourseId, ConceptID: req.Body.ConceptId, TopicID: req.Body.TopicId, ExamID: req.Body.ExamId,
+		GenerationID: req.Body.GenerationId,
+		Mixed:        req.Body.Mixed != nil && *req.Body.Mixed,
+		QuestionCount: func() int {
+			if req.Body.QuestionCount == nil {
+				return 0
+			}
+			return int(*req.Body.QuestionCount)
+		}(),
 	})
 	if err != nil {
 		return nil, err
@@ -453,6 +618,14 @@ func (s *Server) SubmitAnswer(ctx context.Context, req SubmitAnswerRequestObject
 		return nil, err
 	}
 	out := SubmitAnswer200JSONResponse{Recorded: res.Recorded, Correct: res.Correct, CorrectChoiceId: res.CorrectChoiceID, ExplanationMd: res.ExplanationMd}
+	if pc := res.PrimaryConcept; pc != nil {
+		out.PrimaryConcept = &struct {
+			ConceptId   openapi_types.UUID `json:"conceptId"`
+			ConceptName string             `json:"conceptName"`
+			TopicId     openapi_types.UUID `json:"topicId"`
+			TopicName   string             `json:"topicName"`
+		}{ConceptId: pc.ConceptID, ConceptName: pc.ConceptName, TopicId: pc.TopicID, TopicName: pc.TopicName}
+	}
 	if res.MasteryChanges != nil {
 		changes := make([]struct {
 			After       MasteryLevel       `json:"after"`

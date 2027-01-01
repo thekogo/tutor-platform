@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -26,7 +27,18 @@ type CreateSessionInput struct {
 	ConceptID *uuid.UUID
 	TopicID   *uuid.UUID
 	ExamID    *uuid.UUID
+	// GenerationID makes a Quiz of exactly the Questions one of the Actor's
+	// finished Question Generations created (instead of ConceptID/TopicID).
+	GenerationID *uuid.UUID
+	// Mixed makes a Mixed Quiz: random Questions from across the Course's
+	// Topics, with no Concept or Topic on the session. QuestionCount is its
+	// size (MixedQuizSizes; 0 = the first).
+	Mixed         bool
+	QuestionCount int
 }
+
+// MixedQuizSizes are the sizes a Learner may choose for a Mixed Quiz.
+var MixedQuizSizes = []int{10, 20, 30}
 
 // SessionView is a study session's state.
 type SessionView struct {
@@ -36,6 +48,7 @@ type SessionView struct {
 	ConceptID      *uuid.UUID
 	TopicID        *uuid.UUID
 	ExamID         *uuid.UUID
+	Mixed          bool // a Mixed Quiz (no Concept or Topic)
 	TotalQuestions *int // nil for adaptive Placement Tests
 	AnsweredCount  int
 	StartedAt      time.Time
@@ -77,7 +90,17 @@ type AnswerResult struct {
 	Correct         *bool
 	CorrectChoiceID *uuid.UUID
 	ExplanationMd   *string
-	MasteryChanges  []MasteryChangeView
+	// PrimaryConcept reveals what the Question mainly tested (feedback only).
+	PrimaryConcept *PrimaryConceptView
+	MasteryChanges []MasteryChangeView
+}
+
+// PrimaryConceptView names a Question's Primary Concept and its Topic.
+type PrimaryConceptView struct {
+	ConceptID   uuid.UUID
+	ConceptName string
+	TopicID     uuid.UUID
+	TopicName   string
 }
 
 // TopicStat is per-Topic accuracy within a session.
@@ -122,86 +145,121 @@ func (s *Service) CreateSession(ctx context.Context, a Actor, in CreateSessionIn
 	var noQuestions *Error
 	var exhausted func(q *store.Queries) error
 
-	switch in.Kind {
-	case KindQuiz, KindDiagnostic:
-		var concepts []uuid.UUID
-		minD, maxD, size, what := int16(1), int16(3), QuizSize, "Quiz"
-		if in.Kind == KindDiagnostic {
-			minD, maxD, size, what = 1, 2, DiagnosticSize, "Diagnostic Quiz"
+	switch {
+	case in.Mixed:
+		if in.Kind != KindQuiz || in.ConceptID != nil || in.TopicID != nil || in.GenerationID != nil {
+			return SessionView{}, E(KindInvalid, "invalid_mixed", "a Mixed Quiz is a Quiz with no conceptId, topicId or generationId")
 		}
-		switch {
-		case in.ConceptID != nil:
-			if !g.Live(*in.ConceptID) {
-				return SessionView{}, E(KindInvalid, "unknown_concept", "concept is not part of this course")
-			}
-			concepts = []uuid.UUID{*in.ConceptID}
-			params.ConceptID = in.ConceptID
-		case in.TopicID != nil && in.Kind == KindQuiz:
-			if _, ok := g.TopicByID[*in.TopicID]; !ok {
-				return SessionView{}, E(KindInvalid, "unknown_topic", "topic is not part of this course")
-			}
-			for _, c := range g.LiveConcepts() {
-				if c.TopicID == *in.TopicID {
-					concepts = append(concepts, c.ID)
-				}
-			}
-			params.TopicID = in.TopicID
-		case in.Kind == KindDiagnostic:
-			return SessionView{}, E(KindInvalid, "concept_required", "a Diagnostic Quiz needs conceptId")
-		default:
-			return SessionView{}, E(KindInvalid, "concept_or_topic_required", "a Quiz needs conceptId or topicId")
+		size := in.QuestionCount
+		if size == 0 {
+			size = MixedQuizSizes[0]
 		}
-		var fresh int
-		picks, fresh, err = pickQuestions(ctx, s.q, a.LearnerID, concepts, minD, maxD, size)
+		if !slices.Contains(MixedQuizSizes, size) {
+			return SessionView{}, E(KindInvalid, "invalid_count", "a Mixed Quiz has %v Questions", MixedQuizSizes)
+		}
+		picks, err = mixedQuizPicks(ctx, s.q, a.LearnerID, g, size)
 		if err != nil {
 			return SessionView{}, err
-		}
-		if fresh < size && len(concepts) > 0 {
-			exhausted = func(q *store.Queries) error {
-				return raiseExhausted(ctx, q, a.LearnerID, concepts, minD, maxD, size, what)
-			}
 		}
 		if len(picks) == 0 {
-			noQuestions = E(KindInvalid, "no_questions", "no Active Questions are available yet; a Content Request was raised")
+			return SessionView{}, E(KindInvalid, "no_questions", "no Active Questions are available yet")
 		}
-		params.MaxQuestions = ptr(int32(len(picks))) //nolint:gosec // at most QuizSize
-	case KindPlacement:
-		// Refuse an empty Placement Test: it would finish with no Answers.
-		var all []uuid.UUID
-		for _, c := range g.LiveConcepts() {
-			all = append(all, c.ID)
+		params.Mixed = true
+		params.MaxQuestions = ptr(int32(len(picks))) //nolint:gosec // at most 30
+	case in.GenerationID != nil:
+		if in.Kind != KindQuiz {
+			return SessionView{}, E(KindInvalid, "invalid_kind", "generationId is only for Quizzes")
 		}
-		avail, _, err := pickQuestions(ctx, s.q, a.LearnerID, all, 1, 3, 1)
+		gen, gp, err := s.generatedQuizPicks(ctx, a, g, *in.GenerationID)
 		if err != nil {
 			return SessionView{}, err
 		}
-		if len(avail) == 0 {
-			return SessionView{}, E(KindInvalid, "no_questions", "no Active Questions are available yet for a Placement Test")
-		}
-		params.MaxQuestions = ptr(int32(PlacementMaxProbes))
-	case KindExam:
-		if in.ExamID == nil {
-			return SessionView{}, E(KindInvalid, "exam_required", "an Exam session needs examId")
-		}
-		exam, err := s.q.GetExam(ctx, *in.ExamID)
-		if err != nil || exam.CourseID != in.CourseID {
-			return SessionView{}, E(KindInvalid, "unknown_exam", "exam is not part of this course")
-		}
-		ids, err := s.q.ListActiveExamQuestions(ctx, exam.ID)
-		if err != nil {
-			return SessionView{}, err
-		}
-		if len(ids) == 0 {
-			return SessionView{}, E(KindInvalid, "no_questions", "this Exam has no Active Questions")
-		}
-		for _, id := range ids {
-			picks = append(picks, pickedQuestion{ID: id})
-		}
-		params.ExamID = &exam.ID
-		params.MaxQuestions = ptr(int32(len(ids))) //nolint:gosec // exam length, small
-		params.Deadline = ptr(now.Add(time.Duration(exam.TimeLimitS) * time.Second))
+		picks = gp
+		params.ConceptID = gen.ConceptID
+		params.Mixed = gen.ConceptID == nil          // spread over the Course: a Mixed Quiz
+		params.MaxQuestions = ptr(int32(len(picks))) //nolint:gosec // at most GenerateMaxCount
 	default:
-		return SessionView{}, E(KindInvalid, "invalid_kind", "unknown session kind %q", in.Kind)
+		switch in.Kind {
+		case KindQuiz, KindDiagnostic:
+			var concepts []uuid.UUID
+			minD, maxD, size, what := int16(1), int16(3), QuizSize, "Quiz"
+			if in.Kind == KindDiagnostic {
+				minD, maxD, size, what = 1, 2, DiagnosticSize, "Diagnostic Quiz"
+			}
+			switch {
+			case in.ConceptID != nil:
+				if !g.Live(*in.ConceptID) {
+					return SessionView{}, E(KindInvalid, "unknown_concept", "concept is not part of this course")
+				}
+				concepts = []uuid.UUID{*in.ConceptID}
+				params.ConceptID = in.ConceptID
+			case in.TopicID != nil && in.Kind == KindQuiz:
+				if _, ok := g.TopicByID[*in.TopicID]; !ok {
+					return SessionView{}, E(KindInvalid, "unknown_topic", "topic is not part of this course")
+				}
+				for _, c := range g.LiveConcepts() {
+					if c.TopicID == *in.TopicID {
+						concepts = append(concepts, c.ID)
+					}
+				}
+				params.TopicID = in.TopicID
+			case in.Kind == KindDiagnostic:
+				return SessionView{}, E(KindInvalid, "concept_required", "a Diagnostic Quiz needs conceptId")
+			default:
+				return SessionView{}, E(KindInvalid, "concept_or_topic_required", "a Quiz needs conceptId or topicId")
+			}
+			var fresh int
+			picks, fresh, err = pickQuestions(ctx, s.q, a.LearnerID, concepts, minD, maxD, size)
+			if err != nil {
+				return SessionView{}, err
+			}
+			if fresh < size && len(concepts) > 0 {
+				exhausted = func(q *store.Queries) error {
+					return raiseExhausted(ctx, q, a.LearnerID, concepts, minD, maxD, size, what)
+				}
+			}
+			if len(picks) == 0 {
+				noQuestions = E(KindInvalid, "no_questions", "no Active Questions are available yet; a Content Request was raised")
+			}
+			params.MaxQuestions = ptr(int32(len(picks))) //nolint:gosec // at most QuizSize
+		case KindPlacement:
+			// Refuse an empty Placement Test: it would finish with no Answers.
+			var all []uuid.UUID
+			for _, c := range g.LiveConcepts() {
+				all = append(all, c.ID)
+			}
+			avail, _, err := pickQuestions(ctx, s.q, a.LearnerID, all, 1, 3, 1)
+			if err != nil {
+				return SessionView{}, err
+			}
+			if len(avail) == 0 {
+				return SessionView{}, E(KindInvalid, "no_questions", "no Active Questions are available yet for a Placement Test")
+			}
+			params.MaxQuestions = ptr(int32(PlacementMaxProbes))
+		case KindExam:
+			if in.ExamID == nil {
+				return SessionView{}, E(KindInvalid, "exam_required", "an Exam session needs examId")
+			}
+			exam, err := s.q.GetExam(ctx, *in.ExamID)
+			if err != nil || exam.CourseID != in.CourseID {
+				return SessionView{}, E(KindInvalid, "unknown_exam", "exam is not part of this course")
+			}
+			ids, err := s.q.ListActiveExamQuestions(ctx, exam.ID)
+			if err != nil {
+				return SessionView{}, err
+			}
+			if len(ids) == 0 {
+				return SessionView{}, E(KindInvalid, "no_questions", "this Exam has no Active Questions")
+			}
+			for _, id := range ids {
+				picks = append(picks, pickedQuestion{ID: id})
+			}
+			params.ExamID = &exam.ID
+			params.MaxQuestions = ptr(int32(len(ids))) //nolint:gosec // exam length, small
+			params.Deadline = ptr(now.Add(time.Duration(exam.TimeLimitS) * time.Second))
+		default:
+			return SessionView{}, E(KindInvalid, "invalid_kind", "unknown session kind %q", in.Kind)
+		}
 	}
 
 	if noQuestions != nil {
@@ -240,7 +298,7 @@ func (s *Service) CreateSession(ctx context.Context, a Actor, in CreateSessionIn
 
 func sessionView(s store.StudySession, answered int) SessionView {
 	v := SessionView{
-		ID: s.ID, Kind: s.Kind, CourseID: s.CourseID, ConceptID: s.ConceptID, TopicID: s.TopicID, ExamID: s.ExamID,
+		ID: s.ID, Kind: s.Kind, CourseID: s.CourseID, ConceptID: s.ConceptID, TopicID: s.TopicID, ExamID: s.ExamID, Mixed: s.Mixed,
 		AnsweredCount: answered, StartedAt: s.StartedAt, Deadline: s.Deadline, FinishedAt: s.FinishedAt,
 	}
 	if s.Kind != KindPlacement && s.MaxQuestions != nil {
@@ -463,8 +521,12 @@ func (s *Service) SubmitAnswer(ctx context.Context, a Actor, in SubmitAnswerInpu
 			return err
 		}
 		concepts := make([]uuid.UUID, 0, len(tags))
+		var primary *uuid.UUID
 		for _, t := range tags {
 			concepts = append(concepts, t.ConceptID)
+			if t.IsPrimary {
+				primary = &t.ConceptID
+			}
 		}
 		changes, err := s.recomputeMastery(ctx, q, a.LearnerID, sess.CourseID, concepts)
 		if err != nil {
@@ -482,6 +544,9 @@ func (s *Service) SubmitAnswer(ctx context.Context, a Actor, in SubmitAnswerInpu
 			res.CorrectChoiceID = ptr(correct.ID)
 		}
 		res.ExplanationMd = ptr(question.ExplanationMd)
+		if primary != nil {
+			res.PrimaryConcept = &PrimaryConceptView{ConceptID: *primary}
+		}
 		res.MasteryChanges = []MasteryChangeView{}
 		for _, c := range changes {
 			res.MasteryChanges = append(res.MasteryChanges, MasteryChangeView{ConceptID: c.ConceptID, Before: c.Before, After: c.After})
@@ -491,13 +556,20 @@ func (s *Service) SubmitAnswer(ctx context.Context, a Actor, in SubmitAnswerInpu
 	if err != nil {
 		return AnswerResult{}, err
 	}
-	if len(res.MasteryChanges) > 0 {
+	if len(res.MasteryChanges) > 0 || res.PrimaryConcept != nil {
 		g, err := s.Graph(ctx, courseID)
 		if err != nil {
 			return AnswerResult{}, err
 		}
 		for i := range res.MasteryChanges {
 			res.MasteryChanges[i].ConceptName = g.Name(res.MasteryChanges[i].ConceptID)
+		}
+		if pc := res.PrimaryConcept; pc != nil {
+			pc.ConceptName = g.Name(pc.ConceptID)
+			if c, ok := g.ConceptByID[pc.ConceptID]; ok {
+				pc.TopicID = c.TopicID
+				pc.TopicName = g.TopicByID[c.TopicID].Name
+			}
 		}
 	}
 	return res, nil
