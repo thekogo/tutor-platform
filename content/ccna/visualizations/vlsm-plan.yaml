@@ -1,0 +1,60 @@
+type: calculator
+title: 'Try it: a VLSM plan for 10.10.0.0/24'
+description: 'Divides 10.10.0.0/24 between three LANs and two point-to-point links, largest block first. Starts with the needs of the example: 100, 50 and
+  20 hosts. Change a need and see the block size jump to the next power of two, the order change and, if the needs are too large, the plan run out of the
+  /24. The router interface counts as a host.'
+config:
+  inputs:
+  - {id: a, kind: range, label: LAN-A hosts, min: 2, max: 126, step: 1, default: 100}
+  - {id: b, kind: range, label: LAN-B hosts, min: 2, max: 126, step: 1, default: 50}
+  - {id: c, kind: range, label: LAN-C hosts, min: 2, max: 126, step: 1, default: 20}
+  values:
+  - {id: za, formula: 'max(4, 2^ceil(ln(a + 2) / ln(2)))'}
+  - {id: zb, formula: 'max(4, 2^ceil(ln(b + 2) / ln(2)))'}
+  - {id: zc, formula: 'max(4, 2^ceil(ln(c + 2) / ln(2)))'}
+  - {id: pa, formula: round(32 - ln(za) / ln(2))}
+  - {id: pb, formula: round(32 - ln(zb) / ln(2))}
+  - {id: pc, formula: round(32 - ln(zc) / ln(2))}
+  - {id: sa, formula: 'if(zb > za, zb, 0) + if(zc > za, zc, 0)'}
+  - {id: sb, formula: 'if(za >= zb, za, 0) + if(zc > zb, zc, 0)'}
+  - {id: sc, formula: 'if(za >= zc, za, 0) + if(zb >= zc, zb, 0)'}
+  - {id: l, formula: za + zb + zc}
+  - {id: l2, formula: l + 4}
+  - {id: used, label: Addresses used, formula: l + 8}
+  - {id: left, label: Addresses left, formula: 256 - used, none: none}
+  chart:
+    kind: bar
+    label: Last octet of 10.10.0.x
+    bars:
+    - {label: LAN-A, from: sa, to: sa + za, highlight: sa + za > 256}
+    - {label: LAN-B, from: sb, to: sb + zb, highlight: sb + zb > 256}
+    - {label: LAN-C, from: sc, to: sc + zc, highlight: sc + zc > 256}
+    - {label: Link 1, from: l, to: l + 4, highlight: l + 4 > 256}
+    - {label: Link 2, from: l + 4, to: l + 8, highlight: l + 8 > 256}
+    highlight: does not fit in the /24
+    references:
+    - {at: 256, label: end of the /24}
+    min: 0
+  messages:
+  - {when: used > 256, tone: error, text: 'The plan needs {{used}} addresses and a /24 has 256. Use a /23, or plan the LANs closer to their real size.'}
+  - tone: ok
+    text: LAN-A is 10.10.0.{{sa}}/{{pa}}, LAN-B 10.10.0.{{sb}}/{{pb}}, LAN-C 10.10.0.{{sc}}/{{pc}}, the links 10.10.0.{{l}}/30 and 10.10.0.{{l2}}/30. Every
+      block starts at a multiple of its own size.
+cases:
+- values:
+    sa: 0
+    pa: 25
+    sb: 128
+    pb: 26
+    sc: 192
+    pc: 27
+    l: 224
+    l2: 228
+    left: 24
+  tone: ok
+- with: {b: 100}
+  values: {pb: 25, used: 296}
+  tone: error
+- with: {a: 60}
+  values: {pa: 26, sb: 64}
+  tone: ok

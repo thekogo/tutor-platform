@@ -1,0 +1,59 @@
+type: option-switcher
+title: What the ISP sees on the wire
+description: 'The same packet from HQ-PC to BR-PC in five forms: without a tunnel, in GRE, in ESP transport mode, in ESP tunnel mode, and in GRE over IPsec
+  as in the lab. Each option shows the headers in order from left to right, which of them are encrypted, and what the form is good for.'
+config:
+  options:
+  - id: plain
+    label: No VPN
+    diagram:
+    - {label: IP, note: 10.1.1.x to 10.2.2.x}
+    - {label: TCP + data}
+    points:
+    - {label: ISP sees, text: Private addresses and all data.}
+    - {label: Result, text: The ISP has no route to 10.2.2.0/24 and drops it.}
+    - {label: Use, text: Inside one site only.}
+  - id: gre
+    label: GRE
+    diagram:
+    - {label: IP, note: 203.0.113.2 to 198.51.100.2, highlight: true}
+    - {label: GRE, note: protocol 47, highlight: true}
+    - {label: IP, note: 10.1.1.x to 10.2.2.x}
+    - {label: TCP + data}
+    points:
+    - {label: ISP sees, text: 'Public addresses outside, everything inside in clear text.'}
+    - {label: Result, text: 'It arrives, and OSPF can run over the tunnel.'}
+    - {label: Use, text: Only together with IPsec on the Internet.}
+  - id: transport
+    label: ESP transport mode
+    diagram:
+    - {label: IP, note: 10.1.1.x to 10.2.2.x}
+    - {label: ESP, note: protocol 50, highlight: true}
+    - {label: TCP + data, group: encrypted}
+    points:
+    - {label: ISP sees, text: 'The original IP header, so the addresses must be routable.'}
+    - {label: Result, text: Good between two public hosts. These private addresses would not get through.}
+    - {label: Use, text: 'Host to host, or around GRE.'}
+  - id: tunnel
+    label: ESP tunnel mode
+    diagram:
+    - {label: IP, note: 203.0.113.2 to 198.51.100.2, highlight: true}
+    - {label: ESP, note: protocol 50, highlight: true}
+    - {label: IP, note: 10.1.1.x to 10.2.2.x, group: encrypted}
+    - {label: TCP + data, group: encrypted}
+    points:
+    - {label: ISP sees, text: Only the two gateways.}
+    - {label: Result, text: 'The whole original packet is encrypted, its addresses too.'}
+    - {label: Use, text: 'Site-to-site between gateways, and remote access.'}
+  - id: greipsec
+    label: GRE over IPsec
+    diagram:
+    - {label: IP, note: 203.0.113.2 to 198.51.100.2, highlight: true}
+    - {label: ESP, note: protocol 50, highlight: true}
+    - {label: GRE, group: encrypted}
+    - {label: IP, note: 10.1.1.x to 10.2.2.x, group: encrypted}
+    - {label: TCP + data, group: encrypted}
+    points:
+    - {label: ISP sees, text: Only the two gateways and ESP. The GRE header is hidden.}
+    - {label: Result, text: 'GRE carries OSPF, ESP encrypts it.'}
+    - {label: Use, text: 'Transport mode, because GRE has already added the outer header.'}

@@ -1,0 +1,66 @@
+type: option-switcher
+title: One switch port, five kinds of device
+description: Compares the switch port configuration for a desktop or printer, an IP phone with a PC behind it, a lightweight AP, a FlexConnect AP and a
+  virtualized host. Each option shows the commands, which frames are tagged, and the mistake to avoid.
+config:
+  options:
+  - id: pc
+    label: Desktop or printer
+    code: "interface fa0/1\n switchport mode access\n switchport access vlan 10\n spanning-tree portfast\n spanning-tree bpduguard enable\n"
+    diagram:
+    - {label: Desktop}
+    - {label: Access port, note: 'VLAN 10, untagged', highlight: true}
+    - {label: SW1}
+    points:
+    - {label: Mode, text: Access port in one VLAN.}
+    - {label: On the cable, text: No tags. The host does not know about VLANs.}
+    - {label: Avoid, text: 'Leaving the port in VLAN 1, or without PortFast.'}
+  - id: phone
+    label: IP phone and PC
+    code: "interface fa0/5\n switchport mode access\n switchport access vlan 10\n switchport voice vlan 110\n mls qos trust cos\n spanning-tree portfast\n"
+    diagram:
+    - {label: PC, note: 'VLAN 10, untagged'}
+    - {label: IP phone, note: 'VLAN 110, tagged', highlight: true}
+    - {label: Access port, note: with a voice VLAN, highlight: true}
+    - {label: SW1}
+    points:
+    - {label: Mode, text: 'Still an access port, with a voice VLAN added.'}
+    - {label: On the cable, text: 'PC frames untagged, phone frames tagged with VLAN 110.'}
+    - {label: Avoid, text: 'Turning off CDP or LLDP: the phone learns its VLAN from it.'}
+  - id: lap
+    label: Lightweight AP
+    code: "interface fa0/2\n switchport mode access\n switchport access vlan 50\n spanning-tree portfast\n"
+    diagram:
+    - {label: Wi-Fi clients}
+    - {label: AP, note: local mode}
+    - {label: Access port, note: 'VLAN 50, CAPWAP inside', highlight: true}
+    - {label: WLC, note: client VLANs start here}
+    points:
+    - {label: Mode, text: 'Access port in the AP management VLAN, with PoE.'}
+    - {label: On the cable, text: Client traffic is hidden inside a CAPWAP tunnel to the WLC.}
+    - {label: Avoid, text: A trunk. The client VLANs are not needed on this port.}
+  - id: flex
+    label: FlexConnect AP
+    code: "interface fa0/3\n switchport mode trunk\n switchport trunk native vlan 50\n switchport trunk allowed vlan 50,10,20\n spanning-tree portfast trunk\n"
+    diagram:
+    - {label: Wi-Fi clients, note: one VLAN per SSID}
+    - {label: AP, note: switches locally}
+    - {label: Trunk, note: 'native 50, tagged 10 and 20', highlight: true}
+    - {label: SW1}
+    points:
+    - {label: Mode, text: 'Trunk, with PoE. An autonomous AP with several SSIDs is the same.'}
+    - {label: On the cable, text: 'AP management untagged, clients tagged with the VLAN of their SSID.'}
+    - {label: Avoid, text: 'An access port: every SSID except one would lose its VLAN.'}
+  - id: host
+    label: Virtualized host
+    code: "interface g1/0/10\n switchport mode trunk\n switchport trunk native vlan 999\n switchport trunk allowed vlan 10,20,30\n switchport nonegotiate\n\
+      \ spanning-tree portfast trunk\n"
+    diagram:
+    - {label: VMs, note: 'VLANs 10, 20, 30'}
+    - {label: vSwitch, note: adds the tags}
+    - {label: Trunk, note: 'tagged 10, 20, 30', highlight: true}
+    - {label: SW1}
+    points:
+    - {label: Mode, text: Trunk with exactly the VLANs of the VMs.}
+    - {label: On the cable, text: All VM frames are tagged.}
+    - {label: Avoid, text: 'A `channel-group`, unless the host runs LACP too.'}

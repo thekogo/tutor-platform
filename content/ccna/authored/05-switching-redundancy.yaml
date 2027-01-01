@@ -110,6 +110,10 @@ lessons:
 
       Second case: both active, but SW2 Gi1/0/2 has `switchport trunk native vlan 1` while the others have native 99. Result: `Gi1/0/2(s)` suspended. Fix the setting on the member (or reapply via the port-channel interface).
 
+      Try it: start with the passive and passive pair of the example, then look for the pairs that form a channel.
+
+      {{visualization: channel-modes}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -316,6 +320,10 @@ lessons:
 
       Check: traffic from SW3 to SW2 goes SW3 → SW1 → SW2. If the SW1–SW3 link fails, SW3 Gi0/2 becomes its root port and starts forwarding.
 
+      Try it: change a priority or a link speed and predict which port is blocked before you look.
+
+      {{visualization: stp-election}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -518,6 +526,10 @@ lessons:
       ```
 
       Result on ASW1 (uplink Gi0/1 to DSW1, Gi0/2 to DSW2): VLANs 10 and 30 use Gi0/1 as root port with Gi0/2 alternate; VLAN 20 is the reverse. Both uplinks carry traffic, and if either fails the alternate takes over in under a second.
+
+      Try it: pull the cable of the root port, first with Rapid PVST+ and then with classic PVST+.
+
+      {{visualization: uplink-failover}}
 
       ## IOS commands
 
@@ -726,6 +738,10 @@ lessons:
       ```
 
       DSW1 stays root; the port discards VLAN 10 until the lab switch stops sending superior BPDUs (lower its priority setting or remove it), then recovers on its own.
+
+      Try it: give each of the three events each guard. Only one guard fits each place.
+
+      {{visualization: guard-chooser}}
 
       ## IOS commands
 

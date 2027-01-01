@@ -1,0 +1,64 @@
+type: flow-simulator
+title: 'Try it: one device too many'
+description: A hub with one to three devices hangs on a switch port with port security. Choose the maximum number of MAC addresses, the number of devices
+  that send, and the violation mode. Within the maximum all devices work. Above it, protect drops in silence, restrict drops and counts, and shutdown takes
+  the whole port down.
+config:
+  inputs:
+  - {id: devices, kind: range, label: Devices that send, min: 1, max: 3, step: 1, default: 3}
+  - {id: maximum, kind: range, label: Maximum, min: 1, max: 3, step: 1, default: 2}
+  - {id: mode, kind: select, label: Violation mode, options: [shutdown, restrict, protect], default: restrict}
+  rows:
+  - - {id: hub, label: Devices, note: through a hub}
+  - - {id: port, label: Fa0/3, note: port security}
+  - - {id: first, label: Known MACs, note: up to the maximum}
+    - {id: extra, label: Extra MAC, note: over the maximum}
+  - - {id: fwd, label: Forwarded}
+    - {id: drop, label: Dropped}
+    - {id: down, label: Err-disabled}
+  edges: [[hub, port], [port, first], [port, extra], [first, fwd], [extra, drop], [extra, down]]
+  rules:
+  - {go: [port]}
+  - when: {devices: 1, maximum: [1, 2, 3]}
+    go: [first, fwd]
+    steps: ['SW1 learns {{devices}} of at most {{maximum}} addresses.']
+    result: {status: Secure-up, tone: ok, summary: 'Nobody is over the limit, so the violation mode plays no part. Violation count: 0.'}
+  - when: {devices: 2, maximum: [2, 3]}
+    go: [first, fwd]
+    steps: ['SW1 learns {{devices}} of at most {{maximum}} addresses.']
+    result: {status: Secure-up, tone: ok, summary: 'Nobody is over the limit, so the violation mode plays no part. Violation count: 0.'}
+  - when: {devices: 3, maximum: 3}
+    go: [first, fwd]
+    steps: ['SW1 learns {{devices}} of at most {{maximum}} addresses.']
+    result: {status: Secure-up, tone: ok, summary: 'Nobody is over the limit, so the violation mode plays no part. Violation count: 0.'}
+  - {go: [extra], steps: ['The first {{maximum}} addresses are learned. The next one is a violation.']}
+  - when: {mode: protect}
+    go: [drop]
+    result:
+      status: Dropped in silence
+      tone: info
+      summary: The known devices still work. No log and a violation count of 0, so the count does not prove that nobody tried.
+  - when: {mode: restrict}
+    go: [drop]
+    result: {status: Dropped and counted, tone: info, summary: 'The known devices still work. SW1 logs it, and the violation count rises with the dropped
+        frames.'}
+  - go: [down]
+    result:
+      status: Secure-shutdown
+      tone: error
+      at: down
+      summary: The port is err-disabled and every device on it is offline, also the known ones. Remove the extra device, then `shutdown` and `no shutdown`.
+cases:
+- {status: Dropped and counted, reaches: drop}
+- with: {devices: 2}
+  status: Secure-up
+  reaches: fwd
+- with: {mode: shutdown}
+  status: Secure-shutdown
+  at: down
+- with: {mode: protect}
+  status: Dropped in silence
+- with: {mode: shutdown, devices: 2, maximum: 1}
+  status: Secure-shutdown
+- with: {maximum: 3}
+  status: Secure-up

@@ -1,0 +1,71 @@
+type: flow-simulator
+title: 'Try it: which uplink carries the VLAN, and how fast is the change?'
+description: 'ASW1 has two uplinks: Gi0/1 to DSW1, the root for VLAN 10, and Gi0/2 to DSW2, the root for VLAN 20. Choose the VLAN, the cable that is pulled
+  and the spanning tree mode. The result shows which uplink is the root port, which is the alternate, and how long traffic stops when the root port fails.'
+config:
+  inputs:
+  - {id: vlan, kind: select, label: VLAN, options: ['10', '20']}
+  - {id: fail, kind: select, label: Pulled, options: [none, cable to DSW1, cable to DSW2]}
+  - {id: mode, kind: select, label: Mode on all switches, options: [rapid-pvst, pvst]}
+  rows:
+  - - {id: asw, label: ASW1}
+  - - {id: g1, label: Gi0/1}
+    - {id: g2, label: Gi0/2}
+  - - {id: d1, label: DSW1, note: root for VLAN 10}
+    - {id: d2, label: DSW2, note: root for VLAN 20}
+  edges:
+  - [asw, g1]
+  - [asw, g2]
+  - from: g1
+    to: d1
+    brokenWhen: {fail: cable to DSW1}
+  - from: g2
+    to: d2
+    brokenWhen: {fail: cable to DSW2}
+  rules:
+  - when: {vlan: '10'}
+    steps: [DSW1 is the root for VLAN 10 with priority 24576 + 10 = 24586. So Gi0/1 is the root port and Gi0/2 the alternate.]
+  - when: {vlan: '20'}
+    steps: [DSW2 is the root for VLAN 20 with priority 24576 + 20 = 24596. So Gi0/2 is the root port and Gi0/1 the alternate.]
+  - when: {vlan: '10', fail: none}
+    go: [g1, d1]
+    result: {status: Gi0/1, tone: ok, summary: 'VLAN 10 uses Gi0/1. Gi0/2 shows `Altn BLK`, which is not a fault. Now look at VLAN 20.'}
+  - when: {vlan: '20', fail: none}
+    go: [g2, d2]
+    result: {status: Gi0/2, tone: ok, summary: 'VLAN 20 uses Gi0/2. Two VLANs, two roots: both cables carry traffic.'}
+  - when: {vlan: '10', fail: cable to DSW2}
+    go: [g1, d1]
+    steps: [The lost port was only the alternate.]
+    result: {status: No interruption, tone: info, summary: 'VLAN 10 stays on Gi0/1, but it has no spare uplink now.'}
+  - when: {vlan: '20', fail: cable to DSW1}
+    go: [g2, d2]
+    steps: [The lost port was only the alternate.]
+    result: {status: No interruption, tone: info, summary: 'VLAN 20 stays on Gi0/2, but it has no spare uplink now.'}
+  - when: {vlan: '10'}
+    go: [g2, d2]
+    steps: [The root port is gone. Gi0/2 must take over.]
+  - when: {vlan: '20'}
+    go: [g1, d1]
+    steps: [The root port is gone. Gi0/1 must take over.]
+  - when: {mode: rapid-pvst}
+    steps: ['The alternate port was worked out in advance, so it becomes root port and forwards at once.']
+    result: {status: Under 1 second, tone: ok, summary: With `ping -t` you lose one reply or none.}
+  - steps: [15 seconds in listening., 15 seconds in learning.]
+    result:
+      status: About 30 seconds
+      tone: error
+      summary: Classic 802.1D waits for its timers, even though the cable is clearly gone. An indirect failure takes up to 20 seconds more.
+cases:
+- {status: Gi0/1, reaches: d1}
+- with: {vlan: '20'}
+  status: Gi0/2
+  reaches: d2
+- with: {fail: cable to DSW1}
+  status: Under 1 second
+  reaches: d2
+- with: {fail: cable to DSW1, mode: pvst}
+  status: About 30 seconds
+  reaches: d2
+- with: {fail: cable to DSW2}
+  status: No interruption
+  reaches: d1

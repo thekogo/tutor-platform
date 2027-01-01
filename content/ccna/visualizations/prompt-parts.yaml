@@ -1,0 +1,60 @@
+type: annotated-passage
+title: Take a prompt apart
+description: 'Two prompts from this Lesson about a VPN that is down. Tap the marked pieces to see which part of a prompt they are: persona, task, context
+  or format and limits. Then judge the statements. The second prompt has a task and context only, and the context contains secrets.'
+config:
+  roles:
+  - {id: persona, label: Persona}
+  - {id: task, label: Task}
+  - {id: context, label: Context}
+  - {id: format, label: Format and limits}
+  verdicts: {'yes': 'True', 'no': Not true}
+  passages:
+  - label: Option 3
+    parts:
+    - {id: pe, text: You are a Cisco security engineer., role: persona, note: Sets the field and the level of the answer.}
+    - {text: ' '}
+    - {id: ta, text: Identify which IKE phase is failing and why., role: task, note: One clear job with a clear verb.}
+    - {text: ' '}
+    - id: co
+      text: Use the sanitised show crypto isakmp sa and show crypto ipsec sa outputs below (keys and public IPs masked).
+      role: context
+      note: The evidence, and only the evidence that is needed.
+    - {text: ' '}
+    - id: fo
+      text: 'Respond with: phase, evidence line, likely cause, next verification command.'
+      role: format
+      note: You can compare the answer with the outputs line by line.
+    - {text: ' '}
+    - {id: li, text: 'If the evidence is insufficient, say what else you need.', role: format, note: Gives the model a way out other than guessing.}
+    question: Is this true of the prompt?
+    statements:
+    - text: It may be sent to the approved assistant of the company.
+      verdict: 'yes'
+      because: Keys and public addresses are masked, and only two outputs are included.
+      from: [co]
+    - text: Its format makes the answer correct.
+      verdict: 'no'
+      because: It makes the answer easy to check. You still compare the evidence line with the real output.
+      from: [fo]
+    - {text: It lowers the risk of an invented answer., verdict: 'yes', because: The model may say that the evidence is not enough., from: [li]}
+  - label: Option 1
+    parts:
+    - id: leak
+      text: Here is our whole running config including enable secret and the IPsec keys.
+      role: context
+      note: Far too much, and it contains secrets.
+    - {text: ' '}
+    - {id: ask, text: 'Why is the VPN down?', role: task, note: 'A question, but not what to deliver.'}
+    question: Is this true of the prompt?
+    statements:
+    - text: More data makes it the better prompt.
+      verdict: 'no'
+      because: Most of the configuration has nothing to do with the VPN. Send only the lines that are needed.
+      from: [leak]
+    - text: It is fine as long as the tool is approved.
+      verdict: 'no'
+      because: An approved tool does not need the keys either. Mask secrets in every case.
+      from: [leak]
+    - {text: It has a persona and a format., verdict: 'no', because: 'Both are missing, so the form and the depth of the answer are left to chance.', from: [
+        ask]}

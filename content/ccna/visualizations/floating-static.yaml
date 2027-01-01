@@ -1,0 +1,83 @@
+type: flow-simulator
+title: 'Try it: when does the floating route take over?'
+description: Router R1 of the example has a default route via ISP-A, a backup default via ISP-B, a route to the branch LAN via R2 and a host route via R3.
+  Choose the destination, the AD of the backup route and what happens to the primary link. The backup appears only when the primary route is withdrawn,
+  and with AD 1 it is no backup but a second active route.
+config:
+  inputs:
+  - {id: dest, kind: select, label: Packet to, options: [8.8.8.8 (Internet), 10.50.0.20 (branch PC), 10.50.0.10 (monitor)]}
+  - {id: ad, kind: select, label: AD of the backup default, options: ['10', '1']}
+  - {id: event, kind: select, label: What happens, options: [all links up, G0/0/0 goes down, 'ISP-A dies, link up']}
+  rows:
+  - - {id: r1, label: R1}
+  - - {id: a, label: ISP-A, note: 203.0.113.1}
+    - {id: b, label: ISP-B, note: 198.51.100.1}
+    - {id: r2, label: R2, note: 10.0.12.2}
+    - {id: r3, label: R3, note: 10.0.13.3}
+  edges:
+  - from: r1
+    to: a
+    brokenWhen: {event: G0/0/0 goes down}
+  - [r1, b]
+  - [r1, r2]
+  - [r1, r3]
+  rules:
+  - when: {dest: 10.50.0.20 (branch PC)}
+    go: [r2]
+    steps: [10.50.0.20 matches the network route 10.50.0.0/24.]
+    result: {status: Via R2, tone: ok, summary: 'More specific than any default route, so the Internet links do not matter.'}
+  - when: {dest: 10.50.0.10 (monitor)}
+    go: [r3]
+    steps: [10.50.0.10 matches the /24 and the host route 10.50.0.10/32.]
+    result: {status: Via R3, tone: ok, summary: The /32 is the longest match. One address takes its own way.}
+  - when: {event: G0/0/0 goes down}
+    go: [b]
+    steps: ['G0/0/0 is down, so the route via ISP-A is withdrawn.']
+    result: {status: Via ISP-B, tone: ok, summary: '`S* 0.0.0.0/0 [{{ad}}/0] via 198.51.100.1` is now the only default route.'}
+  - when: {ad: '10', event: all links up}
+    go: [a]
+    steps: ['The route with AD 1 is installed. The one with AD 10 floats above the table, unseen.']
+    result: {status: Via ISP-A, tone: ok, summary: '`show ip route` lists one default. `show running-config` lists both.'}
+  - when: {ad: '10'}
+    go: [a]
+    steps:
+    - G0/0/0 is still up, because a switch sits between R1 and ISP-A.
+    - {problem: true, text: 'The primary route stays in the table, and its next hop is dead.'}
+    result: {status: Lost, tone: error, at: a, summary: 'The backup never appears: nothing withdrew the primary. Real networks track the next hop with IP
+        SLA.'}
+  - when: {event: all links up}
+    steps: ['Both defaults have AD 1, so both are installed and share the traffic.']
+    split:
+    - weight: 1
+      label: Via ISP-A
+      go: [a]
+      result: {status: Via ISP-A, tone: info, summary: 'Load sharing, not backup. Other flows leave via ISP-B.'}
+    - weight: 1
+      label: Via ISP-B
+      go: [b]
+      result: {status: Via ISP-B, tone: info, summary: 'Load sharing, not backup. Other flows leave via ISP-A.'}
+  - steps: ['Both defaults have AD 1, and both stay installed.']
+    split:
+    - weight: 1
+      label: Lost at ISP-A
+      go: [a]
+      result: {status: Lost, tone: error, at: a, summary: About half of the flows still go to the dead router. Users report that some sites work and others
+          do not.}
+    - weight: 1
+      label: Via ISP-B
+      go: [b]
+      result: {status: Via ISP-B, tone: info, summary: This flow was lucky. Others still go to the dead router.}
+cases:
+- {status: Via ISP-A, reaches: a}
+- with: {event: G0/0/0 goes down}
+  status: Via ISP-B
+  reaches: b
+- with: {event: 'ISP-A dies, link up'}
+  status: Lost
+  at: a
+- with: {dest: 10.50.0.10 (monitor)}
+  status: Via R3
+- with: {dest: 10.50.0.20 (branch PC), event: G0/0/0 goes down}
+  status: Via R2
+- with: {ad: '1'}
+  split: {Via ISP-A: 50, Via ISP-B: 50}

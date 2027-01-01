@@ -1,0 +1,71 @@
+type: flow-simulator
+title: 'Try it: from VLAN 10 to VLAN 20'
+description: PC1 in VLAN 10 sends a packet to PC2 in VLAN 20, or to another PC in its own VLAN. Choose the design (router-on-a-stick or a Layer 3 switch
+  with SVIs) and a fault. The diagram shows that only traffic between VLANs needs a gateway, and the steps name the command behind each fault in each design.
+config:
+  inputs:
+  - {id: design, kind: select, label: Design, options: [Router-on-a-stick, Layer 3 switch (SVIs)]}
+  - {id: dest, kind: select, label: PC1 sends to, options: [PC2 in VLAN 20, a PC in VLAN 10]}
+  - {id: fault, kind: select, label: Fault, options: [none, VLAN 20 gateway wrong, Layer 3 not enabled]}
+  rows:
+  - - {id: pc1, label: PC1, note: VLAN 10}
+  - - {id: sw, label: Switch}
+  - - {id: same, label: PC in VLAN 10}
+    - {id: g10, label: Gateway VLAN 10, note: 10.0.10.1}
+  - - {id: g20, label: Gateway VLAN 20, note: 10.0.20.1}
+  - - {id: pc2, label: PC2, note: VLAN 20}
+  edges: [[pc1, sw], [sw, same], [sw, g10], [g10, g20], [g20, pc2]]
+  rules:
+  - {go: [sw]}
+  - when: {dest: a PC in VLAN 10}
+    go: [same]
+    steps: ['The destination is in the same subnet, so PC1 sends the frame straight to it.']
+    result: {status: Switched, tone: ok, summary: No gateway is involved. Faults at Layer 3 do not matter here.}
+  - when: {design: Router-on-a-stick}
+    go: [g10]
+    steps: [The frame goes up the trunk with tag 10 to subinterface G0/0/0.10.]
+  - when: {design: Layer 3 switch (SVIs)}
+    go: [g10]
+    steps: [The frame goes to the SVI Vlan10 inside the same switch.]
+  - when: {design: Router-on-a-stick, fault: Layer 3 not enabled}
+    steps:
+    - {problem: true, text: 'G0/0/0 itself is still shut down, and the subinterfaces follow it.'}
+    result: {status: No gateway, tone: error, at: g10, summary: PC1 cannot even ping 10.0.10.1. Type `no shutdown` on the physical interface.}
+  - when: {design: Layer 3 switch (SVIs), fault: Layer 3 not enabled}
+    steps:
+    - {problem: true, text: '`ip routing` is missing. The SVI answers ping but does not forward.'}
+    result: {status: Not routed, tone: error, at: g10, summary: Each PC can reach its own gateway and nothing beyond. Type `ip routing` in global configuration.}
+  - {go: [g20], steps: [The destination network 10.0.20.0/24 should be directly connected.]}
+  - when: {design: Router-on-a-stick, fault: VLAN 20 gateway wrong}
+    steps:
+    - {problem: true, text: 'G0/0/0.20 has `encapsulation dot1Q 30`, so R1 sends the packet with tag 30.'}
+    result: {status: Wrong tag, tone: error, at: g20, summary: The number in the name `.20` is only a label. The encapsulation command decides the VLAN.}
+  - when: {design: Layer 3 switch (SVIs), fault: VLAN 20 gateway wrong}
+    steps:
+    - {problem: true, text: 'The SVI Vlan20 is down, so 10.0.20.0/24 is not in the routing table.'}
+    result: {status: No route, tone: error, at: g20, summary: 'An SVI needs three things: the VLAN exists, one port in it is up, and no `shutdown`.'}
+  - when: {design: Router-on-a-stick}
+    go: [pc2]
+    steps: [R1 sends it back down the same trunk with tag 20.]
+    result: {status: Routed, tone: ok, summary: 'It works, but every packet between VLANs crosses the trunk twice.'}
+  - when: {design: Layer 3 switch (SVIs)}
+    go: [pc2]
+    steps: ['The switch routes it in hardware, straight to the port of PC2.']
+    result: {status: Routed, tone: ok, summary: 'No trip to a router: this is why a campus uses SVIs.'}
+cases:
+- {status: Routed, reaches: pc2}
+- with: {design: Layer 3 switch (SVIs)}
+  status: Routed
+  reaches: pc2
+- with: {dest: a PC in VLAN 10, fault: Layer 3 not enabled}
+  status: Switched
+  reaches: same
+- with: {fault: VLAN 20 gateway wrong}
+  status: Wrong tag
+  at: g20
+- with: {design: Layer 3 switch (SVIs), fault: Layer 3 not enabled}
+  status: Not routed
+  at: g10
+- with: {fault: Layer 3 not enabled}
+  status: No gateway
+  at: g10

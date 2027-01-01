@@ -1,0 +1,74 @@
+type: calculator
+title: 'Try it: which way does R1 choose?'
+description: R1 reaches the LAN behind R2 either directly or through R3, as in the lab triangle. Choose the reference bandwidth and the speed of the three
+  links. Each path costs the sum of its outgoing interfaces, and R1 takes the lower one. With the default reference of 100 Mbps every link from 100 Mbps
+  up costs 1, so a slow direct link still wins.
+config:
+  inputs:
+  - id: ref
+    kind: select
+    label: Reference bandwidth
+    options:
+    - {label: 100 Mbps (default), value: 100}
+    - {label: 10 Gbps, value: 10000}
+    - {label: 100 Gbps, value: 100000}
+    default: 100000
+  - id: b12
+    kind: select
+    label: Link R1 to R2
+    options:
+    - {label: 100 Mbps, value: 100}
+    - {label: 1 Gbps, value: 1000}
+    - {label: 10 Gbps, value: 10000}
+    default: 1000
+  - id: b13
+    kind: select
+    label: Link R1 to R3
+    options:
+    - {label: 100 Mbps, value: 100}
+    - {label: 1 Gbps, value: 1000}
+    - {label: 10 Gbps, value: 10000}
+    default: 1000
+  - id: b23
+    kind: select
+    label: Link R3 to R2
+    options:
+    - {label: 100 Mbps, value: 100}
+    - {label: 1 Gbps, value: 1000}
+    - {label: 10 Gbps, value: 10000}
+    default: 1000
+  values:
+  - {id: lan, formula: 'max(1, floor(ref / 1000))'}
+  - {id: k12, label: Cost of R1 to R2, formula: 'max(1, floor(ref / b12))'}
+  - {id: k13, label: Cost of R1 to R3, formula: 'max(1, floor(ref / b13))'}
+  - {id: k23, label: Cost of R3 to R2, formula: 'max(1, floor(ref / b23))'}
+  - {id: direct, formula: k12 + lan}
+  - {id: around, formula: k13 + k23 + lan}
+  chart:
+    kind: bar
+    label: Metric to 192.168.2.0/24
+    bars:
+    - {label: 'Direct, via R2', to: direct, highlight: direct < around}
+    - {label: 'Around, via R3', to: around, highlight: around < direct}
+    highlight: the route R1 installs
+  messages:
+  - when: direct < around and ref == 100 and b12 < b13 and b12 < b23
+    tone: error
+    text: R1 goes directly over a {{b12}} link, although both links of the other path are faster. With a reference of 100 Mbps they all cost 1. Raise the
+      reference on every router.
+  - when: around < direct
+    tone: info
+    text: 'Traffic goes around through R3: {{k13}} + {{k23}} + {{lan}} = {{around}} is less than {{k12}} + {{lan}} = {{direct}}. Two fast hops beat one
+      slow one.'
+  - {tone: ok, text: 'Traffic goes directly: {{k12}} + {{lan}} = {{direct}}, where {{lan}} is the 1 Gbps LAN interface of R2. The way around costs {{around}}.'}
+cases:
+- values: {k12: 100, direct: 200, around: 300}
+  tone: ok
+- with: {b12: 100}
+  values: {k12: 1000, direct: 1100, around: 300}
+  tone: info
+- with: {ref: 100, b12: 100}
+  values: {k12: 1, direct: 2, around: 3}
+  tone: error
+- with: {b23: 10000}
+  values: {k23: 10}

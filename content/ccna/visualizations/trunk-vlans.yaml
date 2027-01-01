@@ -1,0 +1,85 @@
+type: flow-simulator
+title: 'Try it: does this VLAN get across the trunk?'
+description: 'SW1 and SW2 are joined by a trunk that allows VLANs 10, 20 and 999, with native VLAN 999. Choose the VLAN of a frame and turn on faults at
+  SW2: an allowed list replaced instead of extended, a different native VLAN, or a deleted VLAN 20. The diagram shows whether the frame is tagged, where
+  it is dropped, or that it lands in the wrong VLAN.'
+config:
+  inputs:
+  - {id: vlan, kind: select, label: VLAN of the frame, options: ['10', '20', '30', 999 (native)]}
+  - {id: repl, kind: toggle, label: 'SW2: allowed vlan 30, without add', group: Break it, default: false}
+  - {id: native, kind: toggle, label: 'SW2: native VLAN is 1', group: Break it, default: false}
+  - {id: gone, kind: toggle, label: 'SW2: VLAN 20 is deleted', group: Break it, default: false}
+  rows:
+  - - {id: host, label: Frame on SW1, note: the chosen VLAN}
+  - - {id: sw1, label: SW1 Gi0/1, note: 'allows 10,20,999'}
+  - - {id: wire, label: On the trunk}
+  - - {id: sw2, label: SW2 Gi0/1}
+  - - {id: good, label: Same VLAN}
+    - {id: leak, label: VLAN 1}
+  edges: [[host, sw1], [sw1, wire], [wire, sw2], [sw2, good], [sw2, leak]]
+  rules:
+  - {go: [sw1]}
+  - when: {vlan: '30'}
+    steps:
+    - {problem: true, text: VLAN 30 is not on the allowed list of SW1.}
+    result: {status: Dropped, tone: error, at: sw1, summary: 'Add it on both ends: `switchport trunk allowed vlan add 30`. The VLAN must also exist on both
+        switches.'}
+  - when: {vlan: ['10', '20']}
+    go: [wire, sw2]
+    steps: ['SW1 adds a 4-byte tag with VLAN ID {{vlan}}.']
+  - when: {vlan: 999 (native)}
+    go: [wire, sw2]
+    steps: [The native VLAN crosses the trunk without a tag.]
+  - when: {repl: true}
+    steps:
+    - {problem: true, text: The command replaced the list on SW2. Only VLAN 30 is left.}
+    result:
+      status: Dropped
+      tone: error
+      at: sw2
+      summary: One missing word stops every VLAN on this trunk. Repair it with `switchport trunk allowed vlan 10,20,30,999`.
+  - when: {vlan: 999 (native), native: true}
+    go: [leak]
+    steps:
+    - {problem: true, text: 'SW2 puts an untagged frame in its own native VLAN, which is 1.'}
+    result:
+      status: Wrong VLAN
+      tone: error
+      at: leak
+      summary: The two native VLANs are joined. CDP logs `%CDP-4-NATIVE_VLAN_MISMATCH`, and spanning tree may block the port.
+  - when: {vlan: '20', gone: true}
+    steps:
+    - {problem: true, text: VLAN 20 is allowed but does not exist on SW2.}
+    result: {status: Dropped, tone: error, at: sw2, summary: '`show interfaces trunk` has 20 in the first list and not in the second. Create it: `vlan 20`.'}
+  - when: {vlan: ['10', '20'], native: true}
+    go: [good]
+    steps: [SW2 reads the tag. The native VLAN does not matter for a tagged frame.]
+    result: {status: Delivered, tone: info, summary: 'VLAN {{vlan}} still works, so a native VLAN mismatch is easy to miss. Look at the log, and try the
+        native VLAN.'}
+  - when: {vlan: ['10', '20']}
+    go: [good]
+    steps: [SW2 reads the tag and removes it before an access port.]
+    result: {status: Delivered, tone: ok, summary: 'The frame stays in VLAN {{vlan}}.'}
+  - go: [good]
+    steps: ['SW2 puts an untagged frame in its own native VLAN, which is 999 too.']
+    result: {status: Delivered, tone: ok, summary: Both ends agree. Keep hosts out of this VLAN.}
+cases:
+- {status: Delivered, reaches: good}
+- with: {vlan: '30'}
+  status: Dropped
+  at: sw1
+- with: {repl: true}
+  status: Dropped
+  at: sw2
+- with: {vlan: 999 (native), native: true}
+  status: Wrong VLAN
+  reaches: leak
+- with: {native: true}
+  status: Delivered
+  reaches: good
+- with: {vlan: '20', gone: true}
+  status: Dropped
+  at: sw2
+- with: {gone: true}
+  status: Delivered
+  reaches: good

@@ -103,6 +103,10 @@ lessons:
 
       The PC's NIC is hard-coded to 100/full. Reasoning: SW1 autonegotiates, receives no negotiation from the PC, detects 100 Mb/s from the signal and falls back to half duplex. SW1 (half) therefore logs collisions and late collisions; the PC (full) would see CRC errors and runts. Fix: set the PC NIC to auto (or SW1 to `speed 100` and `duplex full`), then `clear counters` and confirm the late-collision count stays at zero.
 
+      Try it: set the speed and duplex of each end, and see what kind of trouble the link gets.
+
+      {{visualization: duplex-mismatch}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -278,6 +282,10 @@ lessons:
       4. The vSwitch strips the tag and delivers it to the app VM.
 
       So inter-VLAN traffic between VMs on the same host still hairpins through the physical network, while same-VLAN traffic between them never leaves the host. The switch ports: trunk, allowed VLANs 10,20,30,99, no channel-group (independent teaming).
+
+      Try it: pick the VM to talk to and the VLANs that the switch port allows, and follow the frame.
+
+      {{visualization: vm-traffic-path}}
 
       ## IOS commands
 
@@ -488,6 +496,10 @@ lessons:
       1. SNR = −60 − (−92) = 32 dB: the signal itself is fine.
       2. Channel 3 overlaps both 1 and 6 (2.4 GHz channels are 20 MHz wide but only 5 MHz apart), so AP-B suffers **adjacent-channel interference** from both neighbours: corrupted frames, retries.
       3. Fix: move AP-B to channel 11 (plan 1/6/11), reduce transmit power so cells do not blanket each other, and enable the 5 GHz radios so capable clients move off 2.4 GHz.
+
+      Try it: move AP-B from channel 3 to 11, then give two APs the same channel, and read the difference.
+
+      {{visualization: channel-plan}}
 
       ## IOS commands
 

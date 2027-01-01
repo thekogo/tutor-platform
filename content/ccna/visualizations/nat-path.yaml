@@ -1,0 +1,69 @@
+type: flow-simulator
+title: 'Try it: does this host reach the Internet?'
+description: Hosts behind R1 open http://198.51.100.80. Choose the host, what access list 1 permits, the kind of rule (PAT with overload, or a pool of two
+  addresses without overload), and whether ip nat outside is missing. Private addresses must be translated, because the ISP has no route back to them. The
+  diagram shows whether the packet is translated and where the answer is lost.
+config:
+  inputs:
+  - {id: pc, kind: select, label: From, options: [PC1 192.168.1.11, PC 192.168.1.150, PC 192.168.2.10]}
+  - {id: acl, kind: select, label: access-list 1 permit, options: [192.168.1.0 0.0.0.255, 192.168.1.0 0.0.0.127]}
+  - {id: rule, kind: select, label: NAT rule, options: [overload on G0/0/1, 'pool of 2, both used']}
+  - {id: noout, kind: toggle, label: ip nat outside is missing on G0/0/1}
+  rows:
+  - - {id: pc, label: Host}
+  - - {id: acl, label: ACL 1, note: 'who is translated?'}
+  - - {id: nat, label: NAT rule}
+    - {id: plain, label: Not translated, note: private source}
+  - - {id: isp, label: ISP, note: no route to 192.168.x}
+  - - {id: web, label: 198.51.100.80}
+  edges: [[pc, acl], [acl, nat], [acl, plain], [nat, isp], [plain, isp], [isp, web]]
+  rules:
+  - {go: [acl]}
+  - when: {noout: true}
+    go: [plain, isp]
+    steps:
+    - {problem: true, text: Without an outside interface R1 translates nothing.}
+    result: {status: No answer, tone: error, at: isp, summary: 'The packet leaves with its private source, and nobody can send an answer to it.'}
+  - when: {pc: PC 192.168.2.10}
+    go: [plain, isp]
+    steps:
+    - {problem: true, text: 192.168.2.10 does not match ACL 1.}
+    result:
+      status: No answer
+      tone: error
+      at: isp
+      summary: ACL 1 does not block this host, it only leaves it out of NAT. Add `access-list 1 permit 192.168.2.0 0.0.0.255`.
+  - when: {pc: PC 192.168.1.150, acl: 192.168.1.0 0.0.0.127}
+    go: [plain, isp]
+    steps:
+    - {problem: true, text: The wildcard 0.0.0.127 covers .0 to .127 only.}
+    result: {status: No answer, tone: error, at: isp, summary: 'Half of the LAN works and half does not: compare the ACL with the inside range.'}
+  - {go: [nat], steps: [The source matches ACL 1.]}
+  - when: {rule: 'pool of 2, both used'}
+    steps:
+    - {problem: true, text: Both addresses are taken. Without overload each serves one host.}
+    result: {status: Dropped, tone: error, at: nat, summary: '`show ip nat statistics` counts misses. Add `overload`.'}
+  - when: {pc: PC1 192.168.1.11}
+    go: [isp, web]
+    steps: ['R1 writes 203.0.113.2 and a port as source: inside local 192.168.1.11, inside global 203.0.113.2.']
+    result: {status: Page opens, tone: ok, summary: The answer comes to 203.0.113.2. The port tells R1 that it belongs to PC1.}
+  - go: [isp, web]
+    steps: ['R1 writes 203.0.113.2 and a port as source: inside local 192.168.1.150, inside global 203.0.113.2.']
+    result: {status: Page opens, tone: ok, summary: 'Same public address as the other hosts, different port.'}
+cases:
+- {status: Page opens, reaches: web}
+- with: {pc: PC 192.168.1.150}
+  status: Page opens
+  reaches: web
+- with: {pc: PC 192.168.1.150, acl: 192.168.1.0 0.0.0.127}
+  status: No answer
+  at: isp
+- with: {pc: PC 192.168.2.10}
+  status: No answer
+  at: isp
+- with: {rule: 'pool of 2, both used'}
+  status: Dropped
+  at: nat
+- with: {noout: true}
+  status: No answer
+  at: isp

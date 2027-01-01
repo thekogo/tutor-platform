@@ -1,0 +1,91 @@
+type: flow-simulator
+title: 'Try it: which entry does R1 use?'
+description: Uses the routing table of R1 shown above. Choose a destination address, whether a static route or RIP also offers the prefix 10.2.2.0/24, and
+  whether interface G0/0/2 is down. Administrative distance decides which source gets a prefix into the table. The longest match among the installed routes
+  then decides the next hop.
+config:
+  inputs:
+  - {id: dest, kind: select, label: Packet to, options: [10.2.2.200, 10.2.2.50, 10.2.9.9, 10.9.9.9]}
+  - {id: extra, kind: select, label: Second route to 10.2.2.0/24, options: ['no', 'static, 10.1.12.2', RIP via 10.1.12.2]}
+  - {id: down, kind: toggle, label: G0/0/2 (to 10.1.13.3) is down}
+  rows:
+  - - {id: pkt, label: Packet}
+  - - {id: look, label: R1 lookup, note: longest match}
+  - - {id: m25, label: /25, note: 10.2.2.128}
+    - {id: m24, label: /24, note: 10.2.2.0}
+    - {id: m16, label: /16, note: 10.2.0.0}
+    - {id: m0, label: /0, note: default}
+  - - {id: n2, label: 10.1.12.2}
+    - {id: n3, label: 10.1.13.3}
+    - {id: isp, label: 203.0.113.1}
+  edges:
+  - [pkt, look]
+  - [look, m25]
+  - [look, m24]
+  - [look, m16]
+  - [look, m0]
+  - [m25, n2]
+  - [m24, n2]
+  - [m16, n2]
+  - [m24, n3]
+  - [m0, isp]
+  rules:
+  - when: {extra: 'static, 10.1.12.2'}
+    go: [look]
+    steps: ['Building the table: for 10.2.2.0/24, static (AD 1) beats OSPF (AD 110).']
+  - when: {extra: RIP via 10.1.12.2, down: false}
+    go: [look]
+    steps: ['Building the table: for 10.2.2.0/24, OSPF (AD 110) beats RIP (AD 120). The RIP route waits.']
+  - when: {extra: RIP via 10.1.12.2, down: true}
+    go: [look]
+    steps: ['Building the table: the OSPF route is gone with G0/0/2, so the RIP route (AD 120) is installed.']
+  - when: {extra: 'no', down: true}
+    go: [look]
+    steps: ['Building the table: the OSPF route to 10.2.2.0/24 is gone with G0/0/2.']
+  - when: {extra: 'no', down: false}
+    go: [look]
+  - when: {dest: 10.2.2.200}
+    go: [m25, n2]
+    steps: ['10.2.2.200 matches /0, /16, /25 and the /24 if there is one. The /25 is the longest.']
+    result: {status: 10.1.12.2, tone: ok, summary: 'The static 10.2.2.128/25 wins because it is the most specific, not because of its AD.'}
+  - when: {dest: 10.9.9.9}
+    go: [m0, isp]
+    steps: [10.9.9.9 matches only 0.0.0.0/0.]
+    result: {status: 203.0.113.1, tone: info, summary: The default route is used when nothing else matches.}
+  - when: {dest: 10.2.9.9}
+    go: [m16, n2]
+    steps: [10.2.9.9 matches /0 and /16.]
+    result: {status: 10.1.12.2, tone: ok, summary: 10.2.0.0/16 covers it. The routes to 10.2.2.x do not.}
+  - when: {extra: 'static, 10.1.12.2'}
+    go: [m24, n2]
+    steps: ['10.2.2.50 matches /0, /16 and /24, but not the /25, which starts at .128.']
+    result: {status: 10.1.12.2, tone: ok, summary: 'The longest match is still the /24. Its next hop has changed, because the static route took its place
+        in the table.'}
+  - when: {extra: RIP via 10.1.12.2, down: true}
+    go: [m24, n2]
+    steps: ['10.2.2.50 matches /0, /16 and /24.']
+    result: {status: 10.1.12.2, tone: ok, summary: RIP had the same prefix ready as soon as the better source was gone.}
+  - when: {down: true}
+    go: [m16, n2]
+    steps: ['Without the /24, 10.2.2.50 matches /0 and /16.']
+    result: {status: 10.1.12.2, tone: info, summary: 'The next best match takes over: 10.2.0.0/16. A shorter prefix is used only when no longer one is left.'}
+  - go: [m24, n3]
+    steps: ['10.2.2.50 matches /0, /16 and /24, but not the /25, which starts at .128.']
+    result: {status: 10.1.13.3, tone: ok, summary: 'The /24 from OSPF wins. The static /25 with AD 1 plays no part, because it does not match.'}
+cases:
+- {status: 10.1.12.2, reaches: n2}
+- with: {dest: 10.2.2.50}
+  status: 10.1.13.3
+  reaches: n3
+- with: {dest: 10.2.9.9}
+  status: 10.1.12.2
+- with: {dest: 10.9.9.9}
+  status: 203.0.113.1
+  reaches: isp
+- with: {dest: 10.2.2.50, extra: 'static, 10.1.12.2'}
+  status: 10.1.12.2
+- with: {dest: 10.2.2.50, extra: RIP via 10.1.12.2}
+  status: 10.1.13.3
+- with: {dest: 10.2.2.50, down: true}
+  status: 10.1.12.2
+  reaches: n2

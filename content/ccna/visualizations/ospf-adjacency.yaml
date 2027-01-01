@@ -1,0 +1,75 @@
+type: flow-simulator
+title: 'Try it: how far does the adjacency get?'
+description: 'R1 and R2 share 10.0.12.0/24 and run OSPF. Choose what is different on R2: process ID, area, hello interval, mask, a passive interface, a
+  duplicate router ID or the MTU. The diagram shows the last neighbour state they reach. A second switch makes both routers DROTHERs on a larger segment,
+  where 2-Way is the normal end.'
+config:
+  inputs:
+  - id: diff
+    kind: select
+    label: Different on R2
+    options: [nothing, process ID is 10, area is 1, hello interval is 5, mask is /25, G0/0/0 is passive, router ID 1.1.1.1 too, MTU is 1400]
+    default: area is 1
+  - {id: other, kind: toggle, label: Both are DROTHERs}
+  rows:
+  - - {id: down, label: Down}
+  - - {id: init, label: Init, note: one Hello heard}
+  - - {id: two, label: 2-Way, note: both heard}
+  - - {id: ex, label: ExStart, note: then Exchange}
+  - - {id: full, label: Full, note: same LSDB}
+  edges: [[down, init], [init, two], [two, ex], [ex, full]]
+  rules:
+  - when: {diff: area is 1}
+    steps:
+    - {problem: true, text: 'The area ID in the Hello is 1, and R1 expects 0. The Hello is ignored.'}
+    result: {status: Down, tone: error, at: down, summary: No neighbour at all. Compare `show ip ospf interface` on both ends.}
+  - when: {diff: hello interval is 5}
+    steps:
+    - {problem: true, text: Hello 5 and dead 20 against hello 10 and dead 40. The Hello is ignored.}
+    result: {status: Down, tone: error, at: down, summary: The timers must be the same at both ends.}
+  - when: {diff: mask is /25}
+    steps:
+    - {problem: true, text: 'The mask in the Hello is /25, and R1 has /24. The Hello is ignored.'}
+    result: {status: Down, tone: error, at: down, summary: 'On an Ethernet link the mask must match, although ping between the routers works.'}
+  - when: {diff: G0/0/0 is passive}
+    steps:
+    - {problem: true, text: R2 sends no Hello on a passive interface.}
+    result: {status: Down, tone: error, at: down, summary: 'Passive is for LANs with hosts. The subnet is still advertised, but no neighbour can form.'}
+  - when: {diff: router ID 1.1.1.1 too}
+    steps:
+    - {problem: true, text: R1 hears a Hello with its own router ID.}
+    result: {status: Down, tone: error, at: down, summary: Look for a duplicate router ID message in the log. Every router needs its own.}
+  - {go: [init, two], steps: ['Area, mask, timers, authentication and stub flag agree. Each router finds itself in the Hello of the other.']}
+  - when: {other: true}
+    steps: ['Neither is DR or BDR, so they need no full adjacency with each other.']
+    result: {status: 2-WAY/DROTHER, tone: info, summary: Normal and final. Both are FULL with the DR and the BDR.}
+  - when: {diff: MTU is 1400}
+    go: [ex]
+    steps:
+    - {problem: true, text: 'The DBD packet says MTU 1400, and R1 has 1500. R1 ignores it.'}
+    result: {status: Stuck in ExStart, tone: error, at: ex, summary: They know each other but never exchange a database. Make the MTU the same.}
+  - when: {diff: process ID is 10}
+    go: [ex, full]
+    steps: ['The process ID is never sent, so it cannot disagree.']
+    result: {status: FULL, tone: ok, summary: A different process ID is allowed.}
+  - go: [ex, full]
+    steps: [They exchange their database summaries and load what is missing.]
+    result: {status: FULL, tone: ok, summary: Both have the same map of the area.}
+cases:
+- {status: Down, at: down}
+- with: {diff: nothing}
+  status: FULL
+  reaches: full
+- with: {diff: process ID is 10}
+  status: FULL
+  reaches: full
+- with: {diff: MTU is 1400}
+  status: Stuck in ExStart
+  at: ex
+- with: {diff: mask is /25}
+  status: Down
+- with: {diff: hello interval is 5}
+  status: Down
+- with: {diff: nothing, other: true}
+  status: 2-WAY/DROTHER
+  reaches: two

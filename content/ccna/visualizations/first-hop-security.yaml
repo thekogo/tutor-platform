@@ -1,0 +1,111 @@
+type: flow-simulator
+title: 'Try it: which frames does SW1 let through?'
+description: 'Choose a frame that arrives at SW1 in VLAN 10: DHCP offers from the real server or a rogue one, a client request, or ARP from a PC, an attacker
+  or a printer with a static address. Turn on DHCP snooping and Dynamic ARP Inspection, trust the uplink, and keep or remove option 82. The result shows
+  what is stopped, rightly or by mistake.'
+config:
+  inputs:
+  - id: frame
+    kind: select
+    label: Frame
+    options: [Offer from R1 on Gi0/1, rogue Offer on Fa0/3, Discover on Fa0/1, PC sends ARP on Fa0/1, spoofed ARP on Fa0/3, ARP of static printer]
+  - {id: feat, kind: select, label: Enabled on SW1, options: [both off, DHCP snooping, DHCP snooping and DAI], default: DHCP snooping and DAI}
+  - {id: trust, kind: toggle, label: Uplink Gi0/1 is trusted}
+  - {id: opt, kind: toggle, label: SW1 inserts option 82 (default), default: true}
+  rows:
+  - - {id: inp, label: Frame arrives}
+  - - {id: sn, label: DHCP snooping}
+    - {id: dai, label: ARP inspection}
+  - - {id: out, label: VLAN 10}
+  - - {id: end, label: Receiver}
+  edges: [[inp, sn], [inp, dai], [sn, out], [dai, out], [out, end]]
+  rules:
+  - when: {frame: [Offer from R1 on Gi0/1, rogue Offer on Fa0/3, Discover on Fa0/1]}
+    go: [sn]
+  - when: {frame: [PC sends ARP on Fa0/1, spoofed ARP on Fa0/3, ARP of static printer]}
+    go: [dai]
+  - when:
+      frame: Offer from R1 on Gi0/1
+      feat: {not: both off}
+      trust: false
+    steps:
+    - {problem: true, text: 'Gi0/1 is untrusted, and an Offer is a server message.'}
+    result:
+      status: Dropped by mistake
+      tone: error
+      at: sn
+      summary: No client gets an address. Type `ip dhcp snooping trust` on the uplink, and `ip arp inspection trust` if DAI is on.
+  - when:
+      frame: rogue Offer on Fa0/3
+      feat: {not: both off}
+    steps:
+    - {problem: true, text: 'Fa0/3 is untrusted, and an Offer is a server message.'}
+    result: {status: Blocked, tone: ok, at: sn, summary: The rogue server cannot hand out a wrong gateway.}
+  - when: {frame: rogue Offer on Fa0/3}
+    go: [out, end]
+    steps:
+    - {problem: true, text: SW1 looks at no DHCP message.}
+    result: {status: Attack works, tone: error, at: end, summary: Clients that take this Offer use the wrong gateway and DNS server.}
+  - when:
+      frame: Discover on Fa0/1
+      feat: {not: both off}
+      opt: true
+    go: [out, end]
+    steps:
+    - A client message may enter on an untrusted port.
+    - {problem: true, text: 'SW1 adds option 82 while giaddr is 0, and R1 as an IOS DHCP server discards that.'}
+    result: {status: Dropped by R1, tone: error, at: end, summary: 'Type `no ip dhcp snooping information option` on SW1, or trust it on R1.'}
+  - when: {frame: Discover on Fa0/1}
+    go: [out, end]
+    steps: [A client message may pass.]
+    result: {status: Delivered, tone: ok, summary: R1 receives the Discover and can make an Offer.}
+  - when: {frame: Offer from R1 on Gi0/1}
+    go: [out, end]
+    result: {status: Delivered, tone: ok, summary: 'The PC gets its address. With snooping on, SW1 also writes the address, MAC and port in its binding
+        table.'}
+  - when: {frame: spoofed ARP on Fa0/3, feat: DHCP snooping and DAI}
+    steps:
+    - {problem: true, text: The sender claims to be 10.1.10.1. The binding table does not have that address with the MAC address of this port.}
+    result: {status: Blocked, tone: ok, at: dai, summary: The attacker cannot pose as the gateway. SW1 logs `%SW_DAI-4-DHCP_SNOOPING_DENY`.}
+  - when: {frame: ARP of static printer, feat: DHCP snooping and DAI}
+    steps:
+    - {problem: true, text: 'The printer has a static address, so there is no binding for it.'}
+    result: {status: Dropped by mistake, tone: error, at: dai, summary: 'Add an ARP ACL for 10.1.10.5, or give the printer a DHCP reservation.'}
+  - when: {frame: PC sends ARP on Fa0/1, feat: DHCP snooping and DAI}
+    go: [out, end]
+    steps: [IP and MAC address match a binding that snooping learned.]
+    result: {status: Delivered, tone: ok, summary: 'The PC got its address by DHCP, so it is in the table.'}
+  - when: {frame: spoofed ARP on Fa0/3}
+    go: [out, end]
+    steps:
+    - {problem: true, text: Nothing compares ARP with the bindings.}
+    result: {status: Attack works, tone: error, at: end, summary: Hosts send their gateway traffic to the attacker. DHCP snooping alone does not check ARP.}
+  - go: [out, end]
+    steps: [ARP is not inspected.]
+    result: {status: Delivered, tone: ok, summary: Nothing checks ARP on SW1.}
+cases:
+- {status: Dropped by mistake, at: sn}
+- with: {trust: true}
+  status: Delivered
+  reaches: end
+- with: {frame: rogue Offer on Fa0/3}
+  status: Blocked
+  at: sn
+- with: {frame: rogue Offer on Fa0/3, feat: both off}
+  status: Attack works
+- with: {frame: Discover on Fa0/1}
+  status: Dropped by R1
+  at: end
+- with: {frame: Discover on Fa0/1, opt: false}
+  status: Delivered
+  reaches: end
+- with: {frame: spoofed ARP on Fa0/3}
+  status: Blocked
+  at: dai
+- with: {frame: spoofed ARP on Fa0/3, feat: DHCP snooping}
+  status: Attack works
+- with: {frame: ARP of static printer}
+  status: Dropped by mistake
+  at: dai
+- with: {frame: PC sends ARP on Fa0/1}
+  status: Delivered

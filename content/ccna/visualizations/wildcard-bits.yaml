@@ -1,0 +1,147 @@
+type: calculator
+title: 'Try it: does 10.10.p.7 match the entry?'
+description: Takes the wildcard check of the example, permit 10.10.48.0 0.0.3.255 against the packet source 10.10.50.7, and shows the third octet bit by
+  bit. Where the wildcard bit is 0 the two addresses must be equal, where it is 1 the bit is ignored. Change the octet in the entry, the wildcard octet
+  and the octet of the packet.
+config:
+  inputs:
+  - {id: a, kind: range, label: Third octet in the ACL entry, min: 0, max: 255, step: 1, default: 48}
+  - id: w
+    kind: select
+    label: Third octet of the wildcard
+    options:
+    - {label: '0', value: 0}
+    - {label: '3', value: 3}
+    - {label: '15', value: 15}
+    - {label: '254', value: 254}
+    - {label: '255', value: 255}
+    default: 3
+  - {id: p, kind: range, label: Third octet of the packet, min: 0, max: 255, step: 1, default: 50}
+  values:
+  - {id: a7, formula: 'mod(floor(a / 128), 2)'}
+  - {id: w7, formula: 'mod(floor(w / 128), 2)'}
+  - {id: p7, formula: 'mod(floor(p / 128), 2)'}
+  - {id: x7, formula: 'if(w7 == 0 and a7 != p7, 1, 0)'}
+  - {id: a6, formula: 'mod(floor(a / 64), 2)'}
+  - {id: w6, formula: 'mod(floor(w / 64), 2)'}
+  - {id: p6, formula: 'mod(floor(p / 64), 2)'}
+  - {id: x6, formula: 'if(w6 == 0 and a6 != p6, 1, 0)'}
+  - {id: a5, formula: 'mod(floor(a / 32), 2)'}
+  - {id: w5, formula: 'mod(floor(w / 32), 2)'}
+  - {id: p5, formula: 'mod(floor(p / 32), 2)'}
+  - {id: x5, formula: 'if(w5 == 0 and a5 != p5, 1, 0)'}
+  - {id: a4, formula: 'mod(floor(a / 16), 2)'}
+  - {id: w4, formula: 'mod(floor(w / 16), 2)'}
+  - {id: p4, formula: 'mod(floor(p / 16), 2)'}
+  - {id: x4, formula: 'if(w4 == 0 and a4 != p4, 1, 0)'}
+  - {id: a3, formula: 'mod(floor(a / 8), 2)'}
+  - {id: w3, formula: 'mod(floor(w / 8), 2)'}
+  - {id: p3, formula: 'mod(floor(p / 8), 2)'}
+  - {id: x3, formula: 'if(w3 == 0 and a3 != p3, 1, 0)'}
+  - {id: a2, formula: 'mod(floor(a / 4), 2)'}
+  - {id: w2, formula: 'mod(floor(w / 4), 2)'}
+  - {id: p2, formula: 'mod(floor(p / 4), 2)'}
+  - {id: x2, formula: 'if(w2 == 0 and a2 != p2, 1, 0)'}
+  - {id: a1, formula: 'mod(floor(a / 2), 2)'}
+  - {id: w1, formula: 'mod(floor(w / 2), 2)'}
+  - {id: p1, formula: 'mod(floor(p / 2), 2)'}
+  - {id: x1, formula: 'if(w1 == 0 and a1 != p1, 1, 0)'}
+  - {id: a0, formula: 'mod(floor(a / 1), 2)'}
+  - {id: w0, formula: 'mod(floor(w / 1), 2)'}
+  - {id: p0, formula: 'mod(floor(p / 1), 2)'}
+  - {id: x0, formula: 'if(w0 == 0 and a0 != p0, 1, 0)'}
+  - {id: wrong, label: Bits that must match and differ, formula: x7 + x6 + x5 + x4 + x3 + x2 + x1 + x0}
+  - {id: count, label: Third octets that match, formula: 2^(w7 + w6 + w5 + w4 + w3 + w2 + w1 + w0)}
+  - id: lo
+    formula: 128 * if(w7 == 0, a7, 0) + 64 * if(w6 == 0, a6, 0) + 32 * if(w5 == 0, a5, 0) + 16 * if(w4 == 0, a4, 0) + 8 * if(w3 == 0, a3, 0) + 4 * if(w2
+      == 0, a2, 0) + 2 * if(w1 == 0, a1, 0) + 1 * if(w0 == 0, a0, 0)
+  - {id: hi, formula: lo + w}
+  chart:
+    kind: figure
+    label: Third octet, bit by bit (dashed = ignored)
+    x: [0, 11.3]
+    y: [0, 5.5]
+    shapes:
+    - {kind: polygon, at: [['2.85', '0.4'], ['3.75', '0.4'], ['3.75', '4.6'], ['2.85', '4.6']], when: w7 == 0 and x7 == 0, tone: 1}
+    - {kind: polygon, at: [['2.85', '0.4'], ['3.75', '0.4'], ['3.75', '4.6'], ['2.85', '4.6']], when: x7 == 1, tone: 2}
+    - {kind: polygon, at: [['2.85', '0.4'], ['3.75', '0.4'], ['3.75', '4.6'], ['2.85', '4.6']], when: w7 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['3.3', '5.1'], text: '128'}
+    - {kind: text, at: ['3.3', '3.9'], text: '{{a7}}'}
+    - {kind: text, at: ['3.3', '2.5'], text: '{{w7}}'}
+    - {kind: text, at: ['3.3', '1.1'], text: '{{p7}}'}
+    - {kind: polygon, at: [['3.9', '0.4'], ['4.8', '0.4'], ['4.8', '4.6'], ['3.9', '4.6']], when: w6 == 0 and x6 == 0, tone: 1}
+    - {kind: polygon, at: [['3.9', '0.4'], ['4.8', '0.4'], ['4.8', '4.6'], ['3.9', '4.6']], when: x6 == 1, tone: 2}
+    - {kind: polygon, at: [['3.9', '0.4'], ['4.8', '0.4'], ['4.8', '4.6'], ['3.9', '4.6']], when: w6 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['4.35', '5.1'], text: '64'}
+    - {kind: text, at: ['4.35', '3.9'], text: '{{a6}}'}
+    - {kind: text, at: ['4.35', '2.5'], text: '{{w6}}'}
+    - {kind: text, at: ['4.35', '1.1'], text: '{{p6}}'}
+    - {kind: polygon, at: [['4.95', '0.4'], ['5.85', '0.4'], ['5.85', '4.6'], ['4.95', '4.6']], when: w5 == 0 and x5 == 0, tone: 1}
+    - {kind: polygon, at: [['4.95', '0.4'], ['5.85', '0.4'], ['5.85', '4.6'], ['4.95', '4.6']], when: x5 == 1, tone: 2}
+    - {kind: polygon, at: [['4.95', '0.4'], ['5.85', '0.4'], ['5.85', '4.6'], ['4.95', '4.6']], when: w5 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['5.4', '5.1'], text: '32'}
+    - {kind: text, at: ['5.4', '3.9'], text: '{{a5}}'}
+    - {kind: text, at: ['5.4', '2.5'], text: '{{w5}}'}
+    - {kind: text, at: ['5.4', '1.1'], text: '{{p5}}'}
+    - {kind: polygon, at: [['6.0', '0.4'], ['6.9', '0.4'], ['6.9', '4.6'], ['6.0', '4.6']], when: w4 == 0 and x4 == 0, tone: 1}
+    - {kind: polygon, at: [['6.0', '0.4'], ['6.9', '0.4'], ['6.9', '4.6'], ['6.0', '4.6']], when: x4 == 1, tone: 2}
+    - {kind: polygon, at: [['6.0', '0.4'], ['6.9', '0.4'], ['6.9', '4.6'], ['6.0', '4.6']], when: w4 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['6.45', '5.1'], text: '16'}
+    - {kind: text, at: ['6.45', '3.9'], text: '{{a4}}'}
+    - {kind: text, at: ['6.45', '2.5'], text: '{{w4}}'}
+    - {kind: text, at: ['6.45', '1.1'], text: '{{p4}}'}
+    - {kind: polygon, at: [['7.05', '0.4'], ['7.95', '0.4'], ['7.95', '4.6'], ['7.05', '4.6']], when: w3 == 0 and x3 == 0, tone: 1}
+    - {kind: polygon, at: [['7.05', '0.4'], ['7.95', '0.4'], ['7.95', '4.6'], ['7.05', '4.6']], when: x3 == 1, tone: 2}
+    - {kind: polygon, at: [['7.05', '0.4'], ['7.95', '0.4'], ['7.95', '4.6'], ['7.05', '4.6']], when: w3 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['7.5', '5.1'], text: '8'}
+    - {kind: text, at: ['7.5', '3.9'], text: '{{a3}}'}
+    - {kind: text, at: ['7.5', '2.5'], text: '{{w3}}'}
+    - {kind: text, at: ['7.5', '1.1'], text: '{{p3}}'}
+    - {kind: polygon, at: [['8.1', '0.4'], ['9.0', '0.4'], ['9.0', '4.6'], ['8.1', '4.6']], when: w2 == 0 and x2 == 0, tone: 1}
+    - {kind: polygon, at: [['8.1', '0.4'], ['9.0', '0.4'], ['9.0', '4.6'], ['8.1', '4.6']], when: x2 == 1, tone: 2}
+    - {kind: polygon, at: [['8.1', '0.4'], ['9.0', '0.4'], ['9.0', '4.6'], ['8.1', '4.6']], when: w2 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['8.55', '5.1'], text: '4'}
+    - {kind: text, at: ['8.55', '3.9'], text: '{{a2}}'}
+    - {kind: text, at: ['8.55', '2.5'], text: '{{w2}}'}
+    - {kind: text, at: ['8.55', '1.1'], text: '{{p2}}'}
+    - {kind: polygon, at: [['9.15', '0.4'], ['10.05', '0.4'], ['10.05', '4.6'], ['9.15', '4.6']], when: w1 == 0 and x1 == 0, tone: 1}
+    - {kind: polygon, at: [['9.15', '0.4'], ['10.05', '0.4'], ['10.05', '4.6'], ['9.15', '4.6']], when: x1 == 1, tone: 2}
+    - {kind: polygon, at: [['9.15', '0.4'], ['10.05', '0.4'], ['10.05', '4.6'], ['9.15', '4.6']], when: w1 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['9.6', '5.1'], text: '2'}
+    - {kind: text, at: ['9.6', '3.9'], text: '{{a1}}'}
+    - {kind: text, at: ['9.6', '2.5'], text: '{{w1}}'}
+    - {kind: text, at: ['9.6', '1.1'], text: '{{p1}}'}
+    - {kind: polygon, at: [['10.2', '0.4'], ['11.1', '0.4'], ['11.1', '4.6'], ['10.2', '4.6']], when: w0 == 0 and x0 == 0, tone: 1}
+    - {kind: polygon, at: [['10.2', '0.4'], ['11.1', '0.4'], ['11.1', '4.6'], ['10.2', '4.6']], when: x0 == 1, tone: 2}
+    - {kind: polygon, at: [['10.2', '0.4'], ['11.1', '0.4'], ['11.1', '4.6'], ['10.2', '4.6']], when: w0 == 1, fill: false, dashed: true}
+    - {kind: text, at: ['10.65', '5.1'], text: '1'}
+    - {kind: text, at: ['10.65', '3.9'], text: '{{a0}}'}
+    - {kind: text, at: ['10.65', '2.5'], text: '{{w0}}'}
+    - {kind: text, at: ['10.65', '1.1'], text: '{{p0}}'}
+    - {kind: text, at: ['1.35', '3.9'], text: 'ACL {{a}}', strong: true}
+    - {kind: text, at: ['1.35', '2.5'], text: 'Wildcard {{w}}', strong: true}
+    - {kind: text, at: ['1.35', '1.1'], text: 'Packet {{p}}', strong: true}
+  messages:
+  - when: wrong > 0
+    tone: error
+    text: 'No match. Bits that must be equal but differ: {{wrong}}. The router goes on to the next entry, and in the end to the implicit deny.'
+  - when: w == 254
+    tone: ok
+    text: Match. A wildcard of 254 leaves only the last bit to compare, so the entry takes every second third octet, here {{lo}}, and so on up to {{hi}}.
+      No subnet mask can do that.
+  - {tone: ok, text: 'Match. The entry covers 10.10.{{lo}}.0 to 10.10.{{hi}}.255, and the packet is inside.'}
+cases:
+- values: {wrong: 0, lo: 48, hi: 51, count: 4}
+  tone: ok
+- with: {p: 52}
+  values: {wrong: 1}
+  tone: error
+- with: {w: 15, p: 52}
+  values: {lo: 48, hi: 63}
+  tone: ok
+- with: {w: 254}
+  values: {wrong: 0}
+  tone: ok
+- with: {w: 254, p: 51}
+  values: {wrong: 1}
+  tone: error

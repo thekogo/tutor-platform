@@ -1,0 +1,98 @@
+type: flow-simulator
+title: 'Try it: which guard stops which problem?'
+description: 'Three events threaten spanning tree: a user connects a switch to a PortFast port, a new switch with priority 4096 appears on a port of the
+  root bridge DSW1, or an uplink on ASW1 stays up but no longer delivers BPDUs. Choose the event and the guard on that port, and see whether the port forwards,
+  goes err-disabled, or becomes inconsistent and recovers by itself.'
+config:
+  inputs:
+  - {id: event, kind: select, label: Event, options: [new switch on Fa0/12, 'priority 4096, Gi1/0/9', uplink loses BPDUs]}
+  - {id: guard, kind: select, label: Guard on that port, options: [none, BPDU guard, root guard, loop guard]}
+  rows:
+  - - {id: ev, label: The event}
+  - - {id: port, label: The port, note: checks BPDUs}
+  - - {id: fwd, label: Forwards}
+    - {id: inc, label: Blocked, note: inconsistent}
+    - {id: err, label: Err-disabled, note: shut down}
+  edges: [[ev, port], [port, fwd], [port, inc], [port, err]]
+  rules:
+  - when: {event: new switch on Fa0/12}
+    go: [port]
+    steps: ['Fa0/12 on ASW1 is a PortFast port. A BPDU from the new switch arrives, which no PC would send.']
+  - when: {event: 'priority 4096, Gi1/0/9'}
+    go: [port]
+    steps: ['Gi1/0/9 is a designated port. The BPDU is superior: 4096 is lower than the 24576 of DSW1.']
+  - when: {event: uplink loses BPDUs, guard: [none, loop guard]}
+    go: [port]
+    steps: ['The link is up, but one fibre strand is broken: BPDUs stop, other frames still leave.']
+  - when: {event: uplink loses BPDUs, guard: [BPDU guard, root guard]}
+    go: [port]
+    steps: ['This is an uplink. BPDUs from the root arrive here every 2 seconds, and that is normal.']
+  - when: {event: new switch on Fa0/12, guard: BPDU guard}
+    go: [err]
+    steps: [Any BPDU is enough.]
+    result: {status: Err-disabled, tone: ok, summary: 'The right guard here. Remove the switch first, then `shutdown` and `no shutdown`, or use errdisable
+        recovery.'}
+  - when: {event: 'priority 4096, Gi1/0/9', guard: BPDU guard}
+    go: [err]
+    steps: [Any BPDU is enough.]
+    result: {status: Err-disabled, tone: info, summary: 'DSW1 stays root, but a port between switches is now down for good. Any normal switch would have
+        caused the same.'}
+  - when: {event: uplink loses BPDUs, guard: BPDU guard}
+    go: [err]
+    steps:
+    - {problem: true, text: The first normal BPDU shut the port down.}
+    result: {status: Wrong place, tone: error, at: err, summary: 'BPDU guard belongs on ports for hosts, never on an uplink.'}
+  - when: {event: 'priority 4096, Gi1/0/9', guard: root guard}
+    go: [inc]
+    steps: [A superior BPDU is not allowed on this port.]
+    result: {status: Root-inconsistent, tone: ok, summary: 'The right guard here. DSW1 stays root, and the port recovers by itself when the superior BPDUs
+        stop.'}
+  - when: {event: uplink loses BPDUs, guard: root guard}
+    go: [inc]
+    steps:
+    - {problem: true, text: The BPDUs of the real root are superior too.}
+    result:
+      status: Wrong place
+      tone: error
+      at: inc
+      summary: ASW1 has blocked its own way to the root. Root guard belongs on designated ports that face away from the root.
+  - when: {event: uplink loses BPDUs, guard: loop guard}
+    go: [inc]
+    steps: ['No BPDU for max age: the port does not become designated.']
+    result: {status: Loop-inconsistent, tone: ok, summary: The right guard here. The port stays blocked and recovers by itself when BPDUs return.}
+  - when: {event: uplink loses BPDUs}
+    go: [fwd]
+    steps:
+    - {problem: true, text: 'The port hears nothing, believes no switch is there, and becomes designated.'}
+    result: {status: Loop, tone: error, at: fwd, summary: A port that should block now forwards. Broadcasts circle without end.}
+  - when: {event: 'priority 4096, Gi1/0/9'}
+    go: [fwd]
+    steps:
+    - {problem: true, text: Nothing stops the better BPDU.}
+    result: {status: New root bridge, tone: error, at: fwd, summary: 'The new switch is root, and traffic between the distribution switches bends through
+        it.'}
+  - go: [fwd]
+    steps: [The port loses its PortFast status and becomes a normal spanning tree port.]
+    result:
+      status: Stays up
+      tone: info
+      summary: PortFast let it forward before the first BPDU, so a loop was possible for a moment. The user keeps an unapproved switch.
+cases:
+- {status: Stays up, reaches: fwd}
+- with: {guard: BPDU guard}
+  status: Err-disabled
+  reaches: err
+- with: {event: 'priority 4096, Gi1/0/9', guard: root guard}
+  status: Root-inconsistent
+  reaches: inc
+- with: {event: 'priority 4096, Gi1/0/9'}
+  status: New root bridge
+- with: {event: 'priority 4096, Gi1/0/9', guard: loop guard}
+  status: New root bridge
+- with: {event: uplink loses BPDUs}
+  status: Loop
+- with: {event: uplink loses BPDUs, guard: loop guard}
+  status: Loop-inconsistent
+  reaches: inc
+- with: {event: uplink loses BPDUs, guard: root guard}
+  status: Wrong place

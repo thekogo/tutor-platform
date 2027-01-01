@@ -132,6 +132,10 @@ lessons:
 
       Behaviour: user "alice" exists in ISE → SSH login succeeds via TACACS+. Alice types the wrong password → ISE rejects → login fails (no fallback). ISE is down → after the timeout, R1 tries local → only "breakglass" works. On the console, ISE is never consulted.
 
+      Try it: log in with each account while ISE is up, then switch ISE off and try again.
+
+      {{visualization: aaa-fallback}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -357,6 +361,10 @@ lessons:
 
       If the computed hash differs from Cisco's published one, delete and recopy the file; never boot it.
 
+      Try it: choose a change and a way to restore, and see which one leaves something behind.
+
+      {{visualization: restore-config}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -581,6 +589,10 @@ lessons:
 
       The inside/outside labels are swapped: the LAN (G0/0/0) is marked outside and the ISP link inside. Packets from the LAN arrive on an "outside" interface, so the inside-source rule never matches; `show ip nat translations` stays empty. Fix: `ip nat inside` on G0/0/0 and `ip nat outside` on G0/0/1. Then `show ip nat translations` fills with `203.0.113.2:<port>` entries.
 
+      Try it: send traffic from each PC, then change the ACL, the rule or the outside interface.
+
+      {{visualization: nat-path}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -790,6 +802,10 @@ lessons:
       1. `shop` is a CNAME to `ww.example.com.` (typo); that name does not exist → NXDOMAIN for shop. Fix: `shop CNAME www.example.com.`
       2. The MX points to an **IP address**, which is invalid: MX must name a host. Fix: `@ MX 10 mail.example.com.` (which has an A record).
       3. Also check that `25.113.0.203.in-addr.arpa` has a PTR to `mail.example.com` (set by whoever owns the IP block, often the ISP), or other mail servers may reject the mail.
+
+      Try it: look up each name, then repair the zone and look again.
+
+      {{visualization: dns-lookup}}
 
       ## IOS commands
 

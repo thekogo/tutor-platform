@@ -89,6 +89,10 @@ lessons:
 
       The ACL log lines (informational) stay local; to collect them centrally, use `logging trap informational` (the default).
 
+      Try it: lower the level to warnings and count what the server no longer receives.
+
+      {{visualization: syslog-level}}
+
       ## IOS commands
 
       | Command | Purpose |
@@ -278,6 +282,10 @@ lessons:
       ```
 
       Two possibilities appear: the ACL allows 10.1.1.61, but the NMS is 10.1.1.60, so polls are refused; and "Bad community name" counts suggest the NMS also uses a different community string. Fix the ACL to permit 10.1.1.60 and make the community identical on both sides (or, better, migrate to SNMPv3).
+
+      Try it: the ACL has the fault of the example. Correct it, then try a Set and the other communities.
+
+      {{visualization: snmp-poll}}
 
       ## IOS commands
 
@@ -718,6 +726,10 @@ lessons:
       - asw2: it already existed with that name (`ok`, nothing pushed).
       - asw3: Ansible could not connect (`unreachable`): check reachability, SSH and the inventory address. No task ran there, so asw3 still lacks VLAN 30; re-run with `--limit asw3` after fixing it.
 
+      Try it: run the task on each device, run it again, and then do a dry run.
+
+      {{visualization: ansible-recap}}
+
       ## IOS commands
 
       What a device needs before Ansible (network_cli) can manage it:
@@ -898,6 +910,10 @@ lessons:
       **Choose 3**: persona, instruction, sanitised and minimal context, defined output format, and an honesty constraint. Option 1 leaks restricted secrets and sends far more than needed; 2 has no data or format; 4 sets an inappropriate persona and sends the whole configuration.
 
       Then **evaluate**: if the assistant answers "Phase 1 failed because the transform sets differ", check it: transform sets are a *phase 2* setting. If `show crypto isakmp sa` shows QM_IDLE, phase 1 is up, so the answer is inconsistent with the evidence; ask again or diagnose yourself.
+
+      Try it: find the four parts in the strong prompt first, then look for what is missing in the other one.
+
+      {{visualization: prompt-parts}}
 
       ## IOS commands
 

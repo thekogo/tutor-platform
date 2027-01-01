@@ -1,0 +1,54 @@
+type: flow-simulator
+title: 'Try it: does the frame leave the host?'
+description: 'VM-WEB in VLAN 10 sends a frame to another VM on the same hypervisor host: VM-WEB2 in VLAN 10, VM-APP in VLAN 20 or VM-DB in VLAN 30. Choose
+  the destination and the allowed VLAN list of the trunk to the physical switch. Traffic in the same VLAN stays inside the virtual switch. Traffic to another
+  VLAN goes out to the router and comes back over the same trunk, so the trunk must allow both VLANs.'
+config:
+  inputs:
+  - {id: dest, kind: select, label: VM-WEB sends to, options: [VM-WEB2 (VLAN 10), VM-APP (VLAN 20), VM-DB (VLAN 30)], default: VM-APP (VLAN 20)}
+  - {id: allowed, kind: select, label: Trunk allows VLANs, options: ['10,20,30', '10,20', '20,30']}
+  rows:
+  - - {id: web, label: VM-WEB, note: VLAN 10}
+  - - {id: vsw, label: vSwitch}
+  - - {id: web2, label: VM-WEB2, note: same VLAN}
+    - {id: sw1, label: SW1, note: trunk port}
+  - - {id: r1, label: R1, note: routes}
+  - - {id: app, label: VM-APP, note: VLAN 20}
+    - {id: db, label: VM-DB, note: VLAN 30}
+  edges: [[web, vsw], [vsw, web2], [vsw, sw1], [sw1, r1], [r1, app], [r1, db]]
+  rules:
+  - {go: [vsw], steps: [The frame enters the port group for VLAN 10.]}
+  - when: {dest: VM-WEB2 (VLAN 10)}
+    go: [web2]
+    steps: ['The destination MAC address is on the same virtual switch, in the same VLAN.']
+    result: {status: Stays in the host, tone: ok, summary: 'The physical switch never sees this frame, and its allowed list does not matter.'}
+  - {go: [sw1], steps: ['The destination is in another subnet, so the frame goes to the gateway. The vSwitch tags it with VLAN 10.']}
+  - when: {allowed: '20,30'}
+    steps:
+    - {problem: true, text: VLAN 10 is not on the allowed list.}
+    result: {status: Dropped at SW1, tone: error, at: sw1, summary: 'VM-WEB cannot even reach its gateway. Add the VLAN: `switchport trunk allowed vlan
+        add 10`.'}
+  - {go: [r1], steps: [R1 routes the packet into the other VLAN and sends it back down to SW1.]}
+  - when: {dest: VM-DB (VLAN 30), allowed: '10,20'}
+    steps:
+    - {problem: true, text: 'SW1 must send it to the host tagged with VLAN 30, which is not allowed.'}
+    result: {status: Dropped at SW1, tone: error, at: sw1, summary: VM-DB has lost its way in and out. `show interfaces trunk` shows that 30 is missing.}
+  - when: {dest: VM-APP (VLAN 20)}
+    go: [app]
+    steps: ['It comes back over the same trunk with tag 20, and the vSwitch removes the tag.']
+    result: {status: Out and back, tone: ok, summary: 'Two VMs on one host, and still the packet crossed the physical network twice.'}
+  - when: {dest: VM-DB (VLAN 30)}
+    go: [db]
+    steps: ['It comes back over the same trunk with tag 30, and the vSwitch removes the tag.']
+    result: {status: Out and back, tone: ok, summary: 'Two VMs on one host, and still the packet crossed the physical network twice.'}
+cases:
+- {status: Out and back, reaches: app}
+- with: {dest: VM-WEB2 (VLAN 10), allowed: '20,30'}
+  status: Stays in the host
+  reaches: web2
+- with: {dest: VM-DB (VLAN 30), allowed: '10,20'}
+  status: Dropped at SW1
+  at: sw1
+- with: {allowed: '20,30'}
+  status: Dropped at SW1
+  at: sw1

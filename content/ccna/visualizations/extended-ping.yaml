@@ -1,0 +1,57 @@
+type: flow-simulator
+title: 'Try it: why does the source of a ping matter?'
+description: 'R1 pings the server 10.3.3.100 behind R2 and R3. Choose the source address (the default exit interface 10.1.12.1 or the LAN address 10.1.1.1)
+  and a fault: a missing return route on R3, a wrong route on R2, the server in the wrong VLAN, or none. The diagram follows the echo to the server and
+  the reply back, and shows what ping prints.'
+config:
+  inputs:
+  - {id: source, kind: select, label: Ping source, options: [10.1.12.1 (default), 10.1.1.1 (LAN)]}
+  - {id: fault, kind: select, label: Fault, options: [no LAN route on R3, wrong route on R2, SRV1 in VLAN 99, none]}
+  rows:
+  - - {id: r1, label: R1, note: sends 5 echoes}
+  - - {id: r2, label: R2}
+  - - {id: r3, label: R3}
+  - - {id: srv, label: SRV1, note: 10.3.3.100}
+  - - {id: back, label: R3 again, note: routes the reply}
+  - - {id: done, label: R1, note: gets the reply}
+  edges: [[r1, r2], [r2, r3], [r3, srv], [srv, back], [back, done]]
+  rules:
+  - {go: [r2], steps: ['R1 sends the echo from {{source}} to R2.']}
+  - when: {fault: wrong route on R2}
+    steps:
+    - {problem: true, text: 'R2 has `ip route 10.3.3.0 255.255.255.0 10.1.12.1`, so it sends the packet back to R1.'}
+    result:
+      status: No reply
+      tone: error
+      at: r2
+      summary: 'A routing loop: the packet bounces until its TTL is 0. `traceroute` shows 10.1.12.2 and 10.1.12.1 again and again.'
+  - {go: [r3], steps: [R2 has a route to 10.3.3.0/24 via R3.]}
+  - when: {fault: SRV1 in VLAN 99}
+    steps:
+    - {problem: true, text: 'R3 asks for the MAC address of 10.3.3.100, but the broadcast stays in VLAN 1.'}
+    result: {status: No reply, tone: error, at: r3, summary: '`show arp` on R3 says `Incomplete`. Routing is fine: look at `show vlan brief` on SW3.'}
+  - {go: [srv, back], steps: ['The echo reaches the server, and the server answers.']}
+  - when: {fault: no LAN route on R3, source: 10.1.1.1 (LAN)}
+    steps:
+    - {problem: true, text: 'R3 looks up 10.1.1.1: `% Network not in table`.'}
+    result: {status: '.....', tone: error, at: back, summary: 'The way there works, the way back does not. This is what hosts on the LAN experience.'}
+  - when: {fault: no LAN route on R3}
+    go: [done]
+    steps: ['R3 has a static route to 10.1.12.0/24, so the reply finds its way.']
+    result: {status: '!!!!!', tone: info, summary: 'It works, and hides the fault: R3 knows the link network but not the LAN. Now ping from the LAN address.'}
+  - go: [done]
+    steps: [R3 has a route to the source.]
+    result: {status: '!!!!!', tone: ok, summary: 'Both directions work from {{source}}.'}
+cases:
+- {status: '!!!!!', reaches: done}
+- with: {source: 10.1.1.1 (LAN)}
+  status: '.....'
+  at: back
+- with: {fault: wrong route on R2}
+  status: No reply
+  at: r2
+- with: {fault: SRV1 in VLAN 99, source: 10.1.1.1 (LAN)}
+  status: No reply
+  at: r3
+- with: {fault: none, source: 10.1.1.1 (LAN)}
+  status: '!!!!!'

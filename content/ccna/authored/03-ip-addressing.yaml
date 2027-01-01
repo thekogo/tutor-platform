@@ -41,6 +41,10 @@ lessons:
 
       Example: 172.16.45.200/20. Mask 255.255.240.0; interesting octet = 3rd; block = 256 − 240 = 16. Multiples of 16: ... 32, 48 ... 45 falls in 32. Network **172.16.32.0**, next network 172.16.48.0, broadcast **172.16.47.255**, hosts 172.16.32.1 – 172.16.47.254 (4,094 hosts: 12 host bits → 2^12 − 2).
 
+      Try it: move the address and the prefix, and watch the block that the address falls into.
+
+      {{visualization: subnet-block}}
+
       ### VLSM: allocating subnets of different sizes
 
       Variable Length Subnet Masking means each subnet gets the prefix that fits its needs. Allocate **largest first**, each block starting on a boundary of its own size, so nothing overlaps.
@@ -57,6 +61,10 @@ lessons:
       | Free | | | 10.10.0.232 – 10.10.0.255 |
 
       To pick a prefix: find the smallest h with 2^h − 2 ≥ hosts needed (remember the gateway counts as a host).
+
+      Try it: change how many hosts each LAN needs. The plan always places the largest block first.
+
+      {{visualization: vlsm-plan}}
 
       ### Public, private and special addresses
 
@@ -276,6 +284,10 @@ lessons:
       | **Stateful DHCPv6** | M=1 (A=0 usually) | DHCPv6 server | DHCPv6 server |
 
       The **default gateway is always learned from the RA** (the router's link-local address); DHCPv6 does not provide a gateway. Before using an address, the host runs **DAD** (an NS for its own address); if anything answers, the address is a duplicate.
+
+      Try it: change the flags in the Router Advertisement and see where PC1 gets its address, DNS server and gateway.
+
+      {{visualization: ipv6-host-address}}
 
       ### IOS essentials
 
@@ -500,6 +512,10 @@ lessons:
       ```
 
       VLAN 10 works because its SVI has a helper; VLAN 20's SVI has none, so Discovers die in VLAN 20. R1 already has a pool for 192.168.20.0/24. Fix: `interface vlan 20` → `ip helper-address 10.0.0.1`, then on a PC `ipconfig /renew` and on R1 `show ip dhcp binding`.
+
+      Try it: this is the example before the fix. Turn the helper on, then break the other parts one at a time.
+
+      {{visualization: dhcp-relay}}
 
       ## IOS commands
 
@@ -736,6 +752,10 @@ lessons:
       ```
 
       Layer by layer: associated with a good signal; valid DHCP address; gateway answers; a remote IP (the intranet server, 10.50.0.10) answers. Only DNS fails, and the resolver is **8.8.8.8**, a public server that knows nothing about the internal zone `corp.local`. Root cause: the DHCP pool hands out the wrong DNS server (or the client has a manual override). Fix the pool's `dns-server` to the internal DNS server, renew, and retry.
+
+      Try it: the same DNS fault in the network of the lab below. Choose another fault and follow the checklist until a check fails.
+
+      {{visualization: client-checklist}}
 
       ## IOS commands
 
