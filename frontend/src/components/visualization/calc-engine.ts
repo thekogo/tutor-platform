@@ -1,6 +1,6 @@
 /** What a Calculator shows for given inputs. Pure; shared by the component and the content checks. */
 import { evaluate, type Scope } from "./expr";
-import type { CalcConfig, CalcInput, CalcMessage, LineChart } from "./schema";
+import type { CalcConfig, CalcInput, CalcMessage, FigureChart, LineChart, Shape, Spot } from "./schema";
 
 const SAMPLES = 120;
 
@@ -58,6 +58,23 @@ export function samplesOf(chart: LineChart, scope: Scope): number[] {
   if (!(b > a)) return [];
   const n = chart.x.whole ? Math.min(Math.round(b - a), 1000) : SAMPLES;
   return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
+}
+
+export type Point = readonly [number, number];
+
+/** Where a point of the figure is now. */
+export function locate(chart: FigureChart, spot: Spot, scope: Scope): Point {
+  const at = typeof spot === "string" ? chart.points[spot] : spot;
+  return at ? [evaluate(at[0], scope), evaluate(at[1], scope)] : [NaN, NaN];
+}
+
+/** The points a shape is drawn from. */
+export function spotsOf(shape: Shape): Spot[] {
+  return shape.kind === "polygon" || shape.kind === "line" || shape.kind === "angle" ? shape.at : [shape.at];
+}
+
+export function isDrawn(shape: Shape, scope: Scope): boolean {
+  return shape.when === undefined || evaluate(shape.when, scope) === 1;
 }
 
 /** Round axis ticks covering [lo, hi]. */

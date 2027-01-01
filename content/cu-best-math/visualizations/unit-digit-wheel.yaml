@@ -1,0 +1,47 @@
+type: calculator
+title: 'ลองหมุนวงล้อ: หลักหน่วยของเลขยกกำลัง'
+description: หลักหน่วยของฐานยกกำลัง 1 ถึง 4 วางรอบวงกลม เลขชี้กำลังหารด้วย 4 บอกตำแหน่งที่หยุด
+config:
+  inputs:
+  - {id: b, kind: range, label: หลักหน่วยของฐาน, min: 2, max: 9, step: 1, default: 3}
+  - {id: n, kind: range, label: เลขชี้กำลัง, min: 1, max: 100, step: 1, default: 42}
+  values:
+  - {id: r, label: เศษของเลขชี้กำลังหาร 4, formula: 'mod(n, 4)'}
+  - {id: i, label: ใช้ตำแหน่งที่, formula: 'if(r == 0, 4, r)'}
+  - {id: u, label: หลักหน่วย, formula: 'mod(b ^ i, 10)'}
+  - {id: p1, formula: 'mod(b ^ 1, 10)'}
+  - {id: p2, formula: 'mod(b ^ 2, 10)'}
+  - {id: p3, formula: 'mod(b ^ 3, 10)'}
+  - {id: p4, formula: 'mod(b ^ 4, 10)'}
+  chart:
+    kind: figure
+    label: วงล้อของ {{b}} (หมุนตามเข็ม)
+    x: [-4, 4]
+    y: [-2.9, 2.9]
+    shapes:
+    - {kind: circle, at: ['0', '0'], r: '2', dashed: true}
+    - {kind: circle, at: ['0', '2'], r: '0.55', fill: true, tone: 2, when: i == 1}
+    - {kind: circle, at: ['2', '0'], r: '0.55', fill: true, tone: 2, when: i == 2}
+    - {kind: circle, at: ['0', '-2'], r: '0.55', fill: true, tone: 2, when: i == 3}
+    - {kind: circle, at: ['-2', '0'], r: '0.55', fill: true, tone: 2, when: i == 4}
+    - {kind: circle, at: ['0', '2'], r: '0.55', fill: true, tone: 1, when: i != 1}
+    - {kind: circle, at: ['2', '0'], r: '0.55', fill: true, tone: 1, when: i != 2}
+    - {kind: circle, at: ['0', '-2'], r: '0.55', fill: true, tone: 1, when: i != 3}
+    - {kind: circle, at: ['-2', '0'], r: '0.55', fill: true, tone: 1, when: i != 4}
+    - {kind: text, at: ['0', '2'], text: '{{p1}}', strong: true}
+    - {kind: text, at: ['2', '0'], text: '{{p2}}', strong: true}
+    - {kind: text, at: ['0', '-2'], text: '{{p3}}', strong: true}
+    - {kind: text, at: ['-2', '0'], text: '{{p4}}', strong: true}
+    - {kind: text, at: ['0', '1.1'], text: ที่ 1}
+    - {kind: text, at: ['1.1', '0'], text: ที่ 2}
+    - {kind: text, at: ['0', '-1.1'], text: ที่ 3}
+    - {kind: text, at: ['-1.1', '0'], text: ที่ 4}
+  messages:
+  - {when: r == 0, tone: info, text: 'หารลงตัว เศษ 0 ให้ใช้ตำแหน่งที่ 4 หลักหน่วยคือ {{u}}'}
+  - {tone: info, text: 'เศษ {{r}} หยุดที่ตำแหน่ง {{i}} หลักหน่วยคือ {{u}}'}
+cases:
+- values: {r: 2, u: 9}
+- with: {b: 2, n: 31}
+  values: {u: 8}
+- with: {n: 27}
+  values: {u: 7}

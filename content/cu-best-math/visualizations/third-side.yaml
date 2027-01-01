@@ -1,0 +1,40 @@
+type: calculator
+title: 'ลองต่อด้านที่สาม: ยาวได้แค่ไหน'
+description: ไม้สองท่อนยาว a และ b กับด้านที่สาม c ต่อเป็นสามเหลี่ยมได้เฉพาะเมื่อ c อยู่ระหว่างผลต่างและผลบวก
+config:
+  inputs:
+  - {id: a, kind: range, label: ด้าน a, min: 3, max: 9, step: 1, default: 7}
+  - {id: b, kind: range, label: ด้าน b, min: 2, max: 9, step: 1, default: 3}
+  - {id: c, kind: range, label: ด้าน c, min: 1, max: 18, step: 1, default: 9}
+  values:
+  - {id: lo, label: c ต้องมากกว่า, formula: abs(a - b)}
+  - {id: hi, label: c ต้องน้อยกว่า, formula: a + b}
+  - {id: p, label: เส้นรอบรูป, formula: 'if(c > lo and c < hi, a + b + c, 0 / 0)', digits: 0, none: ไม่เป็นสามเหลี่ยม}
+  - {id: px, formula: (c ^ 2 + a ^ 2 - b ^ 2) / (2 * c)}
+  - {id: py, formula: 'sqrt(max(0, a ^ 2 - px ^ 2))'}
+  chart:
+    kind: figure
+    label: ด้าน c อยู่ล่าง
+    x: [-9, 20]
+    y: [-1.5, 10]
+    shapes:
+    - {kind: line, at: [['0', '0'], [c, '0']], tone: 3}
+    - {kind: polygon, at: [['0', '0'], [c, '0'], [px, py]], when: c > lo and c < hi, tone: 1}
+    - {kind: line, at: [['0', '0'], [a, '0.9']], when: c >= hi, tone: 1}
+    - {kind: line, at: [[c, '0'], [c-b, '0.9']], when: c >= hi, tone: 2}
+    - {kind: line, at: [['0', '0'], ['if(a > b, a, -a)', '0.9']], when: c <= lo and c < hi, tone: 1}
+    - {kind: line, at: [[c, '0'], ['if(a > b, c + b, c - b)', '0.9']], when: c <= lo and c < hi, tone: 2}
+    - {kind: text, at: [c/2, '-0.9'], text: 'c = {{c}}'}
+  messages:
+  - {when: c >= hi, tone: error, text: 'c ยาวเกินไป สองด้านรวมกันได้ {{hi}} เอื้อมไม่ถึงกัน'}
+  - {when: c <= lo, tone: error, text: 'c สั้นเกินไป ต้องมากกว่า {{lo}}'}
+  - {tone: ok, text: 'เป็นสามเหลี่ยมได้ เส้นรอบรูป {{p}}'}
+cases:
+- values: {lo: 4, hi: 10, p: 19}
+  tone: ok
+- with: {c: 10}
+  values: {p: none}
+  tone: error
+- with: {c: 4}
+  values: {p: none}
+  tone: error

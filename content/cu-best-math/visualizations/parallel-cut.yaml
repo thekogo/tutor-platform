@@ -1,0 +1,42 @@
+type: calculator
+title: 'ลองเลื่อนเส้นขนาน: ด้าน k เท่า พื้นที่ k² เท่า'
+description: เส้น DE ขนานกับ BC แบ่งสามเหลี่ยม ABC เป็นสามเหลี่ยมเล็กที่คล้ายกัน เทียบความยาว DE กับพื้นที่
+config:
+  inputs:
+  - id: k
+    kind: select
+    label: AD ÷ AB
+    options:
+    - {label: 1/3, value: 0.3333333333333333}
+    - {label: 1/2, value: 0.5}
+    - {label: 3/5, value: 0.6}
+    - {label: 3/4, value: 0.75}
+    default: 0.3333333333333333
+  - {id: bc, kind: range, label: BC, min: 6, max: 24, step: 1, default: 15}
+  values:
+  - {id: de, label: DE, formula: k * bc, digits: 2}
+  - {id: ar, label: พื้นที่ ADE ÷ ABC, formula: k ^ 2, digits: 3}
+  - {id: ra, label: AD ÷ DB, formula: k / (1 - k), digits: 2}
+  chart:
+    kind: figure
+    label: DE ขนานกับ BC
+    x: [-1, 13]
+    y: [-1.3, 9.5]
+    points: {A: ['4', '8'], B: ['0', '0'], C: ['12', '0'], D: [4-4*k, 8-8*k], E: [4+8*k, 8-8*k]}
+    shapes:
+    - {kind: polygon, at: [A, B, C], fill: false}
+    - {kind: polygon, at: [A, D, E], tone: 1}
+    - {kind: line, at: [D, E], tone: 2}
+    - {kind: text, at: ['4', '8.8'], text: A, strong: true}
+    - {kind: text, at: ['-0.5', '-0.6'], text: B, strong: true}
+    - {kind: text, at: ['12.5', '-0.6'], text: C, strong: true}
+    - {kind: text, at: [3.4-4*k, 8-8*k], text: D, strong: true}
+    - {kind: text, at: [4.6+8*k, 8-8*k], text: E, strong: true}
+    - {kind: text, at: ['6', '-0.7'], text: '{{bc}}'}
+    - {kind: text, at: [4+2*k, 8-8*k-0.7], text: '{{de}}'}
+  messages:
+  - {tone: info, text: 'ด้านย่อเหลือ {{de}} จาก {{bc}} แต่พื้นที่เหลือเพียง {{ar}} ของรูปใหญ่ และ AD เทียบกับ DB ไม่ใช่ AD เทียบกับ AB'}
+cases:
+- values: {de: 5, ar: 0.111, ra: 0.5}
+- with: {k: 0.6}
+  values: {ra: 1.5, ar: 0.36}

@@ -1,0 +1,28 @@
+type: calculator
+title: 'ลองวัด: √a + √b ไม่เท่ากับ √(a + b)'
+description: สามเหลี่ยมมุมฉากด้านยาว √a และ √b มีด้านตรงข้ามมุมฉากยาว √(a + b) ซึ่งสั้นกว่าสองด้านประกอบรวมกัน
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: 1, max: 25, step: 1, default: 9}
+  - {id: b, kind: range, label: b, min: 1, max: 25, step: 1, default: 16}
+  values:
+  - {id: s, label: √a + √b, formula: sqrt(a) + sqrt(b), digits: 2}
+  - {id: h, label: √(a + b), formula: sqrt(a + b), digits: 2}
+  chart:
+    kind: figure
+    label: สามเหลี่ยมมุมฉาก
+    x: [-2, 8]
+    y: [-1, 6]
+    points: {O: ['0', '0'], A: [sqrt(b), '0'], B: ['0', sqrt(a)]}
+    shapes:
+    - {kind: polygon, at: [O, A, B], tone: 1}
+    - {kind: angle, at: [A, O, B]}
+    - {kind: text, at: [sqrt(b)/2, '-0.5'], text: '√{{b}}'}
+    - {kind: text, at: ['-0.9', sqrt(a)/2], text: '√{{a}}'}
+    - {kind: line, at: [A, B], tone: 2, label: '{{h}}'}
+  messages:
+  - {tone: info, text: 'เดินสองด้านประกอบได้ {{s}} แต่ทางลัดยาวแค่ {{h}} จึงรวมรากต่างกันตรง ๆ ไม่ได้ ต้องถอดให้ตัวใต้รากเหมือนกันก่อน'}
+cases:
+- values: {s: 7, h: 5}
+- with: {a: 4, b: 4}
+  values: {s: 4, h: 2.83}

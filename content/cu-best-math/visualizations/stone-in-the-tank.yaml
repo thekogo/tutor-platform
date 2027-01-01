@@ -1,0 +1,30 @@
+type: calculator
+title: 'ลองหย่อนหินลงถัง: น้ำสูงขึ้นเท่าไร'
+description: ถังฐาน 40 × 25 ซม. เมื่อหย่อนหินจนจมมิด ปริมาตรน้ำที่สูงขึ้นเท่ากับปริมาตรหิน
+config:
+  inputs:
+  - {id: v, kind: range, label: ปริมาตรหิน, min: 0, max: 8000, step: 500, default: 2000, unit: ' ลบ.ซม.'}
+  - {id: l, kind: range, label: ความยาวฐานถัง, min: 20, max: 60, step: 5, default: 40, unit: ' ซม.'}
+  values:
+  - {id: b, label: พื้นที่ฐาน, formula: l * 25, unit: ' ตร.ซม.'}
+  - {id: h, label: ระดับน้ำสูงขึ้น, formula: v / b, digits: 2, unit: ' ซม.'}
+  - {id: li, label: ปริมาตรหิน, formula: v / 1000, digits: 1, unit: ' ลิตร'}
+  chart:
+    kind: figure
+    label: มองจากด้านข้าง (น้ำเดิมสูง 15 ซม.)
+    x: [-5, 65]
+    y: [-3, 36]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], [l, '0'], [l, '15'], ['0', '15']], tone: 1}
+    - {kind: polygon, at: [['0', '15'], [l, '15'], [l, 15+h], ['0', 15+h]], tone: 2, when: h > 0}
+    - {kind: line, at: [['0', '33'], ['0', '0'], [l, '0'], [l, '33']]}
+    - {kind: circle, at: [l/2, '6'], r: 5 * (v / 8000) ^ (1/3), fill: true, tone: 3, when: v > 0}
+  messages:
+  - {when: v == 0, tone: info, text: ยังไม่มีหิน ระดับน้ำเท่าเดิม}
+  - {tone: ok, text: '{{v}} ÷ {{b}} = {{h}} ปริมาตรหินเท่ากับน้ำส่วนที่สูงขึ้น ไม่ว่าหินรูปร่างอย่างไร'}
+cases:
+- values: {b: 1000, h: 2, li: 2}
+  tone: ok
+- with: {l: 20}
+  values: {h: 4}
+  tone: ok

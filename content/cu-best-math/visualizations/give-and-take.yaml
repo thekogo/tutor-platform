@@ -1,0 +1,33 @@
+type: calculator
+title: 'ลองโอนเงิน: ผลรวมคงที่ อัตราส่วนเปลี่ยน'
+description: P กับ Q มีเงินรวม 2,400 บาท แบ่งตามอัตราส่วนเริ่มต้น แล้ว P ให้เงิน Q
+config:
+  inputs:
+  - {id: a, kind: range, label: ส่วนของ P, min: 5, max: 9, step: 1, default: 7}
+  - {id: b, kind: range, label: ส่วนของ Q, min: 1, max: 7, step: 1, default: 5}
+  - {id: t, kind: range, label: P ให้ Q, min: 0, max: 500, step: 20, default: 200, unit: ' บาท'}
+  values:
+  - {id: k, label: หนึ่งส่วน, formula: 2400 / (a + b), unit: ' บาท'}
+  - {id: p, label: P หลังให้, formula: a * k - t, unit: ' บาท'}
+  - {id: q, label: Q หลังรับ, formula: b * k + t, unit: ' บาท'}
+  - {id: su, label: รวม, formula: p + q, unit: ' บาท'}
+  - {id: r, label: P ÷ Q, formula: p / q, digits: 2}
+  chart:
+    kind: bar
+    label: เงินหลังโอน
+    unit: ' บาท'
+    bars:
+    - {label: P, to: p}
+    - {label: Q, to: q}
+    min: 0
+    max: 2400
+  messages:
+  - {when: abs(p - q) < 0.01, tone: ok, text: 'เท่ากันพอดี ผลรวมยังเป็น {{su}}'}
+  - {when: p > q, tone: info, text: 'P ยังมากกว่า Q ผลรวม {{su}} ไม่เปลี่ยน'}
+  - {tone: info, text: ให้เกินไปแล้ว Q มากกว่า P}
+cases:
+- values: {k: 200, p: 1200, q: 1200, su: 2400, r: 1}
+  tone: ok
+- with: {t: 0}
+  values: {p: 1400, q: 1000}
+  tone: info

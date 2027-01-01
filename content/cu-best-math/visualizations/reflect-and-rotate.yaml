@@ -1,0 +1,44 @@
+type: calculator
+title: 'ลองย้ายจุด: สะท้อนและหมุน'
+description: จุดหนึ่งบนระนาบและภาพของจุดหลังสะท้อนข้ามแกน ผ่านจุดกำเนิด ข้ามเส้นแนวนอน หรือหมุน 90 องศา
+config:
+  inputs:
+  - {id: px, kind: range, label: x, min: -5, max: 5, step: 1, default: 1}
+  - {id: py, kind: range, label: y, min: -4, max: 4, step: 1, default: 4}
+  - id: k
+    kind: select
+    label: ทำอะไร
+    options:
+    - {label: สะท้อนข้ามแกน x, value: 1}
+    - {label: สะท้อนข้ามแกน y, value: 2}
+    - {label: สะท้อนผ่านจุดกำเนิด, value: 3}
+    - {label: สะท้อนข้ามเส้น y = 2, value: 4}
+    - {label: หมุน 90° ทวนเข็ม, value: 5}
+    default: 4
+  values:
+  - {id: qx, label: x ใหม่, formula: 'if(k == 5, -py, if(k == 2 or k == 3, -px, px))'}
+  - {id: qy, label: y ใหม่, formula: 'if(k == 5, px, if(k == 1 or k == 3, -py, if(k == 4, 4 - py, py)))'}
+  chart:
+    kind: figure
+    label: จุดเดิมและภาพ
+    x: [-9, 9]
+    y: [-5.5, 8.5]
+    axes: true
+    shapes:
+    - {kind: line, at: [['-9', '2'], ['9', '2']], dashed: true, when: k == 4, tone: 3}
+    - {kind: line, at: [[px, py], [qx, qy]], dashed: true, arrow: true, when: (px != qx or py != qy) and k != 5}
+    - {kind: line, at: [[px, py], ['0', '0'], [qx, qy]], dashed: true, when: k == 5}
+    - {kind: dot, at: [px, py], label: '({{px}}, {{py}})', tone: 1}
+    - {kind: dot, at: [qx, qy], label: '({{qx}}, {{qy}})', tone: 2, side: ne, when: px != qx or py != qy}
+  messages:
+  - {when: px == qx and py == qy, tone: info, text: จุดอยู่บนเส้นสะท้อน (หรือจุดกำเนิด) จึงไม่ขยับ}
+  - {when: k == 5, tone: info, text: 'หมุน 90° ทวนเข็ม: สลับ x กับ y แล้วเปลี่ยนเครื่องหมายตัวแรก'}
+  - {when: k == 4, tone: info, text: 'ข้าม y = 2: x เท่าเดิม y ใหม่ = 2 × 2 − {{py}} = {{qy}}'}
+  - {when: k == 3, tone: info, text: สะท้อนผ่านจุดกำเนิด เปลี่ยนเครื่องหมายทั้งคู่}
+  - {tone: info, text: ข้ามแกนไหน พิกัดของแกนนั้นคงเดิม อีกตัวเปลี่ยนเครื่องหมาย}
+cases:
+- values: {qx: 1, qy: 0}
+- with: {px: 1, py: 0, k: 5}
+  values: {qx: 0, qy: 1}
+- with: {px: -5, py: 2, k: 3}
+  values: {qx: 5, qy: -2}

@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองเดินบนตาราง: ผ่านจุดนี้ได้กี่ทาง'
+description: เดินจาก (0, 0) ไป (4, 3) ได้เฉพาะขวาและขึ้น โดยต้องผ่านจุดที่เลือก จำนวนทางคือสองช่วงคูณกัน
+config:
+  inputs:
+  - {id: p, kind: range, label: 'จุดผ่าน: x', min: 0, max: 4, step: 1, default: 2}
+  - {id: q, kind: range, label: 'จุดผ่าน: y', min: 0, max: 3, step: 1, default: 2}
+  values:
+  - {id: w1, label: ช่วงแรก, formula: 'comb(p + q, p)', unit: ' ทาง'}
+  - {id: w2, label: ช่วงหลัง, formula: 'comb(7 - p - q, 4 - p)', unit: ' ทาง'}
+  - {id: w, label: ผ่านจุดนี้, formula: w1 * w2, unit: ' ทาง'}
+  - {id: all, label: ทั้งหมด, formula: 'comb(7, 3)', unit: ' ทาง'}
+  chart:
+    kind: figure
+    label: ตัวอย่างหนึ่งเส้นทาง
+    x: [-1.5, 5.5]
+    y: [-0.7, 3.7]
+    shapes:
+    - {kind: line, at: [['0', '0'], ['0', '3']], dashed: true}
+    - {kind: line, at: [['1', '0'], ['1', '3']], dashed: true}
+    - {kind: line, at: [['2', '0'], ['2', '3']], dashed: true}
+    - {kind: line, at: [['3', '0'], ['3', '3']], dashed: true}
+    - {kind: line, at: [['4', '0'], ['4', '3']], dashed: true}
+    - {kind: line, at: [['0', '0'], ['4', '0']], dashed: true}
+    - {kind: line, at: [['0', '1'], ['4', '1']], dashed: true}
+    - {kind: line, at: [['0', '2'], ['4', '2']], dashed: true}
+    - {kind: line, at: [['0', '3'], ['4', '3']], dashed: true}
+    - {kind: line, at: [['0', '0'], [p, '0'], [p, q]], tone: 1, when: p + q > 0}
+    - {kind: line, at: [[p, q], ['4', q], ['4', '3']], tone: 2, when: p + q < 7}
+    - {kind: dot, at: ['0', '0'], label: เริ่ม, side: w}
+    - {kind: dot, at: ['4', '3'], label: จบ, side: e}
+    - {kind: dot, at: [p, q], tone: 3}
+  messages:
+  - {when: w == all, tone: info, text: 'จุดเริ่มหรือจุดจบ ทุกเส้นทางผ่านอยู่แล้ว {{all}}'}
+  - {tone: info, text: '{{w1}} × {{w2}} = {{w}} จากทั้งหมด {{all}} ไม่ผ่านจุดนี้คือส่วนที่เหลือ'}
+cases:
+- values: {w1: 6, w2: 3, w: 18, all: 35}
+- with: {p: 0, q: 0}
+  values: {w: 35}

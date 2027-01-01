@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "../Markdown";
-import { code, loan, options, routing, subnets } from "./fixtures";
+import { code, loan, options, routing, subnets, passage } from "./fixtures";
 
 const flow = { ...routing, cases: undefined }; // dropped by JSON.stringify
 const fence = (source: string, language = "visualization") => `\`\`\`${language}\n${source}\n\`\`\``;
@@ -173,6 +173,31 @@ describe("Calculator", () => {
     await user.click(screen.getByLabelText("Sales doubles"));
     expect(chart.querySelector('[data-bar="Sales"]')).toHaveTextContent("80");
     expect(bar()).not.toBe(before);
+  });
+});
+
+describe("Annotated Passage", () => {
+  it("shows a part's role and note when it is tapped, then all of them", async () => {
+    const user = userEvent.setup();
+    show(passage);
+    const text = await screen.findByTestId("passage");
+    expect(text).not.toHaveTextContent("Reason");
+    await user.click(screen.getByRole("button", { name: /Rent went up/ }));
+    expect(text).toHaveTextContent("Reason");
+    expect(screen.getByTestId("passage-note")).toHaveTextContent("Comes first.");
+    expect(text).not.toHaveTextContent("Conclusion");
+    await user.click(screen.getByTestId("passage-all"));
+    expect(text).toHaveTextContent("Conclusion");
+  });
+
+  it("gives the verdict and the reason for a statement", async () => {
+    const user = userEvent.setup();
+    show(passage);
+    expect(await screen.findByText("The shop closed")).toBeInTheDocument();
+    expect(screen.queryByText(/Does not follow/)).toBeNull();
+    await user.click(screen.getByText("The shop closed"));
+    expect(screen.getByText(/Does not follow/)).toBeInTheDocument();
+    expect(screen.getByText(/It moved/)).toBeInTheDocument();
   });
 });
 

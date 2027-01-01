@@ -1,0 +1,44 @@
+type: calculator
+title: 'ลองหมุนเส้นตัด: แปดมุม แต่มีแค่สองขนาด'
+description: เส้นขนานสองเส้นกับเส้นตัด มุมสมนัยเท่ากัน และมุมที่อยู่บนเส้นตรงเดียวกันรวมได้ 180 องศา
+config:
+  inputs:
+  - {id: t, kind: range, label: มุมบนขวาของ P, min: 35, max: 145, step: 5, default: 105, unit: °}
+  values:
+  - {id: u, label: มุมบนซ้ายของ P, formula: 180 - t, unit: °}
+  - {id: xx, label: x จาก 5x − 20, formula: (t + 20) / 5, digits: 1}
+  - {id: chk, label: มุมบนขวาของ Q จาก 3x + 30, formula: 3 * xx + 30, digits: 1, unit: °}
+  chart:
+    kind: figure
+    label: ℓ₁ ขนานกับ ℓ₂
+    x: [-6, 6]
+    y: [-4, 4]
+    points:
+      P: [1.5*cos(t)/sin(t), '1.5']
+      Q: [-1.5*cos(t)/sin(t), '-1.5']
+      R1: ['5.5', '1.5']
+      R2: ['5.5', '-1.5']
+      L1: ['-5.5', '1.5']
+      L2: ['-5.5', '-1.5']
+      T: [3.5*cos(t)/sin(t), '3.5']
+      W: [-3.5*cos(t)/sin(t), '-3.5']
+    shapes:
+    - {kind: line, at: [L1, R1]}
+    - {kind: line, at: [L2, R2]}
+    - {kind: line, at: [W, T]}
+    - {kind: angle, at: [R1, P, T], tone: 1, label: '{{t}}'}
+    - {kind: angle, at: [T, P, L1], tone: 2, label: '{{u}}'}
+    - {kind: angle, at: [R2, Q, P], tone: 1, label: '{{t}}'}
+    - {kind: angle, at: [P, Q, L2], tone: 2, label: '{{u}}'}
+    - {kind: text, at: ['5', '2'], text: ℓ₁}
+    - {kind: text, at: ['5', '-1'], text: ℓ₂}
+  messages:
+  - {when: abs(chk - t) < 0.01, tone: ok, text: 'ตรงกับโจทย์ x = {{xx}} ทั้งสองมุมเป็น {{t}} มุมบนซ้ายจึงเป็น {{u}}'}
+  - {when: t == 90, tone: info, text: เส้นตัดตั้งฉาก ทุกมุมเท่ากัน}
+  - {tone: info, text: 'มุมสมนัยเท่ากันเสมอ แต่โจทย์กำหนดให้อีกมุมเป็น 3x + 30 ซึ่งตอนนี้ได้ {{chk}} จึงยังไม่ใช่คำตอบ'}
+cases:
+- values: {u: 75, xx: 25, chk: 105}
+  tone: ok
+- with: {t: 60}
+  values: {chk: 78}
+  tone: info

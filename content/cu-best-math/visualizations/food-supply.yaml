@@ -1,0 +1,29 @@
+type: calculator
+title: 'ลองแบ่งเสบียง: พื้นที่คือคน-วัน'
+description: เสบียงพอคน 200 คน 30 วัน คือ 6,000 คน-วัน วันแรก ๆ ใช้ไปส่วนหนึ่ง ที่เหลือแบ่งให้คนที่ยังอยู่
+config:
+  inputs:
+  - {id: d, kind: range, label: ผ่านไป, min: 0, max: 25, step: 1, default: 6, unit: ' วัน'}
+  - {id: m, kind: range, label: คนที่ออกไป, min: 0, max: 150, step: 10, default: 40, unit: ' คน'}
+  values:
+  - {id: left, label: เสบียงที่เหลือ, formula: 200 * (30 - d), unit: ' คน-วัน'}
+  - {id: p, label: คนที่เหลือ, formula: 200 - m, unit: ' คน'}
+  - {id: x2, label: พอใช้อีก, formula: left / p, digits: 1, unit: ' วัน'}
+  chart:
+    kind: figure
+    label: 'แนวนอน: วัน (เต็มความกว้าง 130 วัน) แนวตั้ง: คน'
+    x: [-4, 134]
+    y: [-6, 60]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], [d, '0'], [d, '50'], ['0', '50']], tone: 1, when: d > 0}
+    - {kind: polygon, at: [[d, '0'], ['30', '0'], ['30', '50'], [d, '50']], fill: false, dashed: true}
+    - {kind: polygon, at: [[d, '0'], [d + x2, '0'], [d + x2, p / 4], [d, p / 4]], tone: 2}
+    - {kind: text, at: [d / 2, '25'], text: ใช้แล้ว, when: d >= 18}
+    - {kind: text, at: [d + x2 / 2, p / 8], text: '{{x2}}', strong: true}
+  messages:
+  - {when: m == 0, tone: info, text: 'ไม่มีใครออก ใช้ได้อีก {{x2}} ตามเดิม'}
+  - {tone: info, text: 'พื้นที่ในกรอบประกับพื้นที่สีใหม่เท่ากัน {{left}} คนน้อยลงจึงกินได้นานขึ้นเป็น {{x2}}'}
+cases:
+- values: {left: 4800, p: 160, x2: 30}
+- with: {m: 0}
+  values: {x2: 24}

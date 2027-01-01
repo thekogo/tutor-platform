@@ -1,0 +1,27 @@
+type: calculator
+title: 'ลองตักออกแล้วเติมน้ำ: นมหมดเมื่อไร'
+description: ถังนม 25 ลิตร ตักออกแล้วเติมน้ำซ้ำหลายครั้ง เหลือนมเป็นเศษส่วนเดิมคูณซ้ำ ไม่ได้ลดเท่ากันทุกครั้ง
+config:
+  inputs:
+  - {id: q, kind: range, label: ตักครั้งละ, min: 1, max: 12, step: 1, default: 5, unit: ' ลิตร'}
+  - {id: n, kind: range, label: จำนวนครั้ง, min: 0, max: 10, step: 1, default: 2, unit: ' ครั้ง'}
+  values:
+  - {id: k, label: เหลือครั้งละ, formula: (25 - q) / 25 * 100, unit: '%'}
+  - {id: m, label: นมที่เหลือ, formula: 25 * (1 - q / 25) ^ n, digits: 2, unit: ' ลิตร'}
+  - {id: bad, label: ถ้าลบตรง ๆ, formula: 'max(0, 25 - q * n)', unit: ' ลิตร'}
+  chart:
+    kind: line
+    x: {label: จำนวนครั้ง, min: 0, max: 10, whole: true}
+    y: {label: นม, unit: ' ลิตร', min: 0, max: 25}
+    series:
+    - {label: นมที่เหลือจริง, formula: 25 * (1 - q / 25) ^ x}
+    - {label: ลบตรง ๆ, formula: 'max(0, 25 - q * x)'}
+    marks:
+    - {x: n, y: m, label: ตอนนี้}
+  messages:
+  - {when: n == 1, tone: info, text: ครั้งแรกสองแบบเท่ากัน เพราะยังตักได้นมล้วน}
+  - {tone: info, text: 'เหลือนม {{m}} ไม่ใช่ {{bad}} เพราะครั้งหลัง ๆ ตักได้นมปนน้ำ'}
+cases:
+- values: {k: 80, m: 16, bad: 15}
+- with: {n: 1}
+  values: {m: 20, bad: 20}

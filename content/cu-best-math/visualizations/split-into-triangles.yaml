@@ -1,0 +1,49 @@
+type: calculator
+title: 'ลองแบ่งรูป n เหลี่ยม: ทำไมเป็น (n − 2)'
+description: รูปหลายเหลี่ยมด้านเท่ามุมเท่า ลากเส้นทแยงมุมจากจุดยอดเดียวได้ n − 2 สามเหลี่ยม แต่ละรูปมีมุมรวม 180 องศา
+config:
+  inputs:
+  - {id: n, kind: range, label: จำนวนด้าน n, min: 3, max: 12, step: 1, default: 6}
+  values:
+  - {id: t, label: จำนวนสามเหลี่ยม, formula: n - 2}
+  - {id: s, label: ผลรวมมุมภายใน, formula: (n - 2) * 180, unit: °}
+  - {id: e, label: มุมภายนอก 360/n, formula: 360 / n, digits: 1, unit: °}
+  - {id: i, label: มุมภายในแต่ละมุม, formula: 180 - e, digits: 1, unit: °}
+  - {id: d, label: เส้นทแยงมุมทั้งหมด, formula: n * (n - 3) / 2}
+  chart:
+    kind: figure
+    label: รูป {{n}} เหลี่ยม
+    x: [-5, 5]
+    y: [-3.4, 3.4]
+    shapes:
+    - {kind: line, at: [[3*cos(360*0/n), 3*sin(360*0/n)], [3*cos(360*1/n), 3*sin(360*1/n)]], when: 0 < n}
+    - {kind: line, at: [[3*cos(360*1/n), 3*sin(360*1/n)], [3*cos(360*2/n), 3*sin(360*2/n)]], when: 1 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*1/n), 3*sin(360*1/n)]], when: 1 > 1 and 1 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*2/n), 3*sin(360*2/n)], [3*cos(360*3/n), 3*sin(360*3/n)]], when: 2 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*2/n), 3*sin(360*2/n)]], when: 2 > 1 and 2 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*3/n), 3*sin(360*3/n)], [3*cos(360*4/n), 3*sin(360*4/n)]], when: 3 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*3/n), 3*sin(360*3/n)]], when: 3 > 1 and 3 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*4/n), 3*sin(360*4/n)], [3*cos(360*5/n), 3*sin(360*5/n)]], when: 4 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*4/n), 3*sin(360*4/n)]], when: 4 > 1 and 4 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*5/n), 3*sin(360*5/n)], [3*cos(360*6/n), 3*sin(360*6/n)]], when: 5 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*5/n), 3*sin(360*5/n)]], when: 5 > 1 and 5 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*6/n), 3*sin(360*6/n)], [3*cos(360*7/n), 3*sin(360*7/n)]], when: 6 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*6/n), 3*sin(360*6/n)]], when: 6 > 1 and 6 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*7/n), 3*sin(360*7/n)], [3*cos(360*8/n), 3*sin(360*8/n)]], when: 7 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*7/n), 3*sin(360*7/n)]], when: 7 > 1 and 7 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*8/n), 3*sin(360*8/n)], [3*cos(360*9/n), 3*sin(360*9/n)]], when: 8 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*8/n), 3*sin(360*8/n)]], when: 8 > 1 and 8 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*9/n), 3*sin(360*9/n)], [3*cos(360*10/n), 3*sin(360*10/n)]], when: 9 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*9/n), 3*sin(360*9/n)]], when: 9 > 1 and 9 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*10/n), 3*sin(360*10/n)], [3*cos(360*11/n), 3*sin(360*11/n)]], when: 10 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*10/n), 3*sin(360*10/n)]], when: 10 > 1 and 10 < n - 1, dashed: true, tone: 2}
+    - {kind: line, at: [[3*cos(360*11/n), 3*sin(360*11/n)], [3*cos(360*12/n), 3*sin(360*12/n)]], when: 11 < n}
+    - {kind: line, at: [['3', '0'], [3*cos(360*11/n), 3*sin(360*11/n)]], when: 11 > 1 and 11 < n - 1, dashed: true, tone: 2}
+  messages:
+  - {when: abs(i - 5 * e) < 0.01, tone: ok, text: มุมภายในเป็น 5 เท่าของมุมภายนอกพอดี ตรงกับตัวอย่างที่ 2}
+  - {tone: info, text: '{{t}} สามเหลี่ยม × 180° = {{s}} ส่วนมุมภายนอกรวมกันเป็น 360° เสมอ'}
+cases:
+- values: {t: 4, s: 720, e: 60, i: 120, d: 9}
+- with: {n: 12}
+  values: {s: 1800, e: 30, i: 150}
+  tone: ok

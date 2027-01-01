@@ -1,0 +1,35 @@
+type: calculator
+title: 'ลองแปลงกราฟ: ยอดสะสมกับยอดรายเดือน'
+description: ยอดขายสี่เดือนแสดงแบบสะสมหรือรายเดือน ยอดรายเดือนคือผลต่างของแท่งสะสมที่ติดกัน
+config:
+  inputs:
+  - {id: m1, kind: range, label: ยอดขาย ม.ค., min: 0, max: 30, step: 1, default: 10}
+  - {id: m2, kind: range, label: ยอดขาย ก.พ., min: 0, max: 30, step: 1, default: 15}
+  - {id: m3, kind: range, label: ยอดขาย มี.ค., min: 0, max: 30, step: 1, default: 8}
+  - {id: m4, kind: range, label: ยอดขาย เม.ย., min: 0, max: 30, step: 1, default: 17}
+  - {id: cum, kind: toggle, label: แสดงแบบสะสม, default: true}
+  values:
+  - {id: c2, label: สะสมถึง ก.พ., formula: m1 + m2}
+  - {id: c3, label: สะสมถึง มี.ค., formula: c2 + m3}
+  - {id: c4, label: สะสมถึง เม.ย., formula: c3 + m4}
+  - {id: mn, label: เดือนที่น้อยที่สุดขายได้, formula: 'min(m1, m2, m3, m4)'}
+  chart:
+    kind: bar
+    label: ยอดขาย
+    bars:
+    - {label: ม.ค., from: '0', to: m1, highlight: cum == 0 and m1 == mn}
+    - {label: ก.พ., from: '0', to: 'if(cum, c2, m2)', highlight: cum == 0 and m2 == mn}
+    - {label: มี.ค., from: '0', to: 'if(cum, c3, m3)', highlight: cum == 0 and m3 == mn}
+    - {label: เม.ย., from: '0', to: 'if(cum, c4, m4)', highlight: cum == 0 and m4 == mn}
+    highlight: เดือนที่ขายน้อยที่สุด
+    min: 0
+    max: 120
+  messages:
+  - {when: cum, tone: info, text: 'แท่งสะสมไม่มีวันเตี้ยลง ต้องลบแท่งที่ติดกัน เช่น มี.ค. ขายได้ {{c3}} − {{c2}} แล้วค่อยเทียบ ปิดแบบสะสมเพื่อดูคำตอบ'}
+  - {tone: ok, text: แบบรายเดือนเทียบความสูงแท่งได้ตรง ๆ}
+cases:
+- values: {c2: 25, c3: 33, c4: 50, mn: 8}
+  tone: info
+- with: {cum: false}
+  values: {mn: 8}
+  tone: ok

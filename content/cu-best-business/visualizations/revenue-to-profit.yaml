@@ -1,0 +1,41 @@
+type: calculator
+title: ลองไล่จากรายได้ถึงกำไรสุทธิ
+description: รายได้ 80 ล้านบาท หักต้นทุนเป็นกำไรขั้นต้น แล้วหักค่าใช้จ่ายบริหาร ดอกเบี้ย และภาษีเป็นกำไรสุทธิ ค่าใช้จ่ายสามรายการหลังเป็นตัวเลขสมมติที่ปรับได้
+config:
+  inputs:
+  - {id: cost, kind: range, label: ต้นทุนห้องพักและอาหาร, min: 20, max: 80, step: 5, default: 50, unit: ' ล้านบาท'}
+  - {id: sga, kind: range, label: ค่าใช้จ่ายบริหาร, min: 0, max: 30, step: 1, default: 0, unit: ' ล้านบาท'}
+  - {id: intr, kind: range, label: ดอกเบี้ย, min: 0, max: 15, step: 1, default: 0, unit: ' ล้านบาท'}
+  - {id: tax, kind: range, label: ภาษี, min: 0, max: 30, step: 5, default: 0, unit: '%'}
+  values:
+  - {id: gp, label: กำไรขั้นต้น, formula: 80 - cost, digits: 1, unit: ' ล้านบาท'}
+  - {id: pbt, formula: gp - sga - intr}
+  - {id: tx, formula: 'max(0, pbt) * tax / 100', digits: 1}
+  - {id: np, label: กำไรสุทธิ, formula: pbt - tx, digits: 1, unit: ' ล้านบาท'}
+  chart:
+    kind: bar
+    label: จากรายได้ถึงกำไรสุทธิ
+    unit: ' ล้านบาท'
+    digits: 1
+    bars:
+    - {label: รายได้, from: '0', to: '80'}
+    - {label: ต้นทุน, from: '80', to: gp, highlight: '1'}
+    - {label: บริหาร, from: gp, to: gp - sga, highlight: '1'}
+    - {label: ดอกเบี้ย, from: gp - sga, to: pbt, highlight: '1'}
+    - {label: ภาษี, from: pbt, to: pbt - tx, highlight: '1'}
+    - {label: กำไรสุทธิ, from: '0', to: np}
+    highlight: รายการที่หักออก
+    min: -45
+    max: 80
+  messages:
+  - {when: gp > 0 and np < 0, tone: error, text: 'กำไรขั้นต้น {{gp}} แต่กำไรสุทธิติดลบ ขายมีกำไรไม่ได้แปลว่าทั้งกิจการกำไร'}
+  - {when: sga + intr + tax == 0, tone: info, text: 'ถ้ายังไม่รู้ค่าใช้จ่ายบริหาร ดอกเบี้ย และภาษี บอกได้แค่กำไรขั้นต้น {{gp}}'}
+  - {tone: ok, text: 'กำไรขั้นต้น {{gp}} หักค่าใช้จ่ายที่เหลือแล้วเป็นกำไรสุทธิ {{np}}'}
+cases:
+- values: {gp: 30}
+- with: {sga: 10, intr: 5, tax: 20}
+  values: {gp: 30, np: 12}
+  tone: ok
+- with: {sga: 25, intr: 10}
+  values: {np: -5}
+  tone: error

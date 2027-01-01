@@ -1,0 +1,42 @@
+type: calculator
+title: 'ลองดึงค่าสุดโต่ง: มัธยฐานไม่สะเทือน'
+description: ข้อมูล 5, 7, 9, 12, 15 และอีกหนึ่งค่าที่ปรับได้ มัธยฐานสนใจเฉพาะสองตัวกลาง ส่วนค่าเฉลี่ยสนใจทุกตัว
+config:
+  inputs:
+  - {id: v, kind: range, label: ค่าตัวที่ 6, min: 0, max: 60, step: 1, default: 20}
+  values:
+  - {id: mean, label: ค่าเฉลี่ย, formula: (48 + v) / 6, digits: 1}
+  - {id: lo, label: ตัวกลางตัวแรก, formula: 'if(v < 7, 7, min(v, 9))'}
+  - {id: hi, label: ตัวกลางตัวที่สอง, formula: 'if(v < 9, 9, min(v, 12))'}
+  - {id: med, label: มัธยฐาน, formula: (lo + hi) / 2, digits: 1}
+  chart:
+    kind: figure
+    label: ข้อมูลบนเส้นจำนวน
+    x: [-3, 63]
+    y: [-9, 11]
+    shapes:
+    - {kind: line, at: [['0', '0'], ['60', '0']]}
+    - {kind: dot, at: ['5', '0'], tone: 1}
+    - {kind: dot, at: ['7', '0'], tone: 1}
+    - {kind: dot, at: ['9', '0'], tone: 1}
+    - {kind: dot, at: ['12', '0'], tone: 1}
+    - {kind: dot, at: ['15', '0'], tone: 1}
+    - {kind: dot, at: [v, '0'], tone: 2}
+    - {kind: text, at: ['0', '-3'], text: '0'}
+    - {kind: text, at: ['60', '-3'], text: '60'}
+    - {kind: line, at: [[med, '0'], [med, '6']], tone: 3}
+    - {kind: text, at: [med, '8'], text: มัธยฐาน, strong: true}
+    - {kind: line, at: [[mean, '0'], [mean, '-5']], dashed: true}
+    - {kind: text, at: [mean, '-7'], text: ค่าเฉลี่ย, strong: true}
+  messages:
+  - {when: v > 30, tone: error, text: 'ค่าเฉลี่ยโดนดึงไปที่ {{mean}} แต่มัธยฐานยังเป็น {{med}}'}
+  - {tone: info, text: 'ตัวกลางคือ {{lo}} กับ {{hi}} มัธยฐาน {{med}} ค่าเฉลี่ย {{mean}}'}
+cases:
+- values: {med: 10.5, mean: 11.3}
+  tone: info
+- with: {v: 60}
+  values: {med: 10.5, mean: 18}
+  tone: error
+- with: {v: 5}
+  values: {med: 8}
+  tone: info

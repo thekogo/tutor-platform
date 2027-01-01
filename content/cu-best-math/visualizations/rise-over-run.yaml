@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองเลื่อนจุดกลาง: ความชันต้องเท่ากันทุกช่วง'
+description: จุด (2, 1) กับ (8, 13) ตรึงอยู่ เลื่อนจุด (5, a) แล้วเทียบความชันสองช่วง
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: 0, max: 14, step: 1, default: 4}
+  values:
+  - {id: m1, label: ความชันช่วงแรก, formula: (a - 1) / 3, digits: 2}
+  - {id: m2, label: ความชันช่วงหลัง, formula: (13 - a) / 3, digits: 2}
+  - {id: m, label: ความชันจากปลายถึงปลาย, formula: 12 / 6, digits: 2}
+  chart:
+    kind: figure
+    label: สามจุด
+    x: [-7, 17]
+    y: [-1, 15]
+    axes: true
+    shapes:
+    - {kind: line, at: [['2', '1'], ['8', '13']], dashed: true}
+    - {kind: line, at: [['2', '1'], ['5', a]], tone: 1}
+    - {kind: line, at: [['5', a], ['8', '13']], tone: 2}
+    - {kind: dot, at: ['2', '1'], label: '(2, 1)', side: s}
+    - {kind: dot, at: ['5', a], label: '(5, {{a}})', side: se}
+    - {kind: dot, at: ['8', '13'], label: '(8, 13)', side: e}
+  messages:
+  - {when: a == 7, tone: ok, text: 'ความชันทุกช่วงเท่ากับ {{m}} สามจุดอยู่บนเส้นเดียวกัน'}
+  - {tone: error, text: 'ช่วงแรก {{m1}} ช่วงหลัง {{m2}} ไม่เท่ากัน เส้นจึงหักที่จุดกลาง'}
+cases:
+- values: {m1: 1, m2: 3, m: 2}
+  tone: error
+- with: {a: 7}
+  values: {m1: 2, m2: 2}
+  tone: ok

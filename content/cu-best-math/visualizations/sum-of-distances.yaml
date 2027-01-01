@@ -1,0 +1,30 @@
+type: calculator
+title: ลองเดินหาจุดที่ระยะรวมสั้นที่สุด
+description: กราฟของ |x − a| + |x − b| ซึ่งคือระยะจาก x ไปยัง a รวมกับระยะไปยัง b
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: -5, max: 0, step: 1, default: -2}
+  - {id: b, kind: range, label: b, min: 1, max: 6, step: 1, default: 4}
+  - {id: p, kind: range, label: x, min: -8, max: 9, step: 1, default: 7}
+  values:
+  - {id: t, label: '|x − a| + |x − b|', formula: abs(p - a) + abs(p - b)}
+  - {id: m, label: ค่าน้อยที่สุด |a − b|, formula: abs(a - b)}
+  chart:
+    kind: line
+    x: {label: x, min: -8, max: 9}
+    y: {label: ระยะรวม, min: 0, max: 25}
+    series:
+    - {label: '|x − a| + |x − b|', formula: abs(x - a) + abs(x - b)}
+    marks:
+    - {x: p, y: t, label: x ตอนนี้}
+    - {x: a, label: a}
+    - {x: b, label: b}
+  messages:
+  - {when: t == m, tone: ok, text: 'x อยู่ระหว่าง a กับ b ระยะรวมต่ำสุดเท่ากับ {{m}} ไม่ว่าจะเลื่อนไปตรงไหนในช่วงนี้'}
+  - {tone: info, text: 'x อยู่นอกช่วง ระยะรวม {{t}} มากกว่าค่าต่ำสุด {{m}}'}
+cases:
+- values: {t: 12, m: 6}
+  tone: info
+- with: {p: 0}
+  values: {t: 6}
+  tone: ok

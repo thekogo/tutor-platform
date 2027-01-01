@@ -1,0 +1,26 @@
+type: calculator
+title: 'ลองเร่งความเร็ว: แปรผันตรงกับ v หรือ v²'
+description: ระยะเบรกแปรผันตรงกับกำลังสองของความเร็ว (40 กม./ชม. = 12 เมตร) เทียบกับถ้าแปรผันตรงกับความเร็วเฉย ๆ
+config:
+  inputs:
+  - {id: v, kind: range, label: ความเร็ว, min: 20, max: 120, step: 10, default: 60, unit: ' กม./ชม.'}
+  values:
+  - {id: k, label: ความเร็วเป็นกี่เท่าของ 40, formula: v / 40, digits: 2, unit: ' เท่า'}
+  - {id: d, label: ระยะเบรก, formula: 12 * k ^ 2, digits: 1, unit: ' ม.'}
+  - {id: l, label: ถ้าแปรผันตรงกับ v, formula: 12 * k, digits: 1, unit: ' ม.'}
+  chart:
+    kind: line
+    x: {label: ความเร็ว, unit: ' กม./ชม.', min: 0, max: 120}
+    y: {label: ระยะเบรก, unit: ' ม.', digits: 1, min: 0, max: 120}
+    series:
+    - {label: ตาม v², formula: 12 * (x / 40) ^ 2}
+    - {label: ตาม v, formula: 12 * x / 40}
+    marks:
+    - {x: v, y: d, label: ตอนนี้}
+  messages:
+  - {when: v == 40, tone: ok, text: ที่ 40 กม./ชม. สองแบบเท่ากัน เพราะใช้จุดนี้หาค่า k}
+  - {tone: info, text: 'ความเร็ว {{k}} แต่ระยะเบรกคูณด้วยกำลังสองของจำนวนเท่านั้น ได้ {{d}}'}
+cases:
+- values: {d: 27, l: 18}
+- with: {v: 80}
+  values: {d: 48, l: 24}

@@ -1,0 +1,31 @@
+type: calculator
+title: 'ลองตัดตัว V: |x − a| เทียบกับ k'
+description: กราฟ |x − a| เป็นรูปตัว V ส่วนที่อยู่ใต้เส้น k คือ x ที่ห่างจาก a ไม่เกิน k
+config:
+  inputs:
+  - {id: a, kind: range, label: a (จุดกลาง), min: -4, max: 4, step: 1, default: 3}
+  - {id: k, kind: range, label: k (ระยะ), min: -2, max: 6, step: 1, default: 4}
+  values:
+  - {id: lo, label: a − k, formula: 'if(k >= 0, a - k, 0 / 0)', digits: 0, none: ไม่มี}
+  - {id: hi, label: a + k, formula: 'if(k >= 0, a + k, 0 / 0)', digits: 0, none: ไม่มี}
+  chart:
+    kind: line
+    x: {label: x, min: -10, max: 10}
+    y: {label: '|x − a|', min: -4, max: 14}
+    series:
+    - {label: '|x − a|', formula: abs(x - a)}
+    marks:
+    - {x: lo, y: k, label: a − k}
+    - {x: hi, y: k, label: a + k}
+    references:
+    - {at: k, label: k =}
+  messages:
+  - {when: k < 0, tone: error, text: k ติดลบ ระยะทางไม่มีวันน้อยกว่า 0 จึงไม่มีคำตอบ}
+  - {when: k == 0, tone: info, text: k = 0 มีคำตอบเดียวของ = คือจุดกลาง}
+  - {tone: ok, text: '≤ k คือช่วงข้างใน {{lo}} ถึง {{hi}} ส่วน > k คือสองข้างนอก และ = k คือสองจุดปลาย'}
+cases:
+- values: {lo: -1, hi: 7}
+  tone: ok
+- with: {k: -1}
+  values: {lo: none}
+  tone: error

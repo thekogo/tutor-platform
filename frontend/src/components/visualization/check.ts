@@ -4,7 +4,7 @@
  * expected cases hold. Used by the content tests, not shipped to the browser.
  */
 import { defaults, outcomes, type Values } from "./flow-engine";
-import { calcDefaults, compute, pickMessage, samplesOf } from "./calc-engine";
+import { calcDefaults, compute, isDrawn, locate, pickMessage, samplesOf, spotsOf } from "./calc-engine";
 import { evaluate, parseFormula, type Scope } from "./expr";
 import {
   calcCaseSchema,
@@ -13,9 +13,11 @@ import {
   type CalcCase,
   type CalcConfig,
   type CalcInput,
+  type FigureChart,
   type FlowCase,
   type FlowConfig,
   type FlowInput,
+  type PassageConfig,
   type Scalar,
   type When,
 } from "./schema";
@@ -42,6 +44,7 @@ export function checkAuthored(raw: unknown): string[] {
     return errs.length > 0 ? errs : list.data.flatMap((c, i) => checkCalcCase(v.config, c, i));
   }
   if (cases !== undefined) return ["cases: only a flow-simulator or a calculator has expected cases"];
+  if (v.type === "annotated-passage") return checkPassages(v.config);
   const names =
     v.type === "annotated-code"
       ? [v.config.tabs.map((t) => t.label)]
@@ -212,13 +215,29 @@ function checkCalc(config: CalcConfig): string[] {
     known.add(v.id);
   }
   const { chart } = config;
-  for (const r of chart?.references ?? []) need(r.at, `reference "${r.label}"`);
+  for (const r of (chart?.kind !== "figure" && chart?.references) || []) need(r.at, `reference "${r.label}"`);
   if (chart?.kind === "line") {
     need(chart.x.min, "chart.x.min");
     need(chart.x.max, "chart.x.max");
     for (const s of chart.series) need(s.formula, `series "${s.label}"`, "x");
     for (const m of chart.marks ?? []) for (const f of [m.x, m.y]) need(f, `mark "${m.label}"`);
     for (const d of duplicates(chart.series.map((s) => s.label))) errs.push(`series "${d}" is used twice`);
+  } else if (chart?.kind === "figure") {
+    const spots = Object.entries(chart.points).map(([id, at]): [string, typeof at] => [`point "${id}"`, at]);
+    chart.shapes.forEach((s, i) => {
+      const where = `shapes.${i}`;
+      for (const at of spotsOf(s)) {
+        if (typeof at !== "string") spots.push([where, at]);
+        else if (!Object.hasOwn(chart.points, at)) errs.push(`${where}: unknown point "${at}"`);
+      }
+      need(s.when, where);
+      if (s.kind === "circle" || s.kind === "sector") need(s.r, where);
+      if (s.kind === "sector") for (const f of [s.from, s.to]) need(f, where);
+      const label = s.kind === "text" ? s.text : s.kind === "circle" ? "" : (s.label ?? "");
+      for (const [, id] of label.matchAll(/\{\{([^}]*)\}\}/g)) if (!known.has(id)) errs.push(`${where}: unknown name "${id}" in text`);
+    });
+    for (const [where, at] of spots) for (const f of at) need(f, where);
+    if (!(chart.x[1] > chart.x[0] && chart.y[1] > chart.y[0])) errs.push("chart: x and y are [low, high]");
   } else if (chart) {
     for (const b of chart.bars) for (const f of [b.from, b.to, b.highlight]) need(f, `bar "${b.label}"`);
     for (const d of duplicates(chart.bars.map((b) => b.label))) errs.push(`bar "${d}" is used twice`);
@@ -249,6 +268,8 @@ function checkCalc(config: CalcConfig): string[] {
       for (const s of chart.series) {
         if (xs.filter((x) => Number.isFinite(evaluate(s.formula, { ...scope, x }))).length < 2) report(`series "${s.label}" has no line`, inputs);
       }
+    } else if (chart?.kind === "figure") {
+      for (const p of figureProblems(chart, scope)) report(p, inputs);
     } else {
       for (const b of chart?.bars ?? []) {
         if (![b.to, b.from ?? "0"].every((f) => Number.isFinite(evaluate(f, scope)))) report(`bar "${b.label}" has no number`, inputs);
@@ -259,6 +280,44 @@ function checkCalc(config: CalcConfig): string[] {
     if (!shown.has(m)) found.set(`messages.${i}`, `messages.${i}: never shown`);
   });
   return [...found.values()];
+}
+
+/** Shapes without a position, and ones drawn outside the window (only lines may leave it). */
+function figureProblems(chart: FigureChart, scope: Scope): string[] {
+  const inside = (v: number, [lo, hi]: [number, number]) => v >= lo - 1e-6 && v <= hi + 1e-6;
+  return chart.shapes.flatMap((s, i) => {
+    if (!isDrawn(s, scope)) return [];
+    const r = s.kind === "circle" || s.kind === "sector" ? evaluate(s.r, scope) : 0;
+    const more = s.kind === "sector" ? [evaluate(s.from, scope), evaluate(s.to, scope)] : [];
+    const at = spotsOf(s).map((p) => locate(chart, p, scope));
+    if (![r, ...more, ...at.flat()].every(Number.isFinite) || r < 0) return [`shapes.${i} (${s.kind}) has no position`];
+    const reach = s.kind === "circle" ? r : 0;
+    const fits = at.every(([x, y]) => inside(x - reach, chart.x) && inside(x + reach, chart.x) && inside(y - reach, chart.y) && inside(y + reach, chart.y));
+    return fits || s.kind === "line" ? [] : [`shapes.${i} (${s.kind}) is outside the figure`];
+  });
+}
+
+// ── Annotated Passage ───────────────────────────────────────────────────
+
+function checkPassages(config: PassageConfig): string[] {
+  const roles = config.roles.map((r) => r.id);
+  const errs = [...duplicates(roles), ...duplicates(config.passages.map((p) => p.label))].map((n) => `"${n}" is used twice`);
+  const used = new Set<string>();
+  config.passages.forEach((p, i) => {
+    const where = `passages.${i}`;
+    const ids = p.parts.flatMap((x) => x.id ?? []);
+    for (const d of duplicates(ids)) errs.push(`${where}: part "${d}" is used twice`);
+    for (const x of p.parts) {
+      if (x.role === undefined) continue;
+      if (!roles.includes(x.role)) errs.push(`${where}: unknown role "${x.role}"`);
+      used.add(x.role);
+    }
+    if (p.parts.every((x) => x.role === undefined) && !p.statements) errs.push(`${where}: nothing to explore; give a part a role or add statements`);
+    for (const s of p.statements ?? []) for (const f of s.from ?? []) if (!ids.includes(f)) errs.push(`${where}: unknown part "${f}"`);
+    if (p.statements && !config.verdicts) errs.push("statements need `verdicts`");
+  });
+  for (const r of roles) if (!used.has(r)) errs.push(`role "${r}" is never used`);
+  return [...new Set(errs)];
 }
 
 function checkCalcCase(config: CalcConfig, c: CalcCase, i: number): string[] {

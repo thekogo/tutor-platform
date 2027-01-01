@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { checkAuthored } from "./check";
-import { code, loan, options, routing, subnets } from "./fixtures";
+import { code, loan, options, routing, subnets, passage } from "./fixtures";
 
 type Flow = typeof routing;
 
@@ -102,5 +102,52 @@ describe("checkAuthored on a calculator", () => {
     const c = structuredClone(subnets);
     delete (c.config.chart as { highlight?: string }).highlight;
     expect(checkAuthored(c).join("\n")).toContain("needs the chart's `highlight` label");
+  });
+});
+
+describe("checkAuthored on a figure", () => {
+  const figure = (shapes: object[], points: object = { A: ["0", "0"], B: ["size", "0"], C: ["0", "3"] }) => ({
+    type: "calculator",
+    title: "Triangle",
+    description: "A right triangle.",
+    config: {
+      inputs: [{ id: "size", kind: "range", label: "Size", min: 1, max: 4, step: 1, default: 4 }],
+      values: [{ id: "h", label: "Hypotenuse", formula: "sqrt(size^2 + 9)" }],
+      chart: { kind: "figure", label: "Triangle", x: [-1, 5], y: [-1, 4], points, shapes },
+      messages: [{ tone: "info", text: "{{h}}" }],
+    },
+    cases: [{ values: { h: 5 } }],
+  });
+
+  it("accepts named points, formulas and a line that leaves the window", () => {
+    const shapes = [
+      { kind: "polygon", at: ["A", "B", "C"] },
+      { kind: "angle", at: ["B", "A", "C"] },
+      { kind: "line", at: [["-20", "0"], ["20", "size"]] },
+      { kind: "text", at: ["1", "1"], text: "{{h}}", when: "size > 2" },
+    ];
+    expect(checkAuthored(figure(shapes))).toEqual([]);
+  });
+
+  it.each<[string, object[], string]>([
+    ["an unknown point", [{ kind: "polygon", at: ["A", "B", "D"] }], "D"],
+    ["an unknown name", [{ kind: "dot", at: ["width", "0"] }], 'unknown name "width"'],
+    ["a shape outside the window", [{ kind: "dot", at: ["size * 2", "0"] }], "is outside the figure"],
+    ["an unknown name in a label", [{ kind: "text", at: "A", text: "{{area}}" }], "area"],
+  ])("rejects %s", (_, shapes, want) => expect(checkAuthored(figure(shapes)).join("\n")).toContain(want));
+});
+
+describe("checkAuthored on an annotated passage", () => {
+  it("accepts the fixture", () => expect(checkAuthored(passage)).toEqual([]));
+
+  it.each<[string, (p: typeof passage) => unknown, string]>([
+    ["an unknown role", (p) => (p.config.passages[0].parts[0].role = "proof"), 'unknown role "proof"'],
+    ["a role that is never used", (p) => p.config.roles.push({ id: "extra", label: "Extra" }), 'role "extra" is never used'],
+    ["an unknown part", (p) => (p.config.passages[0].statements[0].from = ["z"]), 'unknown part "z"'],
+    ["statements without verdicts", (p) => delete (p.config as { verdicts?: object }).verdicts, "statements need `verdicts`"],
+  ])("rejects %s", (_, change, want) => {
+    const p = structuredClone(passage);
+    change(p);
+    expect(checkAuthored(p).join("\n")).toContain(want);
   });
 });

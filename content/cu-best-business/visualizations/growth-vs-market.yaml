@@ -1,0 +1,33 @@
+type: calculator
+title: 'ลองเทียบ: ยอดขายโต แต่ส่วนแบ่งโตไหม'
+description: ตลาด 5,000 ล้านบาท บริษัท ก มีส่วนแบ่ง 20% ปรับอัตราเติบโตของตลาดและของบริษัท แล้วดูส่วนแบ่งใหม่
+config:
+  inputs:
+  - {id: gm, kind: range, label: ตลาดโต, min: -40, max: 60, step: 5, default: 40, unit: '%'}
+  - {id: ga, kind: range, label: ยอดขาย ก โต, min: -40, max: 60, step: 5, default: 30, unit: '%'}
+  values:
+  - {id: a, label: ยอดขาย ก, formula: 1000 * (100 + ga) / 100, unit: ' ล้านบาท'}
+  - {id: m, label: ตลาด, formula: 5000 * (100 + gm) / 100, unit: ' ล้านบาท'}
+  - {id: sh, label: ส่วนแบ่งใหม่ (เดิม 20%), formula: a / m * 100, digits: 1, unit: '%'}
+  - {id: pp, label: เปลี่ยนไป, formula: sh - 20, digits: 1, unit: ' จุดเปอร์เซ็นต์'}
+  chart:
+    kind: bar
+    label: ส่วนแบ่งตลาด
+    unit: '%'
+    digits: 1
+    bars:
+    - {label: เดิม, to: '20'}
+    - {label: ใหม่, to: sh, highlight: sh < 19.99}
+    highlight: ส่วนแบ่งลดลง
+    min: 0
+    max: 55
+  messages:
+  - {when: ga > 0 and ga < gm, tone: error, text: 'ยอดขายโต {{ga}} แต่ส่วนแบ่งลดเหลือ {{sh}} เพราะโตช้ากว่าตลาด'}
+  - {when: ga < 0 and ga > gm, tone: info, text: 'ยอดขายลดลง แต่ส่วนแบ่งเพิ่มเป็น {{sh}} เพราะตลาดหดมากกว่า'}
+  - {when: ga == gm, tone: info, text: โตเท่ากับตลาด ส่วนแบ่งจึงคงที่}
+  - {tone: ok, text: 'ส่วนแบ่งใหม่ {{sh}} เปลี่ยน {{pp}} ไปทางเดียวกับยอดขาย'}
+cases:
+- values: {a: 1300, m: 7000, sh: 18.6}
+  tone: error
+- with: {gm: 30}
+  values: {sh: 20}

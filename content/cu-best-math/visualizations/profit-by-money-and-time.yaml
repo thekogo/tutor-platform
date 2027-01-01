@@ -1,0 +1,35 @@
+type: calculator
+title: 'ลองแบ่งกำไร: เงินมากกว่าแต่มาช้ากว่า'
+description: กำไรของหุ้นส่วนสองคนแบ่งตามเงินลงทุนคูณจำนวนเดือน A ลงทุนเต็มปี B เข้าร่วมทีหลัง
+config:
+  inputs:
+  - {id: a, kind: range, label: A ลงทุน, min: 20000, max: 100000, step: 10000, default: 60000, unit: ' บาท'}
+  - {id: b, kind: range, label: B ลงทุน, min: 20000, max: 100000, step: 10000, default: 80000, unit: ' บาท'}
+  - {id: m, kind: range, label: B เข้าร่วมหลังผ่านไป, min: 0, max: 11, step: 1, default: 3, unit: ' เดือน'}
+  - {id: p, kind: range, label: กำไรรวม, min: 12000, max: 96000, step: 2000, default: 52000, unit: ' บาท'}
+  values:
+  - {id: wa, label: 'A: เงิน × เดือน', formula: a * 12}
+  - {id: wb, label: 'B: เงิน × เดือน', formula: b * (12 - m)}
+  - {id: sa, label: A ได้, formula: p * wa / (wa + wb), unit: ' บาท'}
+  - {id: sb, label: B ได้, formula: p * wb / (wa + wb), unit: ' บาท'}
+  - {id: bad, label: ถ้าดูแต่เงินลงทุน B จะได้, formula: p * b / (a + b), unit: ' บาท'}
+  chart:
+    kind: bar
+    label: ส่วนแบ่งกำไร
+    unit: ' บาท'
+    bars:
+    - {label: A, to: sa}
+    - {label: B, to: sb}
+    - {label: B ถ้าไม่คิดเวลา, to: bad, highlight: '1'}
+    highlight: คิดผิด
+    min: 0
+    max: 96000
+  messages:
+  - {when: m == 0, tone: ok, text: B อยู่ครบปี แบ่งตามเงินลงทุนได้เลย}
+  - {tone: info, text: 'น้ำหนักคือเงิน × เวลา B ได้ {{sb}} ไม่ใช่ {{bad}}'}
+cases:
+- values: {wa: 720000, wb: 720000, sa: 26000, sb: 26000}
+  tone: info
+- with: {m: 0}
+  values: {sb: 29714, bad: 29714}
+  tone: ok

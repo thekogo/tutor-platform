@@ -1,0 +1,24 @@
+type: calculator
+title: 'ลองแรเงา: ร้อยละของร้อยละ'
+description: สี่เหลี่ยมใหญ่คือนักเรียนทั้งโรงเรียน ความกว้างคือสายวิทย์ ความสูงคือชายในสายวิทย์ พื้นที่มุมล่างซ้ายคือชายสายวิทย์ 270 คน
+config:
+  inputs:
+  - {id: s, kind: range, label: เรียนสายวิทย์, min: 10, max: 90, step: 5, default: 40, unit: '% ของโรงเรียน'}
+  - {id: b, kind: range, label: เป็นชาย, min: 10, max: 90, step: 5, default: 45, unit: '% ของสายวิทย์'}
+  values:
+  - {id: p, label: ชายสายวิทย์, formula: s * b / 100, digits: 2, unit: '% ของโรงเรียน'}
+  - {id: n, label: ทั้งโรงเรียน, formula: 270 * 100 / p, unit: ' คน'}
+  - {id: sc, label: สายวิทย์, formula: n * s / 100, unit: ' คน'}
+  chart:
+    kind: figure
+    label: นักเรียนทั้งโรงเรียน
+    x: [0, 10]
+    y: [0, 10]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], ['10', '0'], ['10', '10'], ['0', '10']], fill: false}
+    - {kind: polygon, at: [['0', '0'], [s/10, '0'], [s/10, '10'], ['0', '10']], tone: 1}
+    - {kind: polygon, at: [['0', '0'], [s/10, '0'], [s/10, b/10], ['0', b/10]], tone: 2, label: '270'}
+  messages:
+  - {tone: info, text: '{{s}} คูณ {{b}} ได้ {{p}} ฐานของ 270 คือทั้งโรงเรียน {{n}}'}
+cases:
+- values: {p: 18, n: 1500, sc: 600}
