@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { checkAuthored } from "./check";
-import { code, options, routing } from "./fixtures";
+import { code, loan, options, routing, subnets } from "./fixtures";
 
 type Flow = typeof routing;
 
@@ -12,7 +12,7 @@ function broken(change: (f: Flow) => void): string[] {
 }
 
 describe("checkAuthored", () => {
-  it.each([routing, code, options])("accepts the $type fixture", (fixture) => {
+  it.each([routing, code, options, loan, subnets])("accepts the $type fixture", (fixture) => {
     expect(checkAuthored(fixture)).toEqual([]);
   });
 
@@ -63,6 +63,44 @@ describe("checkAuthored", () => {
   });
 
   it.each([code, options])("reports cases on an $type", (fixture) => {
-    expect(checkAuthored({ ...fixture, cases: [] })).toEqual(["cases: only a flow-simulator has expected cases"]);
+    expect(checkAuthored({ ...fixture, cases: [] })).toEqual(["cases: only a flow-simulator or a calculator has expected cases"]);
+  });
+});
+
+type Loan = typeof loan;
+
+describe("checkAuthored on a calculator", () => {
+  const line = (c: Loan) => c.config.chart as Extract<Loan["config"]["chart"], { kind: "line" }>;
+
+  it.each<[string, (c: Loan) => void, string]>([
+    ["a syntax error", (c) => (c.config.values[0].formula = "rate / (100"), 'formula "rate / (100": ends too early'],
+    ["an unknown name", (c) => (c.config.values[0].formula = "rat / 100"), 'value "r": unknown name "rat"'],
+    ["a name used before it is defined", (c) => c.config.values.reverse(), 'unknown name "pay" (defined further down)'],
+    ["a name with a hyphen", (c) => (c.config.values[0].id = "a-b"), "use lowercase letters, digits and underscores"],
+    ["a reserved name", (c) => (c.config.values[0].id = "x"), "is a reserved name"],
+    ["a duplicate name", (c) => (c.config.values[0].id = "rate"), '"rate" is used twice'],
+    ["a value without a number", (c) => (c.config.inputs[0] = { id: "rate", kind: "range", label: "Rate", min: 0, max: 10, step: 1, default: 5 }), 'value "pay" has no number (set `none` if that is right) for {"rate":0'],
+    ["a default off the steps", (c) => (c.config.inputs[1] = { id: "years", kind: "range", label: "Years", min: 1, max: 9, step: 2, default: 4 }), 'input "years": default is not one of its values'],
+    ["an unknown name in the chart", (c) => (line(c).series[0].formula = "x * owed"), 'series "Still owed": unknown name "owed"'],
+    ["a series without numbers", (c) => (line(c).series[0].formula = "sqrt(-1 - x)"), 'series "Still owed" has no line'],
+    ["an unknown name in a message", (c) => (c.config.messages[1].text = "{{payment}}"), 'messages.1: unknown name "payment" in text'],
+    ["inputs without a message", (c) => c.config.messages.pop(), "no message for"],
+    ["a message that is never shown", (c) => (c.config.messages[0].when = "rate > 99"), "messages.0: never shown"],
+    ["no cases", (c) => (c.cases = []), "write at least one expected case"],
+    ["a case off the steps", (c) => (c.cases[0].with = { rate: 5.5 }), "rate cannot be 5.5"],
+    ["a wrong number", (c) => (c.cases[0].values.pay = 231), "expected pay 231, got 230.97"],
+    ["a wrong tone", (c) => (c.cases[0].tone = "error"), "expected tone error, got info"],
+    ["an unknown value in a case", (c) => (c.cases[0].values = { payment: 1 }), 'no value "payment"'],
+    ["a case that expects nothing", (c) => (c.cases[0].values = {}), "expects nothing"],
+  ])("rejects %s", (_, change, want) => {
+    const c = structuredClone(loan);
+    change(c);
+    expect(checkAuthored(c).join("\n")).toContain(want);
+  });
+
+  it("needs a legend for highlighted bars", () => {
+    const c = structuredClone(subnets);
+    delete (c.config.chart as { highlight?: string }).highlight;
+    expect(checkAuthored(c).join("\n")).toContain("needs the chart's `highlight` label");
   });
 });

@@ -21,7 +21,7 @@ Production loads run on the homelab: see [adding-a-course-to-production.md](addi
 ## Every file
 
 ```yaml
-type: flow-simulator        # or annotated-code, option-switcher
+type: flow-simulator        # or annotated-code, option-switcher, calculator
 title: "Try it: how a Gateway routes a request"
 description: >-             # what it shows, in words
   ...
@@ -86,6 +86,45 @@ Use `code: |2` with deeper indentation to keep leading spaces. Example: `content
 
 Two or more `options`; picking one swaps its `code`, `diagram` (nodes left to right; the same `group` shares a dashed box) and `points`.
 Use it to compare alternatives. Example: `content/cka/visualizations/gateway-class.yaml`.
+
+## `calculator`
+
+The Learner moves inputs and sees numbers, a chart and what they mean. Use it when the lesson is how one quantity depends on another.
+
+```yaml
+type: calculator
+title: "Try it: paying back a loan"
+description: A loan of 1,000 paid back in equal yearly amounts. Change the rate and the years.
+config:
+  inputs:
+    - {id: rate, kind: range, label: Interest rate, min: 1, max: 10, step: 1, default: 5, unit: "%"}
+    - {id: years, kind: select, label: Years, options: [{label: 5 years, value: 5}, {label: 10 years, value: 10}]}
+  values:
+    - {id: r, formula: rate / 100}                       # no label: a hidden step
+    - {id: pay, label: Each year, formula: 1000 * r / (1 - (1 + r)^-years), digits: 2, unit: " baht"}
+  chart:
+    kind: line
+    x: {label: Year, min: 0, max: years, whole: true}
+    y: {label: Still owed, unit: " baht"}
+    series: [{label: Still owed, formula: 1000 * (1 + r)^x - pay * ((1 + r)^x - 1) / r}]
+  messages:
+    - {when: pay > 200, tone: error, text: "{{pay}} a year is more than a fifth of the loan."}
+    - {tone: ok, text: "{{pay}} a year."}
+cases:
+  - {values: {pay: 230.97}, tone: error}
+  - {with: {years: 10}, values: {pay: 129.50}, tone: ok}
+```
+
+- `inputs`: `range`, `toggle` (1 when ticked, else 0) or `select` whose options have numeric values. Ids are lowercase with underscores; `x` is the chart's own.
+- `values`: computed in order; a formula may use the inputs and the values above it. `digits` rounds what is shown. `none` is the text shown when there is no number, e.g. a break-even that is never reached; without it that is an error.
+- **Formulas**: `+ - * / ^`, comparisons, `and`, `or`, `if(test, a, b)`, `min max abs sqrt exp ln floor ceil round mod normcdf`, `sum(i, from, to, term)`, and `root(r, from, to, f)` for where `f` crosses zero (an IRR). `0 / 0` means "no number". Quote a formula that contains a comma inside `{ }`.
+- `chart` is optional:
+  - `kind: line`: up to 3 `series` in terms of `x`; `marks` (`x` and `y`: a dot; `x` only: a dashed vertical line); `references` (dashed horizontal lines). Set `y.min` and `y.max` so that the scale stays still while the inputs move.
+  - `kind: bar`: horizontal `bars` with `to` and optionally `from` (a timeline, a range, a waterfall); `highlight` on a bar is a condition, and `highlight` on the chart is its legend.
+- `messages`: the first whose `when` holds is shown. Say what the numbers mean, not what they are. The last one usually has no `when`.
+- `cases` are required: `values` as shown (or `none`), and optionally the message's `tone`. Take the numbers from the Lesson's worked example or a textbook.
+
+The check tries the inputs one by one, their extremes and an even spread of combinations, and reports a value or bar without a number, a line that cannot be drawn and a message that is never shown.
 
 ## Adding a type
 

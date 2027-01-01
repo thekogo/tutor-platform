@@ -1,6 +1,6 @@
 /** Authored Visualizations for the tests, in a domain unlike the CKA content. */
 import type { z } from "zod";
-import type { flowCaseSchema, visualizationSchema } from "./schema";
+import type { calcCaseSchema, flowCaseSchema, visualizationSchema } from "./schema";
 
 type Authored<T extends string> = Extract<z.input<typeof visualizationSchema>, { type: T }>;
 
@@ -127,4 +127,77 @@ export const options: Authored<"option-switcher"> = {
       },
     ],
   },
+};
+
+/** A loan paid back in equal yearly amounts. */
+export const loan: Authored<"calculator"> & { cases: z.input<typeof calcCaseSchema>[] } = {
+  type: "calculator",
+  title: "Paying back a loan",
+  description: "A loan of 1,000 paid back in equal yearly amounts; change the interest rate and the years.",
+  config: {
+    inputs: [
+      { id: "rate", kind: "range", label: "Interest rate", min: 1, max: 10, step: 1, default: 5, unit: "%" },
+      { id: "years", kind: "select", label: "Years", options: [{ label: "5 years", value: 5 }, { label: "10 years", value: 10 }] },
+    ],
+    values: [
+      { id: "r", formula: "rate / 100" },
+      { id: "pay", label: "Each year", formula: "1000 * r / (1 - (1 + r)^-years)", digits: 2, unit: " baht" },
+      { id: "total", label: "In total", formula: "pay * years", unit: " baht" },
+      { id: "doubled", label: "Costs double at", formula: "if(total >= 2000, rate, 0 / 0)", none: "never", unit: "%" },
+    ],
+    chart: {
+      kind: "line",
+      x: { label: "Year", min: 0, max: "years", whole: true },
+      y: { label: "Amount", unit: " baht" },
+      series: [
+        { label: "Still owed", formula: "1000 * (1 + r)^x - pay * ((1 + r)^x - 1) / r" },
+        { label: "Paid so far", formula: "pay * x" },
+      ],
+      marks: [{ x: "years / 2", label: "Halfway" }],
+      references: [{ at: 1000, label: "Borrowed" }],
+    },
+    messages: [
+      { when: "total > 1500", tone: "error", text: "The interest is {{total}} less 1,000: more than half the loan." },
+      { tone: "info", text: "You pay {{pay}} every year at {{rate}}." },
+    ],
+  },
+  cases: [
+    { values: { pay: 230.97, total: 1155, doubled: "none" }, tone: "info" },
+    { with: { rate: 10, years: 10 }, values: { pay: 162.75, total: 1627 }, tone: "error" },
+  ],
+};
+
+/** Hosts asked for against what a subnet holds. */
+export const subnets: Authored<"calculator"> & { cases: z.input<typeof calcCaseSchema>[] } = {
+  type: "calculator",
+  title: "Does the subnet hold them?",
+  description: "Two departments share a prefix length; a department with more hosts than addresses is marked.",
+  config: {
+    inputs: [
+      { id: "prefix", kind: "range", label: "Prefix length", min: 24, max: 28, step: 1, default: 26 },
+      { id: "growth", kind: "toggle", label: "Sales doubles" },
+    ],
+    values: [
+      { id: "room", label: "Usable addresses", formula: "2^(32 - prefix) - 2" },
+      { id: "sales", label: "Sales", formula: "if(growth, 80, 40)" },
+    ],
+    chart: {
+      kind: "bar",
+      label: "Hosts",
+      bars: [
+        { label: "Sales", to: "sales", highlight: "sales > room" },
+        { label: "Support", to: 20, highlight: "20 > room" },
+      ],
+      highlight: "Does not fit",
+      references: [{ at: "room", label: "Usable" }],
+    },
+    messages: [
+      { when: "sales > room", tone: "error", text: "A /{{prefix}} has {{room}} addresses, sales needs {{sales}}." },
+      { tone: "ok", text: "Everyone fits." },
+    ],
+  },
+  cases: [
+    { values: { room: 62, sales: 40 }, tone: "ok" },
+    { with: { growth: true }, values: { sales: 80 }, tone: "error" },
+  ],
 };
