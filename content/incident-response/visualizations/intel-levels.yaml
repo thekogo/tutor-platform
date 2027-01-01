@@ -1,0 +1,48 @@
+type: option-switcher
+title: 'ลองส่งต่อ: เหตุเดียว ผู้รับสามระดับ'
+description: เหตุ Kerberoasting ที่โรงพยาบาลในตัวอย่าง เปรียบเทียบสิ่งที่ส่งให้ผู้บริหาร (strategic) หัวหน้าทีม IR (operational) และ analyst ของ SOC (tactical)
+  ในขั้น Disseminate ของ F3EAD
+config:
+  options:
+  - id: strategic
+    label: ผู้บริหาร
+    diagram:
+    - {label: ข้อมูลจากเหตุ, note: Exploit}
+    - {label: ความเสี่ยงระยะยาว, note: Analyze, highlight: true}
+    - {label: บอร์ด, note: Strategic}
+    code: 'สรุปหนึ่งหน้า: บัญชีของระบบงานใช้รหัสผ่านที่เดาได้
+
+      ความเสี่ยง: ถูกใช้เข้าถึงระบบอื่นต่อได้
+
+      ขออนุมัติ: โครงการจัดการบัญชีของระบบงาน'
+    points:
+    - {label: ใช้ตัดสินใจ, text: จะลงทุนเรื่องอะไร และรับความเสี่ยงได้แค่ไหน}
+    - {label: ส่งผิดระดับเมื่อ, text: ส่งรายการ hash และ IP ไปให้}
+  - id: operational
+    label: หัวหน้าทีม IR
+    diagram:
+    - {label: ข้อมูลจากเหตุ, note: Exploit}
+    - {label: แคมเปญและแผนของผู้โจมตี, note: Analyze, highlight: true}
+    - {label: หัวหน้า IR, note: Operational}
+    code: 'แคมเปญช่วงนี้: หลังเข้ามาได้มักทำ Kerberoasting (T1558.003)
+
+      ขั้นต่อไปที่คาด: ใช้ service account ไปเครื่องอื่น
+
+      ให้ตรวจ: บัญชีที่ถูกขอ ticket ทุกบัญชี'
+    points:
+    - {label: ใช้ตัดสินใจ, text: จะขยาย scope ไปทางไหน และตอบสนองอย่างไร}
+    - {label: ส่งผิดระดับเมื่อ, text: มีแต่ชื่อกลุ่มผู้โจมตี ไม่มีพฤติกรรมที่ตรวจได้}
+  - id: tactical
+    label: SOC analyst
+    diagram:
+    - {label: ข้อมูลจากเหตุ, note: Exploit}
+    - {label: สิ่งที่ตรวจจับได้, note: Analyze, highlight: true}
+    - {label: SOC, note: Tactical}
+    code: 'Event ID 4769 บน DC
+
+      Ticket Encryption Type = 0x17 (RC4)
+
+      เครื่องเดียวขอ ticket ให้หลาย service account ในเวลาสั้น'
+    points:
+    - {label: ใช้ตัดสินใจ, text: จะเขียน rule และ hunt อะไรในวันนี้}
+    - {label: ส่งผิดระดับเมื่อ, text: ส่งบทวิเคราะห์ภูมิรัฐศาสตร์ไปให้}

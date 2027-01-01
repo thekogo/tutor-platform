@@ -1,0 +1,37 @@
+type: annotated-passage
+title: 'ลองหา: process ไหนไม่ควรอยู่ตรงนี้'
+description: รายการ process จาก memory สองชุด แต่ละรายการบอก parent, path และเวลาเริ่ม ระบุว่าปกติหรือผิดปกติพร้อมเหตุผล และมีข้อสรุปให้ตัดสินว่าหลักฐานรองรับหรือไม่
+config:
+  roles:
+  - {id: n, label: ปกติ}
+  - {id: x, label: ผิดปกติ}
+  verdicts: {'yes': รองรับ, 'no': ไม่รองรับ}
+  passages:
+  - label: WS-ACC-07
+    parts:
+    - {id: a, text: 'services.exe ลูกของ wininit.exe เริ่ม 01:12', role: n, note: มีตัวเดียว parent ถูก และเริ่มตอน boot}
+    - {text: ' · '}
+    - {id: b, text: 'lsass.exe ลูกของ wininit.exe เริ่ม 01:12', role: n, note: ตัวจริง อยู่ใน session 0}
+    - {text: ' · '}
+    - {id: c, text: 'explorer.exe ที่หา parent ไม่เจอ เริ่ม 01:14', role: n, note: userinit.exe สร้างแล้วจบไป จึงเป็นเรื่องปกติ}
+    - {text: ' · '}
+    - {id: d, text: 'lsass.exe ลูกของ explorer.exe ใน Temp เริ่ม 09:41', role: x, note: 'ผิดทุกข้อ: มีตัวที่สอง parent ผิด path ผิด และเริ่มหลัง boot หลายชั่วโมง'}
+    question: สรุปได้ไหม
+    statements:
+    - {text: PID 7344 ไม่ใช่ lsass ของ Windows, verdict: 'yes', because: path อยู่ใน Temp ของผู้ใช้ และ parent เป็น explorer.exe, from: [d]}
+    - {text: explorer.exe น่าสงสัยเพราะไม่มี parent, verdict: 'no', because: parent จบไปแล้วตามปกติ, from: [c]}
+    - {text: PID 7344 ส่งข้อมูลออกนอกแล้ว, verdict: 'no', because: ต้องดู windows.netscan ก่อน และถึงเห็น connection ก็ยังไม่รู้ว่าส่งอะไร, from: [d]}
+  - label: อีกเครื่องหนึ่ง (ตัวอย่างเพิ่ม)
+    parts:
+    - {id: a, text: csrss.exe ที่ PPID ชี้ไป process ที่ไม่มีแล้ว, role: n, note: smss.exe ตัวลูกสร้างแล้วจบไป}
+    - {text: ' · '}
+    - {id: b, text: svchost.exe -k netsvcs ลูกของ services.exe ใน System32, role: n, note: 'ครบทั้ง parent, path และ -k'}
+    - {text: ' · '}
+    - {id: c, text: scvhost.exe ลูกของ services.exe, role: x, note: สะกดเพี้ยน แม้ parent จะถูก เพราะผู้โจมตีติดตั้งเป็น service ได้}
+    - {text: ' · '}
+    - {id: d, text: powershell.exe ลูกของ WINWORD.EXE, role: x, note: Word ปกติไม่เปิด PowerShell เข้ากับสมมติฐานเอกสารที่มี macro}
+    question: สรุปได้ไหม
+    statements:
+    - {text: parent เป็น services.exe จึงปลอดภัย, verdict: 'no', because: service ที่ผู้โจมตีติดตั้งก็มี parent เดียวกัน, from: [c]}
+    - {text: process ที่อยู่ใน psscan แต่ไม่อยู่ใน pslist คือ rootkit แน่นอน, verdict: 'no', because: อาจจบไปแล้ว ให้ดู ExitTime ก่อน}
+    - {text: ควรตรวจ powershell.exe ต่อด้วย cmdline และ netscan, verdict: 'yes', because: เริ่มจากตัวที่มีทั้ง parent ผิดปกติและอาจมี network, from: [d]}

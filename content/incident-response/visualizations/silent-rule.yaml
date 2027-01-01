@@ -1,0 +1,62 @@
+type: flow-simulator
+title: 'ลองทดสอบ: rule เงียบเพราะอะไร'
+description: เส้นทางของ rule Office เปิด PowerShell ตั้งแต่เครื่องปลายทางจนถึงคิว alert เลือกได้ว่า pipeline เสียตรงไหน และจำลองเทคนิคด้วย Atomic Red Team
+  หรือไม่ ผลบอกว่าแยกสาเหตุของความเงียบได้หรือไม่
+config:
+  inputs:
+  - id: fault
+    kind: select
+    label: สภาพจริง (ที่ทีมยังไม่รู้)
+    options: [ทุกอย่างทำงาน และไม่มีเหตุ, agent บนเครื่องหยุดทำงาน, parser เปลี่ยนชื่อ field ParentImage, ใส่ exclusion กว้าง ยกเว้นทั้ง host]
+  - {id: sim, kind: toggle, label: จำลองเทคนิคบนเครื่องทดสอบ}
+  rows:
+  - - {id: host, label: เครื่องปลายทาง, note: WINWORD เปิด PowerShell}
+  - - {id: log, label: Log, note: Sysmon 1 หรือ 4688}
+  - - {id: siem, label: SIEM, note: field ParentImage}
+  - - {id: rule, label: Sigma rule, note: selection และ exclusion}
+  - - {id: queue, label: คิว alert}
+  edges: [[host, log], [log, siem], [siem, rule], [rule, queue]]
+  rules:
+  - when: {sim: false}
+    steps:
+    - {problem: true, text: ไม่มีอะไรวิ่งผ่านเส้นทางนี้เลย ทั้งสี่สภาพจึงดูเหมือนกันหมดจากคิว}
+    result: {status: เงียบ และไม่รู้ว่าทำไม, tone: error, at: queue, summary: 'ความเงียบเข้ากับทั้งสองสมมติฐาน: ไม่มีเหตุ หรือ pipeline เสีย ลองเปิดการจำลอง'}
+  - {steps: [รันเทคนิคจำลองบนเครื่องทดสอบ]}
+  - when: {fault: agent บนเครื่องหยุดทำงาน}
+    steps:
+    - {problem: true, text: ไม่มี process_creation ส่งออกมา}
+    result:
+      status: 'พบจุดเสีย: agent'
+      tone: error
+      at: log
+      summary: ไม่มี log เข้ามา rule จึงไม่มีทาง fire แก้ agent แล้วทดสอบซ้ำ และดูว่าช่วงที่เงียบไปนั้นตาบอดมานานแค่ไหน
+  - {go: [log, siem], steps: [log เข้ามาถึง SIEM]}
+  - when: {fault: parser เปลี่ยนชื่อ field ParentImage}
+    steps:
+    - {problem: true, text: rule มองหา `ParentImage` แต่ field นี้ไม่มีแล้ว}
+    result: {status: 'พบจุดเสีย: parser', tone: error, at: siem, summary: จำนวน log ดูปกติ จึงหลอกได้ง่าย ต้องตรวจว่า field ที่ rule ใช้ยังอยู่}
+  - {go: [rule]}
+  - when: {fault: ใส่ exclusion กว้าง ยกเว้นทั้ง host}
+    steps:
+    - {problem: true, text: exclusion ตัดทั้ง host ออก}
+    result: {status: 'พบจุดเสีย: exclusion', tone: error, at: rule, summary: ควรยกเว้นแคบ ๆ ด้วย path หรือ signer ของสคริปต์ ไม่ใช่ทั้งเครื่อง}
+  - go: [queue]
+    steps: [alert เกิดขึ้นครบตั้งแต่ต้นจนจบ]
+    result: {status: rule ใช้งานได้, tone: ok, summary: 'ตอนนี้ความเงียบมีความหมาย: ไม่พบพฤติกรรมนี้ในเครื่องที่ส่ง log มา'}
+cases:
+- {status: เงียบ และไม่รู้ว่าทำไม, at: queue}
+- with: {fault: agent บนเครื่องหยุดทำงาน}
+  status: เงียบ และไม่รู้ว่าทำไม
+  at: queue
+- with: {sim: true}
+  status: rule ใช้งานได้
+  reaches: queue
+- with: {sim: true, fault: agent บนเครื่องหยุดทำงาน}
+  status: 'พบจุดเสีย: agent'
+  at: log
+- with: {sim: true, fault: parser เปลี่ยนชื่อ field ParentImage}
+  status: 'พบจุดเสีย: parser'
+  at: siem
+- with: {sim: true, fault: ใส่ exclusion กว้าง ยกเว้นทั้ง host}
+  status: 'พบจุดเสีย: exclusion'
+  at: rule

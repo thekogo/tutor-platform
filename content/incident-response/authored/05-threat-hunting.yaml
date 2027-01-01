@@ -49,6 +49,10 @@ lessons:
       3. **Execute**: รัน query พบว่า server หลายเครื่องไม่ได้เปิด audit "Other Object Access Events" จึงย้อนกลับไป refine scope ให้เหลือเครื่องที่มี log
       4. **Finalize**: บันทึกว่าไม่พบ task ปลอมบนเครื่องที่มีข้อมูล ส่วนเครื่องที่ไม่มี log ยังสรุปไม่ได้ จากนั้น handover ข้อเสนอเปิด audit ให้ทีม monitoring และส่ง TTP ให้ทีม TI
 
+      ลองเปิดความสามารถทีละข้อจากบนลงล่าง แล้วดูว่าทีมไปติดอยู่ที่ระดับไหน
+
+      {{visualization: hunting-maturity}}
+
       ## สมมติฐานและการตรวจสอบ
 
       TaHiTI แยกผลของการ validate hypothesis ไว้สามแบบ คือ **proven** (พบกิจกรรมอันตรายและเริ่ม incident response) **disproven** (ไม่พบ) และ **inconclusive** (ให้วนกลับไป define/refine) ถ้าไม่มีข้อมูลที่จำเป็นเลย hunt นั้นถือว่า *failed* แต่ยังให้บทเรียนได้ HMM ช่วยประเมินว่า hypothesis แบบไหนที่ทีมทดสอบได้จริง ทีม HM1 ทดสอบได้แค่ "IOC นี้เคยปรากฏไหม" ส่วนทีม HM3 ทดสอบ hypothesis เชิงพฤติกรรมได้ จุดบอดที่ต้องจำคือการที่ hunt ไม่พบอะไรมีความหมายเฉพาะใน scope, ช่วงเวลา และ data source ที่ค้นจริงเท่านั้น
@@ -108,6 +112,10 @@ lessons:
       | Evidence | DNS log ของ resolver ภายใน: query ยาวผิดปกติ entropy สูง และ subdomain ไม่ซ้ำกันจำนวนมากไปยัง parent domain เดียว |
 
       ช่วง Execute ทีมรวบ query ตาม parent domain แล้วนับ subdomain ที่ไม่ซ้ำ พบ `cdn-sync.example.net` จากเครื่อง 10.20.4.17 เพียงเครื่องเดียว ซึ่งเป็น critical finding ทีมจึง escalate ให้ IR ทันทีตามขั้น "Escalate critical findings" ไม่รอปิด hunt ใน phase Act ทีมเก็บ query และข้อมูลไว้ เขียน findings สร้าง detection เรื่องจำนวน subdomain ที่ไม่ซ้ำต่อ parent domain และนำ topic กลับเข้า backlog เพื่อ hunt ซ้ำเมื่อเพิ่ม log ของ DNS over HTTPS ได้แล้ว
+
+      ลองเปลี่ยนคำถามตั้งต้นเพื่อดูว่าควร hunt แบบไหน แล้วลองพบการบุกรุกจริงระหว่างทาง
+
+      {{visualization: choose-a-hunt}}
 
       ## สมมติฐานและการตรวจสอบ
 
@@ -181,6 +189,10 @@ lessons:
       ```
 
       ช่วงห่างอยู่ราว 55-64 วินาที (beacon ราวหนึ่งนาทีที่มี jitter) และขนาดข้อมูลแทบคงที่ ทั้งสองข้อมูลชี้ไปทางเดียวกัน ขั้นถัดไปคือผูก connection เข้ากับ process ด้วย Sysmon Event ID 3 ของเครื่องนั้น
+
+      ลองเพิ่ม jitter แล้วดูว่าการค้นหา interval ที่เท่ากันพอดีพลาดไปกี่ครั้ง ขณะที่ช่วงห่างยังเกาะกลุ่มอยู่
+
+      {{visualization: beacon-jitter}}
 
       ## สมมติฐานและการตรวจสอบ
 
@@ -259,6 +271,10 @@ lessons:
       > **Actions**: ขอเปิด audit บนทุก DC, สร้าง detection สำหรับ 4769 แบบ RC4 ไปยังบัญชีที่มี SPN, นำ topic กลับเข้า backlog
 
       รายงานนี้ไม่ได้เขียนว่า "ไม่มี Kerberoasting ในองค์กร" เพราะข้อมูลไม่รองรับข้อสรุปนั้น
+
+      rule เงียบไปนาน ลองเลือกสาเหตุ แล้วเปิดและปิดการจำลองเทคนิคดูว่าแยกสาเหตุได้เมื่อไร
+
+      {{visualization: silent-rule}}
 
       ## สมมติฐานและการตรวจสอบ
 

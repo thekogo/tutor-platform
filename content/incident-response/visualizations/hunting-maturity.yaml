@@ -1,0 +1,53 @@
+type: flow-simulator
+title: 'ลองไต่ระดับ: ทีมนี้อยู่ HMM ไหน'
+description: Hunting Maturity Model ห้าระดับ เลือกได้ว่าทีมเก็บข้อมูลเข้าศูนย์กลาง ใช้ procedure ที่เผยแพร่ สร้าง procedure เอง และเปลี่ยน hunt เป็น detection
+  อัตโนมัติหรือไม่ รวมถึงซื้อเครื่องมือ ML หรือไม่ ผลคือระดับ HM0 ถึง HM4
+config:
+  inputs:
+  - {id: collect, kind: toggle, label: เก็บข้อมูลเข้าศูนย์กลางเป็นประจำ และค้น IOC ย้อนหลังได้, default: true}
+  - {id: follow, kind: toggle, label: ใช้ hunting procedure ที่ผู้อื่นเผยแพร่อย่างสม่ำเสมอ}
+  - {id: create, kind: toggle, label: สร้าง procedure ใหม่เองได้}
+  - {id: auto, kind: toggle, label: เปลี่ยน hunt ที่สำเร็จเป็น detection อัตโนมัติ}
+  - {id: ml, kind: toggle, label: ซื้อเครื่องมือ ML ราคาแพง}
+  rows:
+  - - {id: h0, label: HM0 Initial, note: รอ alert}
+  - - {id: h1, label: HM1 Minimal, note: ค้น IOC ย้อนหลัง}
+  - - {id: h2, label: HM2 Procedural, note: ทำตาม procedure}
+  - - {id: h3, label: HM3 Innovative, note: สร้าง procedure เอง}
+  - - {id: h4, label: HM4 Leading, note: hunt กลายเป็น detection}
+  edges: [[h0, h1], [h1, h2], [h2, h3], [h3, h4]]
+  rules:
+  - when: {ml: true}
+    steps: [เครื่องมือ ML ไม่ได้เลื่อนระดับให้ HMM วัดจากสิ่งที่ทีมทำได้]
+  - when: {collect: false}
+    steps:
+    - {problem: true, text: ไม่มีข้อมูลให้ค้น}
+    result: {status: HM0, tone: error, at: h0, summary: ยังไม่ถือว่า hunt ได้ การไล่ปิด alert ใน SIEM ไม่ใช่ hunting}
+  - {go: [h1], steps: [มีข้อมูลให้ค้นแล้ว]}
+  - when: {follow: false}
+    result: {status: HM1, tone: info, summary: ระดับแรกที่เกิด hunting แต่ตอบได้แค่คำถามว่า IOC นี้เคยปรากฏไหม}
+  - {go: [h2], steps: [ทำตาม procedure อย่างสม่ำเสมอ ส่วนใหญ่เป็น least-frequency analysis]}
+  - when: {create: false}
+    result: {status: HM2, tone: info, summary: ระดับที่พบมากที่สุดในองค์กรที่มีโปรแกรม hunting ต้องเก็บข้อมูลปริมาณมาก}
+  - {go: [h3], steps: [ทดสอบสมมติฐานเชิงพฤติกรรมของตัวเองได้]}
+  - when: {auto: false}
+    steps:
+    - {problem: true, text: จำนวน hunt ที่ต้องรันเพิ่มเร็วกว่าจำนวนคน}
+    result: {status: HM3, tone: info, summary: เก่งแล้วแต่ขยายไม่ทัน ต้องเปลี่ยน hunt ที่สำเร็จเป็น detection}
+  - go: [h4]
+    steps: [hunt ที่สำเร็จรันเองอัตโนมัติ]
+    result: {status: HM4, tone: ok, summary: นักวิเคราะห์มีเวลาสร้าง hunt ใหม่ automation ตรงนี้เก็บผลของ hunt ต่างจาก HM0 ที่นั่งรอ alert}
+cases:
+- {status: HM1, reaches: h1}
+- with: {collect: false, ml: true}
+  status: HM0
+  at: h0
+- with: {follow: true}
+  status: HM2
+  reaches: h2
+- with: {follow: true, create: true}
+  status: HM3
+  reaches: h3
+- with: {follow: true, create: true, auto: true}
+  status: HM4
+  reaches: h4

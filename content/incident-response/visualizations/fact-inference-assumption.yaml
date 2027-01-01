@@ -1,0 +1,32 @@
+type: annotated-passage
+title: 'ลองแยก: fact, inference หรือ assumption'
+description: บันทึกของผู้สืบสวนเรื่อง FIN-WS07 แต่ละส่วนระบุว่าเป็น fact, inference หรือ assumption พร้อมข้อความให้ตัดสินว่าเขียนลงรายงานเป็น fact ได้หรือไม่
+config:
+  roles:
+  - {id: f, label: Fact}
+  - {id: i, label: Inference}
+  - {id: a, label: Assumption}
+  verdicts: {'yes': ได้, 'no': ไม่ได้}
+  passages:
+  - label: บันทึกของ FIN-WS07
+    parts:
+    - {id: a, text: EDR บันทึกว่า winword.exe เป็น parent ของ rundll32.exe, role: f, note: เห็นตรง ๆ ในบรรทัด parent ของ alert}
+    - {text: ' และ '}
+    - {id: b, text: rundll32 โหลด upd.dll จากโฟลเดอร์ Temp ของ nida, role: f, note: อยู่ใน cmdline}
+    - {text: ' ดังนั้น '}
+    - {id: c, text: เอกสาร Word น่าจะเป็นตัวเริ่ม, role: i, note: อนุมานจากความสัมพันธ์ parent และ child ยังต้องหาอีเมลหรือไฟล์เอกสาร}
+    - {text: ' '}
+    - {id: d, text: และ DLL น่าจะเป็น loader, role: i, note: อนุมานจากตำแหน่งไฟล์และการต่อเน็ต ต้องวิเคราะห์ไฟล์}
+    - {text: ' ทั้งนี้ '}
+    - {id: e, text: 'เวลา 02:14 ที่เห็นเป็น UTC', role: a, note: ยังไม่ได้ตรวจการตั้งค่าของ EDR ถ้าผิด timeline จะเลื่อนทั้งเส้น}
+    - {text: ' '}
+    - {id: f, text: nida เปิดเอกสารเอง, role: a, note: รู้แค่ว่าทำงานในบัญชีของ nida}
+    - {text: ' และ'}
+    - {id: g, text: ไม่มีเครื่องอื่นได้รับเอกสารนี้, role: a, note: ยังไม่ได้ค้น mail log หรือ sweep hash}
+    question: เขียนลงรายงานเป็น fact ได้ไหม
+    statements:
+    - {text: 'มีการเชื่อมต่อไป 198.51.100.40:443 จาก rundll32.exe', verdict: 'yes', because: อยู่ในบรรทัด network ของ alert โดยตรง}
+    - {text: ผู้โจมตีขโมยรหัสผ่านของ nida แล้ว, verdict: 'no', because: ไม่มีหลักฐานเรื่องรหัสผ่านเลย}
+    - {text: เหตุจำกัดอยู่ที่ FIN-WS07 เครื่องเดียว, verdict: 'no', because: เป็น assumption ที่ยังไม่ได้ทดสอบ ต้อง sweep hash ของ upd.dll ก่อน, from: [
+        g]}
+    - {text: ไม่พบอีเมลใน mail log จึงไม่ได้มาทางอีเมล, verdict: 'no', because: ต้องตรวจก่อนว่า log ย้อนถึงวันนั้นไหม และเอกสารอาจมาทาง USB หรือเว็บเมลส่วนตัว}

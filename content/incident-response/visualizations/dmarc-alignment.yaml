@@ -1,0 +1,86 @@
+type: flow-simulator
+title: 'ลองตรวจ: ทำไม SPF ผ่านแต่ DMARC ไม่ผ่าน'
+description: อีเมลที่ From เป็น example.com เลือกโดเมนที่ผ่าน SPF โดเมนที่ผ่าน DKIM นโยบาย DMARC ของ example.com และกล่องจดหมายจริงถูกยึดหรือไม่ ผลคือ DMARC
+  ผ่านหรือไม่ผ่าน และปลายทางควรทำอย่างไร
+config:
+  inputs:
+  - {id: spf, kind: select, label: SPF ผ่านสำหรับ, options: [example.net, example.com, ไม่ผ่าน หรือไม่มี]}
+  - {id: dkim, kind: select, label: DKIM ผ่านสำหรับ, options: [example.net, example.com, ไม่ผ่าน หรือไม่มี]}
+  - {id: policy, kind: select, label: นโยบายของ example.com, options: [p=quarantine, p=none, p=reject]}
+  - {id: taken, kind: toggle, label: กล่องจดหมายจริงของ example.com ถูกยึด}
+  rows:
+  - - {id: mail, label: อีเมลเข้า, note: 'From: example.com'}
+  - - {id: spfn, label: SPF, note: โดเมนใน MAIL FROM}
+  - - {id: dkimn, label: DKIM, note: โดเมนใน d=}
+  - - {id: align, label: DMARC, note: ตรงกับ From ไหม}
+  - - {id: inbox, label: กล่องจดหมาย}
+    - {id: quar, label: Quarantine}
+    - {id: rej, label: Reject}
+  edges: [[mail, spfn], [spfn, dkimn], [dkimn, align], [align, inbox], [align, quar], [align, rej]]
+  rules:
+  - when:
+      spf: {not: ไม่ผ่าน หรือไม่มี}
+    go: [spfn]
+    steps: ['SPF ผ่านสำหรับ `{{spf}}` ซึ่งเป็นโดเมนใน envelope ไม่ใช่ `From:` ที่ผู้ใช้เห็น']
+  - when: {spf: ไม่ผ่าน หรือไม่มี}
+    go: [spfn]
+    steps: [SPF ไม่ช่วย]
+  - when:
+      dkim: {not: ไม่ผ่าน หรือไม่มี}
+    go: [dkimn]
+    steps: ['DKIM ผ่านสำหรับ `{{dkim}}`']
+  - when: {dkim: ไม่ผ่าน หรือไม่มี}
+    go: [dkimn]
+    steps: [ไม่มีลายเซ็น DKIM ที่ผ่าน]
+  - {go: [align]}
+  - when: {spf: example.com, taken: true}
+    go: [inbox]
+    steps:
+    - SPF ผ่านและโดเมนตรงกับ `From:`
+    - {problem: true, text: แต่คนที่ส่งคือผู้โจมตีที่เข้ากล่องจดหมายจริงได้}
+    result: {status: DMARC ผ่าน แต่อันตราย, tone: error, summary: ทั้งสามอย่างยืนยันแค่ว่าส่งผ่านโครงสร้างที่โดเมนอนุญาต ต้องยืนยันกับผู้ส่งด้วยเบอร์โทรเดิมที่มีอยู่}
+  - when: {dkim: example.com, taken: true}
+    go: [inbox]
+    steps:
+    - DKIM ผ่านและโดเมนตรงกับ `From:`
+    - {problem: true, text: แต่คนที่ส่งคือผู้โจมตีที่เข้ากล่องจดหมายจริงได้}
+    result: {status: DMARC ผ่าน แต่อันตราย, tone: error, summary: ทั้งสามอย่างยืนยันแค่ว่าส่งผ่านโครงสร้างที่โดเมนอนุญาต ต้องยืนยันกับผู้ส่งด้วยเบอร์โทรเดิมที่มีอยู่}
+  - when: {spf: example.com}
+    go: [inbox]
+    steps: ['SPF ผ่านและโดเมนตรงกับ `From:` ข้อเดียวก็พอ']
+    result: {status: DMARC ผ่าน, tone: ok, summary: ส่งผ่านโครงสร้างที่ example.com อนุญาต แต่ไม่ได้ยืนยันว่าเนื้อหาปลอดภัย}
+  - when: {dkim: example.com}
+    go: [inbox]
+    steps: ['DKIM ผ่านและโดเมนตรงกับ `From:` ข้อเดียวก็พอ']
+    result: {status: DMARC ผ่าน, tone: ok, summary: ส่งผ่านโครงสร้างที่ example.com อนุญาต แต่ไม่ได้ยืนยันว่าเนื้อหาปลอดภัย}
+  - steps:
+    - {problem: true, text: 'ไม่มีโดเมนที่ผ่านตัวไหนตรงกับ `From: example.com`'}
+  - when: {policy: p=quarantine}
+    go: [quar]
+    result: {status: 'DMARC ไม่ผ่าน, quarantine', tone: error, at: align, summary: 'เหมือนตัวอย่าง: ผู้ส่งผ่าน SPF ด้วยโดเมนของตัวเองได้ง่าย แต่ปลอมให้
+        align ไม่ได้'}
+  - when: {policy: p=reject}
+    go: [rej]
+    result: {status: 'DMARC ไม่ผ่าน, reject', tone: error, at: align, summary: ปลายทางควรปฏิเสธอีเมลตั้งแต่แรก}
+  - go: [inbox]
+    result: {status: DMARC ไม่ผ่าน แต่ยังส่งถึง, tone: error, at: align, summary: '`p=none` แค่ขอรายงาน ผู้ใช้ยังเห็นอีเมลนี้'}
+cases:
+- {status: 'DMARC ไม่ผ่าน, quarantine', reaches: quar}
+- with: {spf: example.com}
+  status: DMARC ผ่าน
+  reaches: inbox
+- with: {dkim: example.com}
+  status: DMARC ผ่าน
+  reaches: inbox
+- with: {policy: p=none}
+  status: DMARC ไม่ผ่าน แต่ยังส่งถึง
+  reaches: inbox
+- with: {dkim: example.com, taken: true}
+  status: DMARC ผ่าน แต่อันตราย
+  reaches: inbox
+- with: {policy: p=reject, spf: ไม่ผ่าน หรือไม่มี, dkim: ไม่ผ่าน หรือไม่มี}
+  status: DMARC ไม่ผ่าน, reject
+  reaches: rej
+- with: {taken: true}
+  status: DMARC ไม่ผ่าน, quarantine
+  reaches: quar

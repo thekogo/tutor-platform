@@ -1,0 +1,38 @@
+type: calculator
+title: 'ลองปรับ: log ย้อนไปถึงวันแรกหรือไม่'
+description: เส้นเวลาของ VPN log เทียบกับระยะที่ผู้โจมตีแฝงตัว ปรับจำนวนวันที่เก็บ log วันที่ผู้โจมตีเข้ามา และการส่ง log เข้า SIEM ได้ ผลบอกว่าตอบคำถามเรื่องช่องทางเข้าได้หรือไม่
+  จำนวนวันเป็นตัวเลขสมมติ
+config:
+  inputs:
+  - {id: keep, kind: range, label: เก็บ VPN log, min: 7, max: 90, step: 1, default: 14, unit: ' วัน'}
+  - {id: dwell, kind: range, label: ผู้โจมตีเข้ามาเมื่อ, min: 1, max: 80, step: 1, default: 30, unit: ' วันก่อน'}
+  - {id: siem, kind: toggle, label: ส่ง log เข้า SIEM, default: true}
+  - {id: wiped, kind: toggle, label: ผู้โจมตีล้าง log บนเครื่อง, default: false}
+  values:
+  - {id: have, label: log ที่เหลือให้ค้น, formula: 'if(wiped and siem == 0, 0, keep)', unit: ' วัน'}
+  - {id: blind, label: ช่วงที่มองไม่เห็น, formula: 'max(0, dwell - have)', unit: ' วัน'}
+  chart:
+    kind: bar
+    label: วันก่อนตรวจพบ (ขวาสุดคือวันนี้)
+    unit: ' วัน'
+    bars:
+    - {label: ผู้โจมตีอยู่ในระบบ, from: -dwell, to: '0'}
+    - {label: log ที่ยังมี, from: -have, to: '0'}
+    min: -90
+    max: 0
+  messages:
+  - {when: have == 0, tone: error, text: log ถูกล้างไปพร้อมเครื่อง ไม่เหลืออะไรให้ค้นเลย การส่งเข้า SIEM คือสิ่งที่กันเรื่องนี้}
+  - {when: blind > 0, tone: error, text: 'ไม่มี log ของช่วงแรก {{blind}} ซึ่งเป็นช่วงที่ผู้โจมตีเข้ามาพอดี คำถามว่าเข้าทางไหนจึงตอบไม่ได้ และย้อนไปเก็บไม่ได้แล้ว'}
+  - {tone: ok, text: log ครอบคลุมวันแรกที่ผู้โจมตีเข้ามา จึงค้นหาช่องทางเข้าได้ และถ้าค้นแล้วไม่พบ ผลนั้นก็มีความหมาย}
+cases:
+- values: {have: 14, blind: 16}
+  tone: error
+- with: {keep: 30}
+  values: {have: 30, blind: 0}
+  tone: ok
+- with: {siem: false, wiped: true}
+  values: {have: 0, blind: 30}
+  tone: error
+- with: {wiped: true}
+  values: {have: 14, blind: 16}
+  tone: error

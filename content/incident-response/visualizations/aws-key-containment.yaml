@@ -1,0 +1,51 @@
+type: flow-simulator
+title: 'ลองปิดทาง: แค่ปิด key ที่หลุดพอไหม'
+description: การกักกัน access key ที่หลุดในบัญชี AWS เลือกได้ว่าปิด key ของ ci-deploy ปิด key ใหม่ของ backup-admin และยกเลิก session ของ role ที่ assume
+  ไว้หรือไม่ ผลบอกว่าผู้โจมตียังเข้าได้ทางไหน กรณี role session เป็นการเพิ่มจากตัวอย่าง
+config:
+  inputs:
+  - {id: k1, kind: toggle, label: ทำให้ key ของ ci-deploy เป็น inactive, default: true}
+  - {id: k2, kind: toggle, label: ทำให้ key ใหม่ของ backup-admin เป็น inactive}
+  - {id: assumed, kind: toggle, label: ผู้โจมตี assume role ไว้แล้ว, default: true}
+  - {id: revoke, kind: toggle, label: Revoke active sessions ของ role}
+  rows:
+  - - {id: att, label: ผู้โจมตี, note: 198.51.100.44}
+  - - {id: ci, label: ci-deploy, note: AKIA... ที่หลุด}
+    - {id: ba, label: backup-admin, note: key ที่สร้างเพิ่ม}
+    - {id: ro, label: Role session, note: ASIA... ชั่วคราว}
+  - - {id: api, label: AWS API, note: CloudTrail บันทึก}
+  edges: [[att, ci], [att, ba], [att, ro], [ci, api], [ba, api], [ro, api]]
+  rules:
+  - when: {k1: false}
+    go: [ci, api]
+    steps:
+    - {problem: true, text: key ที่หลุดยังใช้ได้}
+    result: {status: ยังเข้าได้ด้วย key เดิม, tone: error, at: ci, summary: ทำให้เป็น inactive ทันที ยังไม่ต้องลบ เพื่อให้ไล่ดูได้ว่า key นี้ทำอะไรไว้}
+  - when: {k2: false}
+    go: [ba, api]
+    steps:
+    - key ที่หลุดใช้ไม่ได้แล้ว
+    - {problem: true, text: แต่ `CreateAccessKey` สร้าง key ให้ backup-admin ไว้ก่อน}
+    result: {status: ยังเข้าได้ด้วย key ใหม่, tone: error, at: ba, summary: นี่คือ persistence ค้น CloudTrail ด้วย accessKeyId ที่หลุดเพื่อหาทุกอย่างที่ถูกสร้าง}
+  - when: {assumed: true, revoke: false}
+    go: [ro, api]
+    steps:
+    - key ทั้งสองใช้ไม่ได้แล้ว
+    - {problem: true, text: แต่ credential ชั่วคราวจาก STS ยังใช้ได้จนหมดอายุ}
+    result: {status: ยังเข้าได้ด้วย role session, tone: error, at: ro, summary: 'ใช้ Revoke active sessions หรือ deny policy ที่มีเงื่อนไข `aws:TokenIssueTime`'}
+  - steps: [key ทั้งสองใช้ไม่ได้ และไม่มี session ที่ยังใช้ได้]
+    result: {status: ปิดครบทางที่รู้, tone: ok, summary: 'ตรวจต่อว่ามี CreateUser, CreateRole หรือ UpdateAssumeRolePolicy อีกหรือไม่ แล้วค่อยลบของที่ผู้โจมตีสร้าง'}
+cases:
+- {status: ยังเข้าได้ด้วย key ใหม่, at: ba}
+- with: {k1: false}
+  status: ยังเข้าได้ด้วย key เดิม
+  at: ci
+- with: {k2: true}
+  status: ยังเข้าได้ด้วย role session
+  at: ro
+- with: {k2: true, revoke: true}
+  status: ปิดครบทางที่รู้
+  reaches: att
+- with: {k2: true, assumed: false}
+  status: ปิดครบทางที่รู้
+  reaches: att

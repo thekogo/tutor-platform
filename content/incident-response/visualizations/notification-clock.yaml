@@ -1,0 +1,54 @@
+type: calculator
+title: 'ลองนับเวลา: ต้องแจ้งใครภายในเมื่อไร'
+description: เส้นตายการแจ้งเหตุตาม PDPA และ Cybersecurity Act ปรับเวลาที่เชื่อได้ว่าเกิดการละเมิด เวลาที่แจ้ง ความเป็นหน่วยงาน CII และระดับความเสี่ยงต่อเจ้าของข้อมูล
+  เส้น 24 ชั่วโมงของ CII ในภาพสมมติให้เริ่มนับตอนพบเหตุ ใช้ประกอบการเรียน ไม่ใช่คำปรึกษากฎหมาย
+config:
+  inputs:
+  - {id: k, kind: range, label: เชื่อได้ว่าข้อมูลถูกละเมิด หลังพบเหตุ, min: 0, max: 48, step: 0.5, default: 2.5, unit: ' ชม.'}
+  - {id: n, kind: range, label: แจ้ง สคส. หลังพบเหตุ, min: 0, max: 160, step: 1, default: 60, unit: ' ชม.'}
+  - id: risk
+    kind: select
+    label: ความเสี่ยงต่อเจ้าของข้อมูล
+    options:
+    - {label: สูง, value: 3}
+    - {label: มีความเสี่ยง, value: 2}
+    - {label: ไม่มี และบันทึกการประเมินไว้, value: 1}
+    default: 3
+  - {id: cii, kind: toggle, label: เป็นหน่วยงาน CII, default: true}
+  values:
+  - {id: dl, label: เส้นตายแจ้ง สคส. หลังพบเหตุ, formula: 'if(risk > 1, k + 72, 0 / 0)', digits: 1, unit: ' ชม.', none: ไม่ต้องแจ้ง}
+  - {id: left, label: เหลือเวลา (ติดลบคือเกิน), formula: 'if(risk > 1, k + 72 - n, 0 / 0)', digits: 1, unit: ' ชม.', none: ไม่ต้องแจ้ง}
+  - {id: c24, label: เส้นตายรายงาน สกมช. (CII), formula: 'if(cii == 1, 24, 0 / 0)', digits: 0, unit: ' ชม.', none: ไม่ใช่ CII}
+  chart:
+    kind: bar
+    label: ชั่วโมงหลังพบเหตุ
+    unit: ' ชม.'
+    digits: 1
+    bars:
+    - {label: รายงาน สกมช. (CII), from: '0', to: 'if(cii == 1, 24, 0)'}
+    - {label: แจ้ง สคส. (72 ชม.), from: k, to: 'if(risk > 1, k + 72, k)'}
+    - {label: เวลาที่แจ้งจริง, from: '0', to: n, highlight: '1'}
+    highlight: เวลาที่ใช้ไปก่อนแจ้ง สคส.
+    min: 0
+    max: 160
+  messages:
+  - when: risk == 1
+    tone: info
+    text: ไม่ต้องแจ้ง สคส. แต่ต้องมีการประเมินความเสี่ยงที่บันทึกไว้ เช่น ข้อมูลเข้ารหัสและกุญแจไม่ถูกเข้าถึง ถ้า log ไม่พอจะตัดออก ให้ถือว่ามีความเสี่ยง
+  - when: n > k + 72
+    tone: error
+    text: เกิน 72 ชั่วโมงนับจากตอนที่เชื่อได้ว่าเกิดเหตุ ต้องมีเหตุผลที่จำเป็น และยังต้องแจ้งโดยเร็ว การสืบไม่เสร็จไม่ใช่เหตุให้รอ เพราะแจ้งเบื้องต้นก่อนได้
+  - {when: risk == 3, tone: ok, text: ทันเวลา และความเสี่ยงสูงจึงต้องแจ้งเจ้าของข้อมูลโดยไม่ชักช้าด้วย พร้อมแนวทางเยียวยา}
+  - {tone: ok, text: ทันเวลา แจ้ง สคส. ด้วยข้อมูลที่มีก่อน แล้วส่งเพิ่มภายหลังได้}
+cases:
+- values: {dl: 74.5, left: 14.5, c24: 24}
+  tone: ok
+- with: {n: 80}
+  values: {dl: 74.5, left: -5.5, c24: 24}
+  tone: error
+- with: {risk: 1}
+  values: {dl: none, left: none, c24: 24}
+  tone: info
+- with: {risk: 2, cii: false}
+  values: {dl: 74.5, left: 14.5, c24: none}
+  tone: ok

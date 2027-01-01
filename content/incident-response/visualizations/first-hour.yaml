@@ -1,0 +1,65 @@
+type: flow-simulator
+title: 'ลองตัดสินใจ: ชั่วโมงแรกของ ransomware'
+description: ชั่วโมงแรกหลังพบ ransomware บน FS01 เลือกวิธีหยุดการแพร่ การตัด backup ออกจากเครือข่าย และการกำจัดผู้โจมตีก่อน restore ผลบอกว่ากู้คืนได้หรือไม่
+  เสียหลักฐานหรือไม่ และเรื่องใดที่ยังไม่จบ
+config:
+  inputs:
+  - {id: stop, kind: select, label: หยุดการแพร่ด้วย, options: [Isolate ทางเครือข่ายผ่าน EDR, ปิดเครื่องทั้งหมด, รอสืบให้ครบก่อน]}
+  - {id: bk, kind: toggle, label: ตัด backup server ออกจากเครือข่าย, default: true}
+  - {id: ev, kind: toggle, label: กำจัด persistence และบัญชีผู้โจมตีก่อน restore, default: true}
+  rows:
+  - - {id: fs, label: FS01 + 6 เครื่อง, note: .lockx}
+  - - {id: stop, label: หยุดการแพร่}
+  - - {id: bak, label: Backup}
+  - - {id: res, label: Restore}
+  - - {id: leak, label: ข้อมูลที่ถูกส่งออก, note: storage.example.org}
+  edges: [[fs, stop], [stop, bak], [fs, bak], [bak, res], [res, leak]]
+  rules:
+  - when: {stop: รอสืบให้ครบก่อน, bk: false}
+    go: [bak]
+    steps:
+    - {problem: true, text: ระหว่างรอ การเข้ารหัสลามไปเครื่องอื่นทุกนาที และถึง backup server ที่ยังต่ออยู่}
+    result: {status: กู้คืนไม่ได้, tone: error, at: bak, summary: เหตุที่ความเสียหายกำลังขยายต้องควบคุมก่อน scope ครบ และต้องมีชุด offline}
+  - when: {stop: รอสืบให้ครบก่อน}
+    steps:
+    - {problem: true, text: ระหว่างรอ การเข้ารหัสลามไปเครื่องอื่นทุกนาที}
+    result: {status: เสียหายวงกว้าง, tone: error, at: fs, summary: backup ยังรอดเพราะตัดไว้ แต่ต้องกู้เครื่องเพิ่มอีกมากโดยไม่จำเป็น}
+  - when: {stop: Isolate ทางเครือข่ายผ่าน EDR}
+    go: [stop]
+    steps: [หยุดการแพร่ได้ และยังเก็บ memory ของ FS01 ได้]
+  - when: {stop: ปิดเครื่องทั้งหมด}
+    go: [stop]
+    steps:
+    - {problem: true, text: หยุดการแพร่ได้ แต่ memory หายหมด รวมทั้ง process และ key ที่อาจอยู่ใน memory}
+  - when: {bk: false}
+    go: [bak]
+    steps:
+    - {problem: true, text: ในกรณีนี้ผู้โจมตีเข้าถึง backup server ที่ยังต่ออยู่ด้วยบัญชี `adm_backup`}
+    result: {status: กู้คืนไม่ได้, tone: error, at: bak, summary: ตัด backup ออกและตรวจชุด offline ตั้งแต่นาทีแรก ๆ ไม่ใช่งานที่ทำทีหลัง}
+  - {go: [bak, res], steps: [ชุด offline ไม่ถูกแตะ]}
+  - when: {ev: false}
+    steps:
+    - {problem: true, text: บัญชีและ persistence ของผู้โจมตียังอยู่}
+    result: {status: ถูกเข้ารหัสซ้ำ, tone: error, at: res, summary: กำจัดทางเข้าและบัญชีก่อน แล้ว reset รหัสผ่าน จึงเริ่ม restore}
+  - {go: [leak], steps: [proxy log แสดงว่ามีการอัปโหลดปริมาณมากก่อนวันเกิดเหตุ]}
+  - when: {stop: ปิดเครื่องทั้งหมด}
+    result: {status: กู้คืนได้ แต่ขาดหลักฐาน, tone: info, at: stop, summary: ปิดเครื่องเฉพาะเมื่อตัดเครือข่ายไม่ได้ และยังต้องสืบข้อมูลที่ถูกส่งออก}
+  - result: {status: กู้คืนได้ แต่เรื่องยังไม่จบ, tone: ok, summary: เป็น double extortion ต้องสืบว่าข้อมูลใดออกไป และให้ผู้บริหารกับฝ่ายกฎหมายประเมินหน้าที่แจ้งเหตุ}
+cases:
+- {status: กู้คืนได้ แต่เรื่องยังไม่จบ, reaches: leak}
+- with: {stop: ปิดเครื่องทั้งหมด}
+  status: กู้คืนได้ แต่ขาดหลักฐาน
+  reaches: leak
+  at: stop
+- with: {bk: false}
+  status: กู้คืนไม่ได้
+  at: bak
+- with: {stop: รอสืบให้ครบก่อน}
+  status: เสียหายวงกว้าง
+  at: fs
+- with: {stop: รอสืบให้ครบก่อน, bk: false}
+  status: กู้คืนไม่ได้
+  at: bak
+- with: {ev: false}
+  status: ถูกเข้ารหัสซ้ำ
+  at: res

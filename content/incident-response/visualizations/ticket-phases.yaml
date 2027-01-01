@@ -1,0 +1,37 @@
+type: annotated-passage
+title: 'ลองแยก: งานนี้อยู่ขั้นไหน'
+description: ticket ของเหตุ webshell บน WEB02 และ WEB03 จากตัวอย่าง แต่ละงานระบุขั้นของ PICERL พร้อมข้อความเรื่องลำดับงานให้ตัดสินว่าถูกหรือผิด
+config:
+  roles:
+  - {id: i, label: Identification}
+  - {id: c, label: Containment}
+  - {id: e, label: Eradication}
+  - {id: r, label: Recovery}
+  verdicts: {'yes': ถูก, 'no': ผิด}
+  passages:
+  - label: ticket ของ WEB02
+    parts:
+    - {id: a, text: '09:12 ยืนยัน webshell บน WEB02 และประกาศ incident', role: i, note: 'ISO 27035 แยกเป็นสองขั้น: detect and report แล้ว assess and decide'}
+    - {text: ' · '}
+    - {id: b, text: '09:40 isolate WEB02', role: c, note: 'short-term containment: หยุดการลุกลามทันที'}
+    - {text: ' · '}
+    - {id: c, text: '10:15 เก็บ memory และ disk image', role: c, note: PICERL วางการเก็บ image ไว้ใน Containment คือก่อนลบอะไรทั้งสิ้น}
+    - {text: ' · '}
+    - {id: d, text: '11:30 sweep hash ทั่ว estate พบบน WEB03', role: i, note: ย้อนกลับมา Identification เพราะ scope เปลี่ยน}
+    - {text: ' · '}
+    - {id: e, text: '12:00 isolate WEB03', role: c}
+    - {text: ' · '}
+    - {id: f, text: '15:00 ลบ webshell และ patch ช่องโหว่ upload', role: e, note: ต้องปิดช่องทางเข้าด้วย ไม่ใช่ลบไฟล์อย่างเดียว}
+    - {text: ' · '}
+    - {id: g, text: '17:30 rebuild จาก image ที่สะอาด และ monitor เข้ม', role: r, note: คืนระบบพร้อมเฝ้าดูการกลับมา}
+    question: ข้อความไหนถูก
+    statements:
+    - {text: 'ทีมทำผิดขั้นตอนที่กลับไป Identification ตอน 11:30', verdict: 'no', because: phase ซ้อนทับกันได้ โมเดลบอกประเภทของงาน ไม่ใช่ตารางเวลา, from: [
+        d]}
+    - {text: 'ถ้าสลับ 15:00 ขึ้นมาก่อน 10:15 จะหา root cause ได้ยากขึ้น', verdict: 'yes', because: การลบก่อนเก็บ image ทำลายหลักฐานของช่องทางเข้า, from: [
+        c, f]}
+    - text: ใน NIST Rev. 2 งานตั้งแต่ 15:00 ถึง 17:30 อยู่ phase เดียวกัน
+      verdict: 'yes'
+      because: Containment, Eradication and Recovery เป็น phase เดียว
+      from: [f, g]
+    - {text: restore จาก backup ของเมื่อคืนได้เลยเพราะใหม่ที่สุด, verdict: 'no', because: ต้องรู้ก่อนว่า backup เก่ากว่ากิจกรรมแรกสุดของผู้โจมตี}

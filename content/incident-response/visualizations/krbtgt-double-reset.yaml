@@ -1,0 +1,49 @@
+type: calculator
+title: 'ลองรีเซ็ต krbtgt: ครั้งเดียวหรือสองครั้ง'
+description: ผลของการรีเซ็ตรหัสผ่าน krbtgt ปรับจำนวนครั้ง ช่วงห่าง เวลาที่ replication ใช้ และอายุสูงสุดของ ticket ผลบอกว่า golden ticket ที่ใช้ hash เดิมใช้ได้ถึงเมื่อไร
+  และ ticket ของผู้ใช้ปกติพังหรือไม่
+config:
+  inputs:
+  - id: n
+    kind: select
+    label: รีเซ็ต
+    options:
+    - {label: ครั้งเดียว, value: 1}
+    - {label: สองครั้ง, value: 2}
+    default: 2
+  - {id: gap, kind: range, label: เว้นช่วงระหว่างสองครั้ง, min: 0, max: 24, step: 1, default: 12, unit: ' ชม.'}
+  - {id: rep, kind: range, label: replication ครบทุก DC ใช้เวลา, min: 1, max: 8, step: 1, default: 2, unit: ' ชม.'}
+  - {id: life, kind: range, label: อายุสูงสุดของ ticket, min: 4, max: 12, step: 1, default: 10, unit: ' ชม.'}
+  values:
+  - {id: gold, label: Golden ticket ใช้ไม่ได้หลังรอบแรก, formula: 'if(n == 2, gap, 0 / 0)', digits: 0, unit: ' ชม.', none: ยังใช้ได้อยู่}
+  - {id: wait, label: ควรเว้นอย่างน้อย, formula: 'max(life, rep)', unit: ' ชม.'}
+  - {id: safe, formula: gap >= life and gap >= rep}
+  chart:
+    kind: bar
+    label: ชั่วโมงหลังรีเซ็ตรอบแรก
+    unit: ' ชม.'
+    bars:
+    - {label: ticket ปกติที่ออกก่อนรอบแรก, from: '0', to: life}
+    - {label: replication ของรอบแรก, from: '0', to: rep}
+    - {label: 'golden ticket ยังใช้ได้ (ครั้งเดียว: ไม่หมดในกราฟนี้)', from: '0', to: 'if(n == 2, gap, 36)', highlight: '1'}
+    highlight: ช่วงที่ผู้โจมตียังเข้าได้
+    min: 0
+    max: 36
+  messages:
+  - {when: n == 1, tone: error, text: DC ยังยอมรับ ticket ที่เซ็นด้วยรหัสผ่านก่อนหน้า golden ticket เดิมจึงยังใช้ได้ต่อไป การรีเซ็ตครั้งเดียวไม่พอ}
+  - {when: gap < rep, tone: error, text: รอบแรกยัง replicate ไม่ครบ บาง DC ได้ค่าใหม่สองครั้งติดกัน การยืนยันตัวตนทั้งโดเมนอาจล้มเหลว}
+  - {when: gap < life, tone: info, text: golden ticket ใช้ไม่ได้แล้ว แต่ ticket ของผู้ใช้ปกติที่ยังไม่หมดอายุก็ใช้ไม่ได้ด้วย ผู้ใช้และบริการจะสะดุดพร้อมกัน}
+  - {tone: ok, text: ticket ปกติหมดอายุไปก่อนแล้ว golden ticket เดิมใช้ไม่ได้ และผู้ใช้ไม่สะดุด แต่ต้องปิดทางอื่นใน AD ด้วย ไม่อย่างนั้นผู้โจมตีขโมย hash
+      ใหม่ได้}
+cases:
+- values: {gold: 12, wait: 10}
+  tone: ok
+- with: {n: 1}
+  values: {gold: none}
+  tone: error
+- with: {gap: 0}
+  values: {gold: 0}
+  tone: error
+- with: {gap: 5}
+  values: {gold: 5}
+  tone: info

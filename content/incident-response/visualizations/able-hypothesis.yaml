@@ -1,0 +1,45 @@
+type: annotated-passage
+title: 'ลองหา: Actor, Behavior, Location, Evidence'
+description: สมมติฐานเรื่อง Kerberoasting และ DNS tunneling ที่เขียนแบบ ABLE แต่ละส่วนระบุองค์ประกอบ พร้อมผลการค้นให้ตัดสินว่าสรุปได้หรือไม่
+config:
+  roles:
+  - {id: a, label: Actor}
+  - {id: b, label: Behavior}
+  - {id: l, label: Location}
+  - {id: e, label: Evidence}
+  verdicts: {'yes': ได้, 'no': ไม่ได้}
+  passages:
+  - label: Kerberoasting
+    parts:
+    - {text: ถ้า}
+    - {id: a, text: ผู้กระทำที่มีบัญชีโดเมนอยู่แล้ว, role: a, note: ไม่ต้องระบุชื่อกลุ่ม}
+    - {text: ' '}
+    - {id: b, text: ทำ Kerberoasting, role: b, note: พฤติกรรมเดียว คือ T1558.003}
+    - {text: ' '}
+    - {id: l, text: กับบัญชี service ใน corp.example.com, role: l, note: จำกัดว่าจะค้นที่ไหน}
+    - {text: ' '}
+    - {id: e, text: จะเห็น Event ID 4769 แบบ RC4 จำนวนมากจากเครื่องเดียวในเวลาสั้น, role: e, note: บอกทั้งแหล่งข้อมูลและหน้าตาของสิ่งที่จะเห็น}
+    question: สรุปแบบนี้ได้ไหม
+    statements:
+    - text: มี 4769 ครบทุก DC แต่ไม่พบรูปแบบนี้ จึงหักล้างได้ในช่วงที่ค้น
+      verdict: 'yes'
+      because: แหล่งข้อมูลครอบคลุม Location แล้ว การไม่พบจึงมีความหมาย
+      from: [l, e]
+    - {text: DC ไม่ได้เปิด audit จึงไม่มี 4769 แปลว่าไม่มี Kerberoasting, verdict: 'no', because: ผลคือทดสอบไม่ได้ ให้บันทึกเป็น visibility gap, from: [
+        e]}
+    - text: พบ 4769 แบบ RC4 จากแอปเก่าเครื่องเดิมทุกวัน จึงยืนยันว่าถูกโจมตี
+      verdict: 'no'
+      because: 'ต้องเทียบกับสมมติฐานคู่แข่ง: แอปเก่าที่รองรับแค่ RC4'
+      from: [e]
+  - label: สมมติฐานที่ใช้ไม่ได้
+    parts:
+    - {text: '"'}
+    - {id: a, text: อาจมีผู้โจมตี, role: a, note: มีแค่ Actor}
+    - {text: อยู่ในเครือข่าย"}
+    question: ข้อความนี้แก้ให้ทดสอบได้ไหม
+    statements:
+    - {text: เพิ่มคำว่า ขั้นสูง หลังผู้โจมตี, verdict: 'no', because: ยังไม่มีหลักฐานใดหักล้างได้, from: [a]}
+    - {text: เพิ่มว่าทำอะไร ที่ไหน และจะเห็นอะไรใน log, verdict: 'yes', because: 'ครบ B, L และ E จึงบอกได้ว่าผลแบบไหนทำให้ผิด'}
+    - text: เพิ่มทั้ง initial access, lateral movement และ exfiltration ในข้อเดียว
+      verdict: 'no'
+      because: หลายพฤติกรรมเกินไป ออกแบบการทดสอบไม่ได้ ให้แยกเป็นหลายข้อ

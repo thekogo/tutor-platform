@@ -1,0 +1,34 @@
+type: calculator
+title: 'ลองเทียบ: กว้างก่อน ลึกทีหลัง'
+description: เวลาที่ใช้เก็บหลักฐานสองวิธี ปรับจำนวนเครื่อง จำนวนเครื่องที่ต้องการคำตอบเชิงลึก เวลาต่อเครื่อง และจำนวนที่ทำพร้อมกันได้ ตัวเลขเวลาเป็นค่าสมมติ
+  ปรับให้ตรงกับของจริงได้
+config:
+  inputs:
+  - {id: n, kind: range, label: เครื่องที่ต้องตรวจ, min: 5, max: 200, step: 5, default: 60, unit: ' เครื่อง'}
+  - {id: deep, kind: range, label: เครื่องที่ hunt พบผล, min: 1, max: 30, step: 1, default: 4, unit: ' เครื่อง'}
+  - {id: img, kind: range, label: full image ต่อเครื่อง, min: 1, max: 10, step: 1, default: 4, unit: ' ชม.'}
+  - {id: tri, kind: range, label: triage ต่อเครื่อง, min: 5, max: 60, step: 5, default: 15, unit: ' นาที'}
+  - {id: par, kind: range, label: ทำพร้อมกัน, min: 1, max: 20, step: 1, default: 5, unit: ' เครื่อง'}
+  values:
+  - {id: d, formula: 'min(deep, n)'}
+  - {id: full, label: image ทุกเครื่อง, formula: ceil(n / par) * img, digits: 1, unit: ' ชม.'}
+  - {id: triage, label: triage ทุกเครื่อง, formula: ceil(n / par) * tri / 60, digits: 1, unit: ' ชม.'}
+  - {id: wide, label: triage แล้ว image เฉพาะที่พบ, formula: ceil(n / par) * tri / 60 + ceil(d / par) * img, digits: 1, unit: ' ชม.'}
+  chart:
+    kind: bar
+    label: ชั่วโมง
+    unit: ' ชม.'
+    digits: 1
+    bars:
+    - {label: image ทุกเครื่อง, to: full}
+    - {label: triage ทุกเครื่อง, to: triage}
+    - {label: triage แล้ว image บางเครื่อง, to: wide}
+  messages:
+  - {when: wide >= full, tone: info, text: เครื่องส่วนใหญ่ต้อง image อยู่แล้ว การ triage ก่อนจึงแทบไม่ช่วยเรื่องเวลา}
+  - {tone: ok, text: 'รู้ขอบเขตครบใน {{triage}} แทนที่จะรอ {{full}} แต่ triage เห็นเฉพาะสิ่งที่ Target กำหนด ไม่พบใน triage จึงไม่ได้แปลว่าสะอาด'}
+cases:
+- values: {full: 48, triage: 3, wide: 7}
+  tone: ok
+- with: {n: 5, deep: 30}
+  values: {full: 4}
+  tone: info

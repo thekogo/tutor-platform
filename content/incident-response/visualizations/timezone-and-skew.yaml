@@ -1,0 +1,41 @@
+type: calculator
+title: 'ลองรวม log: ลำดับเหตุการณ์เพี้ยนเมื่อไร'
+description: timeline ของ WS-042 ที่ svcupd.exe รันเมื่อ 02:14 UTC รวมกับ firewall log ที่เห็น connection แรกในอีก 2 นาทีต่อมา เลือกแปลง time zone และปรับ
+  clock skew ของ firewall ได้ ผลบอกว่า connection ปรากฏก่อนหรือหลังการรัน ส่วนของ firewall เป็นข้อมูลสมมติ
+config:
+  inputs:
+  - {id: tz, kind: toggle, label: บอก plaso ว่า firewall log เป็น UTC+7, default: true}
+  - {id: skew, kind: range, label: นาฬิกาของ firewall คลาด, min: -10, max: 10, step: 1, default: 0, unit: ' นาที'}
+  - {id: fix, kind: toggle, label: ชดเชย clock skew แล้ว, default: false}
+  values:
+  - {id: shown, formula: '2 + if(tz == 1, 0, 420) + if(fix == 1, 0, skew)'}
+  - {id: gapm, label: connection ปรากฏหลังการรัน (ติดลบคือก่อน), formula: shown, unit: ' นาที'}
+  chart:
+    kind: bar
+    label: นาทีนับจาก svcupd.exe รัน
+    unit: ' นาที'
+    digits: 0
+    bars:
+    - {label: ดาวน์โหลด zip, to: '-2'}
+    - {label: ติดตั้ง service, to: '0.1'}
+    - {label: connection แรก (ที่เห็น), to: shown}
+  messages:
+  - {when: tz == 0, tone: error, text: เวลาไทยถูกอ่านเป็น UTC connection จึงดูเหมือนเกิดทีหลังเกือบ 7 ชั่วโมงและกลายเป็นคนละเรื่อง ทั้งที่ห่างกันแค่ 2 นาที}
+  - {when: shown < 0, tone: error, text: connection ดูเหมือนเกิดก่อนโปรแกรมรัน สมมติฐานที่ถูกต้องจะถูกหักล้างผิด ๆ ให้ตรวจ clock skew ก่อนเชื่อลำดับ}
+  - {when: skew != 0 and fix == 0, tone: info, text: ลำดับยังถูก แต่ระยะห่างคลาดไปตามนาฬิกา ถ้าเทียบหลายเครื่องให้จด skew ของแต่ละเครื่องไว้}
+  - {tone: ok, text: ทุกแหล่งเป็น UTC และนาฬิกาตรงกัน จึงใช้ลำดับเวลาทดสอบสมมติฐานได้}
+cases:
+- values: {gapm: 2}
+  tone: ok
+- with: {tz: false}
+  values: {gapm: 422}
+  tone: error
+- with: {skew: -5}
+  values: {gapm: -3}
+  tone: error
+- with: {skew: -5, fix: true}
+  values: {gapm: 2}
+  tone: ok
+- with: {skew: 3}
+  values: {gapm: 5}
+  tone: info

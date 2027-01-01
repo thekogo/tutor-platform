@@ -1,0 +1,33 @@
+type: annotated-passage
+title: 'ลองตรวจรายงาน: ประโยคไหนเกินหลักฐาน'
+description: ประโยคจากรายงานเหตุสองชุด แต่ละประโยคเป็นข้อเท็จจริงที่อ้างหลักฐานได้ การประเมินที่บอกระดับความเชื่อมั่น หรือประโยคที่ต้องเขียนใหม่ พร้อมข้อแก้ที่ใช้ได้และใช้ไม่ได้
+config:
+  roles:
+  - {id: fact, label: ข้อเท็จจริง}
+  - {id: ev, label: การประเมินที่บอกระดับ}
+  - {id: bad, label: ต้องเขียนใหม่}
+  verdicts: {'yes': ใช้ได้, 'no': ใช้ไม่ได้}
+  passages:
+  - label: Findings
+    parts:
+    - {id: a, text: 'svc_backup logon แบบ Type 3 ไปยัง FS01 เวลา 02:13 UTC', role: fact, note: มาจาก log และบอก timezone}
+    - {text: ' · '}
+    - {id: b, text: ผู้โจมตีน่าจะได้รหัสผ่านจากหน่วยความจำของ WS-ACC-07 (moderate confidence), role: ev, note: บอกว่าเป็นการประเมิน และบอกคุณภาพของหลักฐาน}
+    - {text: ' · '}
+    - {id: c, text: ผู้โจมตีไม่ได้ขโมยข้อมูลใด ๆ ออกไป, role: bad, note: proxy log มี 7 วัน แต่ผู้โจมตีอยู่ 21 วัน}
+    question: แก้ข้อสุดท้ายเป็น
+    statements:
+    - {text: ไม่พบหลักฐานใน log วันที่ 24 ถึง 30 ส่วน 14 วันก่อนหน้าไม่มี log ให้ตรวจ, verdict: 'yes', because: บอกสิ่งที่ตรวจ และช่องว่างของข้อมูล, from: [
+        c]}
+    - {text: ไม่มีการขโมยข้อมูล (high confidence), verdict: 'no', because: เติมระดับความเชื่อมั่นไม่ได้ทำให้มีหลักฐาน, from: [c]}
+  - label: สรุปผู้บริหาร (ตัวอย่างเพิ่ม)
+    parts:
+    - {id: a, text: ระบบออกใบสั่งซื้อหยุด 9 ชั่วโมง, role: fact, note: ผลกระทบที่ผู้บริหารเข้าใจ และวัดได้}
+    - {text: ' · '}
+    - {id: b, text: 'พบ 4624, 7045 และ 4698 บน FS01', role: bad, note: ถูกต้อง แต่อยู่ผิดที่ ผู้บริหารต้องการรู้ผลกระทบ ไม่ใช่ Event ID}
+    - {text: ' · '}
+    - {id: c, text: ควรเพิ่ม security awareness, role: bad, note: กว้างเกินไป ไม่มีเจ้าของและกำหนดเวลา}
+    question: แก้ข้อเสนอเป็น
+    statements:
+    - {text: ทีม identity บังคับ MFA บน VPN ทุกบัญชีภายใน 30 วัน, verdict: 'yes', because: มีเจ้าของ กำหนดเวลา และตรวจได้, from: [c]}
+    - {text: ทุกฝ่ายควรระมัดระวังมากขึ้น, verdict: 'no', because: วัดไม่ได้ และไม่รู้ว่าใครต้องทำ, from: [c]}

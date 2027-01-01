@@ -1,0 +1,57 @@
+type: flow-simulator
+title: 'ลองอ่าน: conn_state แปลว่าอะไร'
+description: การเชื่อมต่อ TCP หนึ่งครั้งที่ Zeek บันทึกใน conn.log เลือกพฤติกรรมของฝั่ง server หรือการปิด connection หกแบบ ผลคือค่า conn_state เช่น S0,
+  REJ, SF, S1, RSTR, RSTO และสิ่งที่สรุปได้
+config:
+  inputs:
+  - id: srv
+    kind: select
+    label: สิ่งที่เกิดหลัง SYN
+    options: [ไม่ตอบเลย, ตอบ RST ปฏิเสธ, รับ แล้วปิดตามปกติ, รับ แล้วยังเปิดค้างอยู่, รับ แล้ว server ส่ง RST, รับ แล้ว client ส่ง RST]
+  rows:
+  - - {id: syn, label: SYN, note: client เริ่ม}
+  - - {id: sa, label: SYN-ACK, note: server รับ}
+  - - {id: data, label: ส่งข้อมูล}
+  - - {id: fin, label: ปิด connection}
+  edges: [[syn, sa], [sa, data], [data, fin]]
+  rules:
+  - {steps: [client ส่ง SYN]}
+  - when: {srv: ไม่ตอบเลย}
+    steps:
+    - {problem: true, text: ไม่มีอะไรตอบกลับ}
+    result: {status: S0, tone: info, at: syn, summary: พยายามแล้ว แต่ไม่มีหลักฐานว่าเข้าถึงได้ ถ้ามี S0 ไปหลาย IP ที่ port เดียวกัน น่าจะเป็นการ scan}
+  - when: {srv: ตอบ RST ปฏิเสธ}
+    steps:
+    - {problem: true, text: server ตอบ RST}
+    result: {status: REJ, tone: info, at: syn, summary: port ปิดหรือถูกปฏิเสธ ไม่ได้เข้าถึงสำเร็จ}
+  - {go: [sa, data], steps: [handshake ครบ และเริ่มส่งข้อมูล]}
+  - when: {srv: รับ แล้วยังเปิดค้างอยู่}
+    result: {status: S1, tone: info, summary: เปิดสำเร็จแล้วและยังไม่เห็นการปิด อาจเป็น session ยาว หรือ capture จบก่อน}
+  - when: {srv: รับ แล้ว server ส่ง RST}
+    steps:
+    - {problem: true, text: responder ตัดด้วย RST}
+    result: {status: RSTR, tone: info, at: data, summary: เชื่อมต่อสำเร็จแล้วจึงถูกตัดจากฝั่ง server ดู byte ที่ส่งไปก่อนหน้า}
+  - when: {srv: รับ แล้ว client ส่ง RST}
+    steps:
+    - {problem: true, text: originator ตัดด้วย RST}
+    result: {status: RSTO, tone: info, at: data, summary: เชื่อมต่อสำเร็จแล้วจึงถูกตัดจากฝั่ง client ดู byte ที่ส่งไปก่อนหน้า}
+  - go: [fin]
+    steps: [ทั้งสองฝั่งปิดตามปกติ]
+    result: {status: SF, tone: ok, summary: เหมือน `upd.bin` ในตัวอย่าง แต่ต้อง pivot ด้วย `uid` ไป http.log เพื่อรู้ว่าส่งอะไร}
+cases:
+- {status: S0, at: syn}
+- with: {srv: ตอบ RST ปฏิเสธ}
+  status: REJ
+  at: syn
+- with: {srv: รับ แล้วปิดตามปกติ}
+  status: SF
+  reaches: fin
+- with: {srv: รับ แล้วยังเปิดค้างอยู่}
+  status: S1
+  reaches: data
+- with: {srv: รับ แล้ว server ส่ง RST}
+  status: RSTR
+  at: data
+- with: {srv: รับ แล้ว client ส่ง RST}
+  status: RSTO
+  at: data
