@@ -1,0 +1,70 @@
+type: flow-simulator
+title: 'ลองดู log: เห็นคำสั่งที่พิมพ์ หรือสิ่งที่รันจริง'
+description: การรัน PowerShell บน WS-ACC12 เลือกวิธีรันสามแบบ และเปิดหรือปิด Script Block Logging กับการเก็บ command line ผลบอกว่า responder เห็นเนื้อหาของสคริปต์หรือไม่
+  และเห็นจาก log ใด
+config:
+  inputs:
+  - {id: run, kind: select, label: วิธีรัน, options: [-enc ที่ดาวน์โหลดสคริปต์มารัน, สคริปต์ admin ที่เรียกไฟล์ .ps1, สั่งด้วย -Version 2]}
+  - {id: sbl, kind: toggle, label: เปิด Script Block Logging, default: true}
+  - {id: cmd, kind: toggle, label: มี Sysmon 1 หรือ 4688 พร้อม command line, default: true}
+  rows:
+  - - {id: start, label: PowerShell เริ่ม}
+  - - {id: cl, label: Command line, note: สิ่งที่ถูกพิมพ์}
+  - - {id: eng, label: Event 400, note: EngineVersion}
+  - - {id: blk, label: Event 4104, note: สิ่งที่รันจริง}
+  - - {id: ans, label: Responder เห็นอะไร}
+  edges: [[start, cl], [start, eng], [cl, eng], [eng, blk], [blk, ans], [eng, ans]]
+  rules:
+  - when: {cmd: true, run: -enc ที่ดาวน์โหลดสคริปต์มารัน}
+    go: [cl]
+    steps: [เห็น command line แต่ส่วน `-enc` ยังเป็น Base64 ต้องถอดแบบ UTF-16LE]
+  - when:
+      cmd: true
+      run: {not: -enc ที่ดาวน์โหลดสคริปต์มารัน}
+    go: [cl]
+    steps: [เห็น command line]
+  - when: {cmd: false}
+    steps:
+    - {problem: true, text: ไม่มี log ของ command line}
+  - when: {run: สั่งด้วย -Version 2}
+    go: [eng, ans]
+    steps:
+    - {problem: true, text: '`EngineVersion=2.0` ใน log Windows PowerShell'}
+    - {problem: true, text: engine รุ่น 2 ไม่มี Script Block Logging}
+    result:
+      status: ไม่เห็นเนื้อหา
+      tone: error
+      at: eng
+      summary: การ downgrade บนเครื่องที่มี PowerShell 5 เป็นสัญญาณหลบ logging ในตัวเอง ทำได้เฉพาะเครื่องที่ยังมี engine รุ่น 2
+  - {go: [eng]}
+  - when: {run: -enc ที่ดาวน์โหลดสคริปต์มารัน, sbl: true}
+    go: [blk, ans]
+    steps: [4104 บันทึกทั้งคำสั่งที่ถอดแล้ว และเนื้อหา `a.ps1` ที่ดาวน์โหลดมา แม้ไม่มีไฟล์บนดิสก์]
+    result: {status: เห็นสิ่งที่รันจริง, tone: ok, summary: ถ้าสคริปต์ยาวจะแบ่งเป็นหลาย event ให้ประกอบตาม ScriptBlock ID}
+  - when: {sbl: true}
+    go: [blk, ans]
+    steps: [4104 มีเนื้อหาของ .ps1 ครบ]
+    result: {status: เห็นสิ่งที่รันจริง, tone: ok, summary: ใช้เทียบกับ baseline ของทีม IT ได้ว่าเป็นสคริปต์เดิมหรือถูกแก้}
+  - when: {run: -enc ที่ดาวน์โหลดสคริปต์มารัน}
+    go: [blk, ans]
+    steps:
+    - {problem: true, text: policy ปิดอยู่ แต่ PowerShell 5 ยังบันทึก 4104 ระดับ Warning ให้ script block ที่มีคำน่าสงสัย}
+    result: {status: เห็นบางส่วน, tone: info, at: blk, summary: อย่าหวังพึ่งส่วนนี้ เพราะได้เฉพาะ block ที่เข้าข่าย การไม่มี 4104 จึงไม่ได้แปลว่าไม่มี PowerShell}
+  - go: [ans]
+    steps:
+    - {problem: true, text: policy ปิดอยู่ และสคริปต์ไม่มีคำที่เข้าข่าย จึงไม่มี 4104}
+    result: {status: รู้แค่ว่ารันไฟล์ไหน, tone: info, at: eng, summary: ต้องไปเอาไฟล์ .ps1 มาดูเอง และไฟล์อาจถูกแก้หลังรัน}
+cases:
+- {status: เห็นสิ่งที่รันจริง, reaches: ans}
+- with: {sbl: false}
+  status: เห็นบางส่วน
+  at: blk
+- with: {run: สั่งด้วย -Version 2}
+  status: ไม่เห็นเนื้อหา
+  at: eng
+- with: {run: สคริปต์ admin ที่เรียกไฟล์ .ps1, sbl: false}
+  status: รู้แค่ว่ารันไฟล์ไหน
+  at: eng
+- with: {cmd: false}
+  status: เห็นสิ่งที่รันจริง
+  reaches: ans

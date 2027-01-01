@@ -1,0 +1,62 @@
+type: flow-simulator
+title: 'ลองถาม: ไม่พบ แปลว่าไม่มีหรือไม่'
+description: การค้น Event ID 4688 ของ procdump64.exe บน APP03 เลือกได้ว่า audit เปิดอยู่หรือไม่ log ครอบคลุมช่วงเวลาหรือไม่ มีสัญญาณว่า log ถูกล้างหรือไม่
+  และค้นแล้วพบหรือไม่ ผลบอกว่าสรุปได้แค่ไหน
+config:
+  inputs:
+  - {id: audit, kind: toggle, label: Audit Process Creation เปิดอยู่}
+  - {id: time, kind: toggle, label: log ครอบคลุมเครื่องและช่วงเวลาที่ถาม, default: true}
+  - {id: wiped, kind: toggle, label: มี Event ID 1102 (Security log ถูกล้าง)}
+  - {id: found, kind: toggle, label: ค้นแล้วพบ 4688 ของ procdump64.exe}
+  rows:
+  - - {id: ask, label: คำถาม, note: procdump64.exe ถูกรันไหม}
+  - - {id: q1, label: แหล่งนี้บันทึกไหม, note: audit policy}
+  - - {id: q2, label: ครอบคลุมไหม, note: เครื่องและเวลา}
+  - - {id: q3, label: ถูกลบหรือแก้ไหม, note: Event ID 1102}
+  - - {id: end, label: ข้อสรุป}
+  edges: [[ask, q1], [q1, q2], [q2, q3], [q3, end], [ask, end]]
+  rules:
+  - when: {audit: false, found: true}
+    steps: [พบ 4688 ทั้งที่ตอนนี้ audit ปิดอยู่]
+    result: {status: ต้องตรวจซ้ำ, tone: info, at: q1, summary: audit ปิดอยู่ตอนนี้ แต่เคยเปิดตอนเกิดเหตุ หลักฐานที่พบยังใช้ได้ และควรถามว่าใครปิด audit
+        และเมื่อไร}
+  - when: {found: true}
+    go: [end]
+    steps: [พบ 4688 ที่มีชื่อ process ตรงกัน]
+    result: {status: พบการรัน, tone: error, summary: ยืนยันว่ามี process ชื่อนี้ ขั้นต่อไปคือ pivot ตามเวลา บัญชี และ parent process}
+  - {go: [q1]}
+  - when: {audit: false}
+    steps:
+    - {problem: true, text: '`auditpol` แสดง No Auditing เครื่องนี้ไม่เคยเขียน 4688'}
+    result: {status: ไม่ทราบ, tone: error, at: q1, summary: 'การไม่มี 4688 ไม่บอกอะไรเลย ให้ pivot ไป Sysmon 1, Prefetch, Amcache หรือ EDR และบันทึก coverage
+        gap'}
+  - {go: [q2], steps: [แหล่งนี้บันทึกการสร้าง process]}
+  - when: {time: false}
+    steps:
+    - {problem: true, text: log ถูกเขียนทับหรือไม่ได้ส่งเข้า SIEM ในช่วงนั้น}
+    result: {status: ไม่ทราบ, tone: error, at: q2, summary: คำถามอยู่นอกช่วงที่ log ครอบคลุม ให้หาแหล่งที่เก็บย้อนหลังได้นานกว่า}
+  - {go: [q3], steps: [log ครอบคลุมเครื่องและช่วงเวลา]}
+  - when: {wiped: true}
+    steps:
+    - {problem: true, text: มีคนล้าง Security log}
+    result: {status: ไม่ทราบ และน่าสงสัย, tone: error, at: q3, summary: รายการอาจถูกล้างไปแล้ว ให้ดูสำเนาใน SIEM และหาว่าบัญชีใดเป็นคนล้าง}
+  - go: [end]
+    steps: [ไม่มีสัญญาณการลบ]
+    result:
+      status: ไม่พบ และมีความหมาย
+      tone: ok
+      summary: แหล่งนี้ควรเห็นถ้าเกิดขึ้นจริง จึงใช้หักล้างได้สำหรับชื่อไฟล์นี้ บนเครื่องนี้ ในช่วงเวลานี้ แต่ถ้าเปลี่ยนชื่อไฟล์ก็ต้องค้นด้วย hash
+cases:
+- {status: ไม่ทราบ, at: q1}
+- with: {audit: true}
+  status: ไม่พบ และมีความหมาย
+  reaches: end
+- with: {audit: true, time: false}
+  status: ไม่ทราบ
+  at: q2
+- with: {audit: true, wiped: true}
+  status: ไม่ทราบ และน่าสงสัย
+  at: q3
+- with: {audit: true, found: true}
+  status: พบการรัน
+  reaches: end

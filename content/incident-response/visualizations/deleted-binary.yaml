@@ -1,0 +1,57 @@
+type: flow-simulator
+title: 'ลองเก็บ: binary ที่ถูกลบแล้ว'
+description: การเก็บหลักฐานจาก process 5188 บน web server Linux ที่ binary ถูกลบไปแล้ว เลือกการกระทำแรก และเลือกว่าเครื่องส่ง log ออกไป SIEM หรือไม่ ผลบอกว่ากู้
+  binary ได้หรือไม่ และยังตอบได้ไหมว่าผู้โจมตีเข้ามาทางไหน
+config:
+  inputs:
+  - {id: first, kind: select, label: ทำอย่างแรก, options: [คัดลอก /proc/5188/exe ก่อน, kill 5188 ทันที, reboot เครื่อง]}
+  - {id: siem, kind: toggle, label: ส่ง auth.log และ access log ไป SIEM, default: true}
+  - {id: wipe, kind: toggle, label: ผู้โจมตีได้ root และล้าง log บนเครื่อง}
+  rows:
+  - - {id: web, label: php-fpm, note: www-data}
+  - - {id: sh, label: sh -c curl ..., note: น่าจะเป็น web shell}
+  - - {id: proc, label: /proc/5188/exe, note: (deleted)}
+  - - {id: bin, label: Binary ที่กู้ได้, note: 'hash, YARA'}
+  - - {id: log, label: ช่องทางเข้า, note: 'access log, auth.log'}
+  edges: [[web, sh], [sh, proc], [proc, bin], [bin, log], [proc, log]]
+  rules:
+  - {go: [sh, proc], steps: [php-fpm ไม่ควรเปิด shell และ PID 5188 รันจากไฟล์ใน `/tmp/.x/` ที่ถูกลบแล้ว]}
+  - when: {first: คัดลอก /proc/5188/exe ก่อน}
+    go: [bin]
+    steps: [ตราบใดที่ process ยังอยู่ kernel ยังเก็บไฟล์ไว้ จึง copy ออกมาได้]
+  - when: {first: kill 5188 ทันที}
+    steps:
+    - {problem: true, text: process จบ ลิงก์ใน `/proc` หายไป และพื้นที่ของไฟล์ถูกคืนให้ดิสก์}
+  - when: {first: reboot เครื่อง}
+    steps:
+    - {problem: true, text: 'process, connection และทุกอย่างใน `/proc` หายหมด journal ที่ไม่ persistent ก็หายด้วย'}
+  - when: {first: คัดลอก /proc/5188/exe ก่อน, siem: false, wipe: true}
+    go: [log]
+    steps:
+    - {problem: true, text: log บนเครื่องถูกล้าง และไม่มีสำเนาที่อื่น}
+    result: {status: กู้ binary ได้ แต่ไม่รู้ทางเข้า, tone: info, at: log, summary: 'ใช้ hash ไป sweep เครื่องอื่นได้ ส่วนทางเข้าต้องดูไฟล์ .php ที่ถูกแก้ใกล้
+        02:16'}
+  - when: {siem: false, wipe: true}
+    go: [log]
+    steps:
+    - {problem: true, text: log บนเครื่องถูกล้าง และไม่มีสำเนาที่อื่น}
+    result: {status: เสียทั้งคู่, tone: error, at: proc, summary: ไม่มีทั้ง binary และ log ไม่มีบรรทัดใน auth.log ไม่ได้แปลว่าไม่มีใคร login}
+  - when: {first: คัดลอก /proc/5188/exe ก่อน}
+    go: [log]
+    steps: [log บอกได้ว่ามี `POST` ไปไฟล์ไหน จาก IP ใด]
+    result: {status: ได้ครบ, tone: ok, summary: ได้ binary ไป sweep และได้ทางเข้าไปปิดช่องโหว่}
+  - go: [log]
+    steps: [log บอกได้ว่ามี `POST` ไปไฟล์ไหน จาก IP ใด]
+    result: {status: รู้ทางเข้า แต่เสีย binary, tone: error, at: proc, summary: อาจ carving จากดิสก์ได้ แต่ไม่แน่นอน ครั้งหน้าให้ copy `/proc/<pid>/exe`
+        ก่อนเสมอ}
+cases:
+- {status: ได้ครบ, reaches: log}
+- with: {first: kill 5188 ทันที}
+  status: รู้ทางเข้า แต่เสีย binary
+  at: proc
+- with: {first: reboot เครื่อง, siem: false, wipe: true}
+  status: เสียทั้งคู่
+  at: proc
+- with: {siem: false, wipe: true}
+  status: กู้ binary ได้ แต่ไม่รู้ทางเข้า
+  at: log

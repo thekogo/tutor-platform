@@ -1,0 +1,48 @@
+type: flow-simulator
+title: 'ลองเดินวงจร: เมื่อไรต้องย้อนกลับ'
+description: วงจรสี่ phase ของ NIST SP 800-61 Rev. 2 เลือกได้ว่าระหว่าง containment พบ host ใหม่หรือไม่ ทีมทำอย่างไรกับ host นั้น และข้อเสนอจาก lessons
+  learned มีเจ้าของหรือไม่ ผลแสดงว่าเส้นทางย้อนกลับไป phase ใด และแต่ละงานอยู่ใน Function ใดของ CSF 2.0
+config:
+  inputs:
+  - {id: newhost, kind: toggle, label: ระหว่าง containment พบ indicator บน host ใหม่, default: true}
+  - {id: react, kind: select, label: เมื่อพบ host ใหม่ ทีมเลือก, options: [ย้อนไปวิเคราะห์, eradicate เครื่องแรกต่อทันที]}
+  - {id: owner, kind: toggle, label: ข้อเสนอจาก lessons learned มีเจ้าของและกำหนดเวลา, default: true}
+  rows:
+  - - {id: prep, label: Preparation, note: 'Rev. 3: GV, ID, PR'}
+  - - {id: detect, label: Detection and Analysis, note: 'Rev. 3: DE, RS'}
+  - - {id: contain, label: 'Containment, Eradication and Recovery', note: 'Rev. 3: RS, RC'}
+  - - {id: post, label: Post-Incident Activity, note: 'Rev. 3: ID.IM'}
+  edges: [[prep, detect], [detect, contain], [contain, detect], [contain, post], [post, prep]]
+  rules:
+  - {go: [detect], steps: [ตรวจพบ วิเคราะห์ และประกาศ incident]}
+  - {go: [contain], steps: [isolate host ที่ติด]}
+  - when: {newhost: true, react: eradicate เครื่องแรกต่อทันที}
+    steps:
+    - {problem: true, text: sweep พบ indicator บน host ที่ไม่เคยอยู่ใน scope แต่ทีมกำจัดเฉพาะเครื่องแรก}
+    result:
+      status: กำจัดไม่หมด
+      tone: error
+      at: contain
+      summary: scope ยังไม่ครบ ผู้โจมตียังอยู่ในเครื่องที่สอง คิดว่าวงจรเป็นเส้นตรงคือข้อผิดพลาดที่พบบ่อยที่สุด
+  - when: {newhost: true}
+    go: [detect, contain]
+    steps: [พบ host ใหม่ จึงย้อนกลับไปวิเคราะห์ตามลูกศรของ Rev. 2, กำหนด scope ใหม่ แล้วจึง contain และ eradicate พร้อมกันทุกเครื่อง]
+  - {go: [post], steps: [eradication อยู่ใน Respond ส่วนการ restore อยู่ใน Recover, ประชุม lessons learned]}
+  - when: {owner: false}
+    steps:
+    - {problem: true, text: ข้อเสนออยู่ในรายงาน แต่ไม่มีใครรับไปทำ}
+    result: {status: ลูปขาด, tone: error, at: post, summary: เหตุเดิมมีโอกาสเกิดซ้ำ เพราะบทเรียนไม่ได้เปลี่ยน control ใดเลย}
+  - go: [prep]
+    steps: [บทเรียนกลับไปปรับ Preparation ส่วน Rev. 3 ให้ป้อนกลับทุก Function]
+    result: {status: ครบวงจร, tone: ok, summary: 'วงจรไม่ใช่เส้นตรง: ย้อนไปวิเคราะห์ได้ทุกเมื่อ และจบด้วยการปรับการเตรียมพร้อม'}
+cases:
+- {status: ครบวงจร, reaches: prep}
+- with: {react: eradicate เครื่องแรกต่อทันที}
+  status: กำจัดไม่หมด
+  at: contain
+- with: {owner: false}
+  status: ลูปขาด
+  at: post
+- with: {newhost: false}
+  status: ครบวงจร
+  reaches: prep

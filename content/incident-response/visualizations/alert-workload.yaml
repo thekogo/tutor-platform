@@ -1,0 +1,37 @@
+type: calculator
+title: 'ลองหาสาเหตุ: คนพลาดหรืองานล้น'
+description: ภาระงานคัดกรอง alert ปรับจำนวน alert ต่อวัน จำนวน analyst เวลาที่ใช้ต่อ alert และสัดส่วน noise ที่ rule tuning ตัดออกได้ ผลบอกชั่วโมงงานที่ต้องใช้ต่อคนเทียบกับกะ
+  8 ชั่วโมง ตัวเลขเริ่มต้นเป็นค่าสมมติ
+config:
+  inputs:
+  - {id: al, kind: range, label: alert ต่อวัน, min: 50, max: 800, step: 10, default: 400}
+  - {id: ppl, kind: range, label: analyst, min: 1, max: 8, step: 1, default: 2, unit: ' คน'}
+  - {id: mins, kind: range, label: เวลาตรวจต่อ alert, min: 1, max: 15, step: 1, default: 6, unit: ' นาที'}
+  - {id: tune, kind: range, label: rule tuning ตัด noise ได้, min: 0, max: 90, step: 5, default: 0, unit: '%'}
+  values:
+  - {id: need, label: งานต่อคนต่อวัน, formula: al * (1 - tune / 100) * mins / 60 / ppl, digits: 1, unit: ' ชม.'}
+  - {id: can, label: เวลาที่มีจริงต่อ alert ในกะ 8 ชม., formula: 8 * 60 * ppl / (al * (1 - tune / 100)), digits: 1, unit: ' นาที'}
+  chart:
+    kind: bar
+    label: ชั่วโมงต่อคนต่อวัน
+    unit: ' ชม.'
+    digits: 1
+    bars:
+    - {label: งานที่ต้องทำ, to: need}
+    - {label: กะทำงาน, to: '8'}
+    min: 0
+  messages:
+  - when: need > 8
+    tone: error
+    text: งานเกินเวลาที่มี ใครมานั่งตรงนี้ก็ต้องรีบปิด alert การปิด credential dumping เป็น false positive จึงเป็นปัญหาของระบบ ลงโทษ analyst แล้วเหตุเดิมจะเกิดอีก
+  - {when: need > 6, tone: info, text: ทันแบบเต็มกะ ไม่มีเวลาสืบต่อหรือปรับ rule วันที่ alert เพิ่มก็จะล้นทันที}
+  - {tone: ok, text: มีเวลาตรวจตามที่ควร ถ้ายังพลาดจึงค่อยดูเรื่อง playbook เครื่องมือ และบริบทที่ alert ให้มา แล้วจำลองการโจมตีว่า rule ใหม่ยังจับได้}
+cases:
+- values: {need: 20, can: 2.4}
+  tone: error
+- with: {tune: 75}
+  values: {need: 5, can: 9.6}
+  tone: ok
+- with: {ppl: 5}
+  values: {need: 8, can: 6}
+  tone: info

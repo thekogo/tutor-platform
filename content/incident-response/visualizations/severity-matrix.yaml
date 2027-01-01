@@ -1,0 +1,85 @@
+type: flow-simulator
+title: 'ลองประเมิน: severity กับ priority'
+description: ใช้ severity matrix ของบริษัทในตัวอย่าง เลือกผลต่อบริการ บัญชีที่ถูกยึด หลักฐานเรื่องข้อมูลส่วนบุคคล และเหตุยังดำเนินอยู่หรือไม่ ผลคือ SEV1
+  ถึง SEV4 กับลำดับการลงมือ
+config:
+  inputs:
+  - {id: service, kind: select, label: ระบบสำคัญ, options: [ใช้งานได้, หยุดสำหรับผู้ใช้บางส่วน, หยุดสำหรับผู้ใช้ทั้งหมด]}
+  - {id: account, kind: select, label: บัญชีที่ถูกยึด, options: [ผู้ใช้ทั่วไป, ไม่มี, domain admin]}
+  - {id: data, kind: select, label: ข้อมูลส่วนบุคคล, options: [มีสัญญาณเข้าถึง ยังไม่ยืนยัน, ไม่มีสัญญาณ, ยืนยันว่ารั่ว]}
+  - {id: ongoing, kind: toggle, label: ผู้โจมตียังเข้าถึงได้อยู่, default: true}
+  rows:
+  - - {id: case, label: เคสเข้ามา}
+  - - {id: impact, label: ดูผลกระทบ, note: บริการ บัญชี ข้อมูล}
+  - - {id: sev1, label: SEV1, note: แจ้ง CISO + IC}
+    - {id: sev2, label: SEV2, note: แจ้ง IR lead}
+    - {id: sev3, label: SEV3, note: คิวปกติ}
+  - - {id: prio, label: Priority, note: ผลกระทบ + ความเร่งด่วน}
+  edges: [[case, impact], [impact, sev1], [impact, sev2], [impact, sev3], [sev1, prio], [sev2, prio], [sev3, prio]]
+  rules:
+  - {go: [impact], steps: [ประเมินจากผลกระทบ ไม่ใช่จากชื่อ malware]}
+  - when: {account: domain admin}
+    go: [sev1]
+    steps: [บัญชี domain admin ถูกยึด เข้าเกณฑ์ SEV1]
+  - when:
+      account: {not: domain admin}
+      service: หยุดสำหรับผู้ใช้ทั้งหมด
+    go: [sev1]
+    steps: [ระบบสำคัญหยุดสำหรับผู้ใช้ทั้งหมด เข้าเกณฑ์ SEV1]
+  - when:
+      account: {not: domain admin}
+      service: {not: หยุดสำหรับผู้ใช้ทั้งหมด}
+      data: ยืนยันว่ารั่ว
+    go: [sev1]
+    steps: [ยืนยันว่าข้อมูลส่วนบุคคลรั่ว เข้าเกณฑ์ SEV1 และ DPO ต้องรู้ภายใน 1 ชั่วโมง]
+  - when: {account: domain admin, ongoing: true}
+    go: [prio]
+    result: {status: SEV1 ทำก่อนทุกเคส, tone: error, summary: แจ้ง CISO และ IC ทันที ผู้โจมตียังเข้าถึงได้ ผลกระทบจึงยังขยาย}
+  - when: {service: หยุดสำหรับผู้ใช้ทั้งหมด, ongoing: true}
+    go: [prio]
+    result: {status: SEV1 ทำก่อนทุกเคส, tone: error, summary: แจ้ง CISO และ IC ทันที ผลกระทบยังขยายอยู่}
+  - when: {data: ยืนยันว่ารั่ว, ongoing: true}
+    go: [prio]
+    result: {status: SEV1 ทำก่อนทุกเคส, tone: error, summary: แจ้ง CISO และ IC ทันที DPO เริ่มประเมินหน้าที่แจ้งเหตุตาม PDPA}
+  - when: {account: domain admin}
+    go: [prio]
+    result: {status: SEV1 หยุดขยายแล้ว, tone: info, summary: ยังต้องแจ้งตาม matrix แต่ถ้ามี SEV1 อีกเคสที่ยังลุกลาม เคสนั้นมาก่อน}
+  - when: {service: หยุดสำหรับผู้ใช้ทั้งหมด}
+    go: [prio]
+    result: {status: SEV1 หยุดขยายแล้ว, tone: info, summary: ยังต้องแจ้งตาม matrix แต่ถ้ามี SEV1 อีกเคสที่ยังลุกลาม เคสนั้นมาก่อน}
+  - when: {data: ยืนยันว่ารั่ว}
+    go: [prio]
+    result: {status: SEV1 หยุดขยายแล้ว, tone: info, summary: ยังต้องแจ้งตาม matrix และเริ่มประเมินหน้าที่แจ้งเหตุ}
+  - when: {service: ใช้งานได้, account: ไม่มี, data: ไม่มีสัญญาณ}
+    go: [sev3]
+    steps: [ไม่มีบัญชีถูกยึด ไม่มีสัญญาณเรื่องข้อมูล และบริการยังใช้ได้]
+  - when: {service: ใช้งานได้, account: ไม่มี, data: ไม่มีสัญญาณ, ongoing: false}
+    go: [prio]
+    result: {status: SEV3 คิวปกติ, tone: ok, summary: 'เหมือนเคส A: ransomware บนเครื่องเดียวที่ isolate แล้ว ฟังดูน่ากลัว แต่ไม่ขยายต่อ'}
+  - when: {service: ใช้งานได้, account: ไม่มี, data: ไม่มีสัญญาณ}
+    go: [prio]
+    result:
+      status: ยังเป็น SEV3 ไม่ได้
+      tone: error
+      at: impact
+      summary: matrix ให้ SEV3 เฉพาะ malware ที่ contain แล้ว ถ้าผู้โจมตียังเข้าถึงได้ ให้ contain และประเมินใหม่
+  - {go: [sev2], steps: [เข้าเกณฑ์ SEV2 อย่างน้อยหนึ่งข้อ]}
+  - when: {ongoing: true}
+    go: [prio]
+    result: {status: SEV2 ทำก่อนเคสที่หยุดแล้ว, tone: error, summary: 'เหมือนเคส B: แจ้ง IR lead ภายใน 1 ชั่วโมง ถ้ายืนยันว่าข้อมูลรั่วต้องยกเป็น SEV1'}
+  - go: [prio]
+    result: {status: SEV2 หยุดขยายแล้ว, tone: info, summary: แจ้ง IR lead ภายใน 1 ชั่วโมง แล้วประเมินใหม่เมื่อมีหลักฐานใหม่}
+cases:
+- {status: SEV2 ทำก่อนเคสที่หยุดแล้ว, reaches: prio}
+- with: {account: ไม่มี, data: ไม่มีสัญญาณ, ongoing: false}
+  status: SEV3 คิวปกติ
+  reaches: prio
+- with: {data: ยืนยันว่ารั่ว}
+  status: SEV1 ทำก่อนทุกเคส
+  reaches: prio
+- with: {account: domain admin, ongoing: false}
+  status: SEV1 หยุดขยายแล้ว
+  reaches: prio
+- with: {account: ไม่มี, data: ไม่มีสัญญาณ, service: หยุดสำหรับผู้ใช้บางส่วน, ongoing: false}
+  status: SEV2 หยุดขยายแล้ว
+  reaches: prio

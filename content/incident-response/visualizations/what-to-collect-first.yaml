@@ -1,0 +1,62 @@
+type: flow-simulator
+title: 'ลองเลือก: ทำอะไรก่อน อะไรหาย'
+description: เครื่อง FIN-WS07 ที่ PowerShell ต่อออกภายนอกเป็นระยะ เลือกการกระทำแรกและเลือกได้ว่ากำลังเข้ารหัสไฟล์อยู่หรือไม่ ผลบอกว่าหลักฐานใดหายและสมมติฐานใดทดสอบไม่ได้อีก
+config:
+  inputs:
+  - {id: first, kind: select, label: ทำอย่างแรก, options: [dump memory, reboot, full disk image, isolate ผ่าน EDR]}
+  - {id: enc, kind: toggle, label: เครื่องกำลังเข้ารหัสไฟล์อยู่}
+  rows:
+  - - {id: alert, label: FIN-WS07, note: PowerShell ต่อออกภายนอก}
+  - - {id: mem, label: Memory, note: 'payload, key'}
+  - - {id: net, label: Network และ process, note: connection ที่เปิดอยู่}
+  - - {id: disk, label: Disk, note: 'log, registry, ไฟล์'}
+  - - {id: ext, label: Log ภายนอก, note: 'proxy, firewall, DNS'}
+  edges: [[alert, mem], [mem, net], [net, disk], [disk, ext], [alert, net], [alert, disk]]
+  rules:
+  - when: {enc: true, first: dump memory}
+    steps:
+    - {problem: true, text: ระหว่างรอ dump ไฟล์ถูกเข้ารหัสเพิ่มทุกวินาที}
+    result: {status: เสียหายเพิ่ม, tone: error, at: mem, summary: ลำดับความผันผวนเป็นหลักตั้งต้น ไม่ใช่กฎที่ชนะทุกอย่าง กรณีนี้ต้อง isolate ทันทีและบันทึกเหตุผล}
+  - when: {enc: true, first: isolate ผ่าน EDR}
+    go: [net, disk, ext]
+    steps: [ความเสียหายหยุด, connection ที่เปิดอยู่ถูกตัด แต่ memory ยังอยู่ จึง dump ต่อได้]
+    result: {status: ถูกต้องสำหรับ ransomware, tone: ok, summary: ยอมเสียหลักฐานบางส่วนเพื่อหยุดความเสียหาย แล้วเก็บ memory ต่อทันที อย่า reboot}
+  - when: {first: reboot}
+    go: [disk]
+    steps:
+    - {problem: true, text: 'memory หายทั้งหมด: payload ที่โหลดไว้ key และ connection'}
+    result: {status: หลักฐานใน memory หายถาวร, tone: error, at: disk, summary: สมมติฐานว่าเป็น fileless ทดสอบไม่ได้อีก การไม่พบไฟล์บน disk จึงไม่ได้หักล้างอะไร}
+  - when: {first: full disk image}
+    go: [disk]
+    steps:
+    - {problem: true, text: copy ใช้เวลาหลายชั่วโมง ระหว่างนั้น memory เปลี่ยนไปเรื่อย ๆ}
+    result: {status: ช้าเกินไป, tone: error, at: disk, summary: เก็บของที่ทนที่สุดก่อนของที่หายเร็วที่สุด ให้ทำ triage ก่อน แล้วค่อยตัดสินใจทำ full image}
+  - when: {first: isolate ผ่าน EDR}
+    go: [net]
+    steps:
+    - {problem: true, text: connection ที่เปิดอยู่ถูกตัด และ beacon หยุด}
+    result:
+      status: ได้ไม่ครบ
+      tone: info
+      at: net
+      summary: memory ยังอยู่ แต่พลาดสถานะเครือข่ายขณะนั้น ถ้าไม่มีความเสียหายที่กำลังลุกลาม ให้เก็บ memory และ connection ก่อนแล้วค่อย isolate
+  - {go: [mem], steps: [dump RAM ไปเก็บปลายทางภายนอก]}
+  - {go: [net], steps: ['บันทึก connection, process tree และ command line แล้ว isolate ผ่าน EDR']}
+  - {go: [disk], steps: ['เก็บ event logs, registry hives และ prefetch']}
+  - go: [ext]
+    steps: [ขอ log ก่อน retention หมด]
+    result: {status: ได้หลักฐานครบ, tone: ok, summary: เก็บจากสิ่งที่หายเร็วที่สุดไปหาสิ่งที่อยู่นานที่สุด}
+cases:
+- {status: ได้หลักฐานครบ, reaches: ext}
+- with: {first: reboot}
+  status: หลักฐานใน memory หายถาวร
+  at: disk
+- with: {enc: true}
+  status: เสียหายเพิ่ม
+  at: mem
+- with: {enc: true, first: isolate ผ่าน EDR}
+  status: ถูกต้องสำหรับ ransomware
+  reaches: ext
+- with: {first: full disk image}
+  status: ช้าเกินไป
+  at: disk

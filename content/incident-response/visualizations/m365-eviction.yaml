@@ -1,0 +1,54 @@
+type: flow-simulator
+title: 'ลองไล่ผู้โจมตี: รีเซ็ตรหัสผ่านพอไหม'
+description: การกักกันบัญชี Microsoft 365 ที่ถูกบุกรุก เลือกวิธีที่ผู้โจมตีเข้ามา แล้วเลือกว่าเพิกถอน session ถอน consent ของแอป และลบ rule กับ MFA method
+  แปลกปลอมหรือไม่ โดยรีเซ็ตรหัสผ่านไปแล้วเสมอ ผลบอกช่องทางที่ยังเหลือ
+config:
+  inputs:
+  - {id: way, kind: select, label: ผู้โจมตีเข้ามาด้วย, options: ['AiTM: ขโมย session', Consent ให้แอปอันตราย]}
+  - {id: rev, kind: toggle, label: Revoke sessions}
+  - {id: con, kind: toggle, label: ถอน consent ของแอปที่ไม่รู้จัก}
+  - {id: rule, kind: toggle, label: 'ลบ rule, forwarding และ MFA method ที่ผู้โจมตีเพิ่ม'}
+  rows:
+  - - {id: att, label: ผู้โจมตี}
+  - - {id: pw, label: รหัสผ่าน, note: รีเซ็ตแล้ว}
+    - {id: ses, label: Session ที่ขโมยมา, note: refresh token}
+    - {id: app, label: แอป OAuth, note: Mail.Read}
+  - - {id: mb, label: Mailbox ของ somchai}
+  - - {id: hid, label: Rule ชื่อ .., note: ซ่อนเมล invoice}
+  edges: [[att, pw], [att, ses], [att, app], [ses, mb], [app, mb], [mb, hid]]
+  rules:
+  - {steps: [รหัสผ่านเดิมใช้ไม่ได้แล้ว]}
+  - when: {way: 'AiTM: ขโมย session', rev: false}
+    go: [ses, mb]
+    steps:
+    - {problem: true, text: session ที่ขโมยมาผ่าน MFA แล้ว การรีเซ็ตรหัสผ่านอย่างเดียวจึงไม่พอ}
+    result: {status: ยังเข้าได้ด้วย session, tone: error, at: ses, summary: ใช้ `Revoke-MgUserSignInSession` แล้วรอ access token ที่ออกไปแล้วหมดอายุ}
+  - when: {way: Consent ให้แอปอันตราย, con: false}
+    go: [app, mb]
+    steps:
+    - {problem: true, text: แอปใช้ token ของตัวเอง ไม่ได้ใช้รหัสผ่านของผู้ใช้}
+    result: {status: ยังอ่านเมลได้ผ่านแอป, tone: error, at: app, summary: ต้องถอน permission grant ของแอปใน Entra ID}
+  - {steps: [ช่องทางที่ใช้เข้ามาถูกปิดแล้ว access token ที่ออกไปแล้วอาจยังใช้ได้จนหมดอายุ]}
+  - when: {rule: false}
+    steps:
+    - {problem: true, text: rule ยังย้ายเมลเรื่องการจ่ายเงินไป RSS Feeds และ MFA method ที่ผู้โจมตีลงทะเบียนยังอยู่}
+    result: {status: ยังมีของค้าง, tone: error, at: hid, summary: ผู้ใช้จะไม่เห็นเมลทักท้วง และผู้โจมตีอาจมีทางกลับมา บันทึก rule ก่อนลบ}
+  - {steps: ['rule, forwarding และ MFA method แปลกปลอมถูกลบหลังบันทึกแล้ว']}
+  - when: {way: 'AiTM: ขโมย session', con: false}
+    result: {status: ยังตรวจไม่ครบ, tone: info, at: app, summary: ยังไม่ได้ตรวจ consent ระหว่างที่บัญชีถูกบุกรุก ผู้โจมตีอาจเพิ่มแอปไว้}
+  - when: {way: Consent ให้แอปอันตราย, rev: false}
+    result: {status: ยังตรวจไม่ครบ, tone: info, at: ses, summary: ยังไม่ได้เพิกถอน session ซึ่งทำได้เร็ว จึงควรทำทุกครั้ง}
+  - result: {status: ปิดครบทุกทางที่รู้, tone: ok, summary: ค้น IP 198.51.100.61 ทั้ง tenant ต่อ เพื่อหาบัญชีอื่น}
+cases:
+- {status: ยังเข้าได้ด้วย session, at: ses}
+- with: {way: Consent ให้แอปอันตราย, rev: true}
+  status: ยังอ่านเมลได้ผ่านแอป
+  at: app
+- with: {rev: true}
+  status: ยังมีของค้าง
+  at: hid
+- with: {rev: true, rule: true}
+  status: ยังตรวจไม่ครบ
+  at: app
+- with: {rev: true, rule: true, con: true}
+  status: ปิดครบทุกทางที่รู้

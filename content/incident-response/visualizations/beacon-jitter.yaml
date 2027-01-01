@@ -1,0 +1,36 @@
+type: calculator
+title: 'ลองเพิ่ม jitter: beacon ยังดูออกไหม'
+description: ช่วงห่างระหว่าง connection 24 ครั้งของ beacon ตัวหนึ่ง ปรับจังหวะหลักและ jitter ได้ ผลคือช่วงสั้นสุด ยาวสุด และจำนวนครั้งที่ตรงกับจังหวะหลักภายใน
+  1 วินาที เป็นข้อมูลจำลอง
+config:
+  inputs:
+  - {id: base, kind: range, label: จังหวะหลัก, min: 30, max: 120, step: 10, default: 60, unit: ' วินาที'}
+  - {id: jit, kind: range, label: jitter, min: 0, max: 50, step: 1, default: 8, unit: '%'}
+  values:
+  - {id: lo_, label: ช่วงห่างสั้นสุดที่เป็นไปได้, formula: base * (1 - jit / 100), digits: 1, unit: ' วินาที'}
+  - {id: hi_, label: ช่วงห่างยาวสุดที่เป็นไปได้, formula: base * (1 + jit / 100), digits: 1, unit: ' วินาที'}
+  - id: same
+    label: ครั้งที่ห่างจากจังหวะหลักไม่เกิน 1 วินาที
+    formula: sum(i, 1, 24, abs(base * (1 + jit / 100 * (2 * mod(i * 0.618034, 1) - 1)) - base) <= 1)
+    unit: ' จาก 24 ครั้ง'
+  chart:
+    kind: line
+    x: {label: connection ครั้งที่, min: '1', max: '24', whole: true}
+    y: {label: ช่วงห่าง, unit: ' วินาที', min: 0, max: 180}
+    series:
+    - {label: ช่วงห่าง, formula: 'base * (1 + jit / 100 * (2 * mod(x * 0.618034, 1) - 1))'}
+    references:
+    - {at: base, label: จังหวะหลัก}
+  messages:
+  - {when: jit == 0, tone: ok, text: ตรงเป๊ะทุกครั้ง การค้นหา interval ที่เท่ากันจับได้ แต่ beacon จริงมักไม่เป็นแบบนี้}
+  - {when: jit <= 20, tone: info, text: 'ตรงจังหวะหลักแค่ {{same}} ถ้าค้นหาค่าที่เท่ากันจะพลาด แต่ช่วงห่างยังเกาะกลุ่มแคบ ดูจาก median และการกระจายจะเห็น'}
+  - {tone: error, text: กระจายกว้างมาก ดูช่วงห่างอย่างเดียวอาจไม่พอ ให้ดูขนาดข้อมูลที่คงที่ จำนวนเครื่องที่คุยกับปลายทางนี้ และดูข้อมูลให้ยาวขึ้น}
+cases:
+- values: {lo_: 55.2, hi_: 64.8}
+  tone: info
+- with: {jit: 0}
+  values: {lo_: 60, hi_: 60, same: 24}
+  tone: ok
+- with: {jit: 50}
+  values: {lo_: 30, hi_: 90}
+  tone: error

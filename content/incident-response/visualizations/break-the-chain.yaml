@@ -1,0 +1,65 @@
+type: flow-simulator
+title: 'ลองตัด: หยุดที่ขั้นไหน เหลืออะไรค้าง'
+description: การโจมตี WS-ACC-07 ด้วยอีเมลแนบ invoice.iso ไล่ตาม kill chain เลือกขั้นที่ถูกบล็อก และเลือกได้ว่าทีมย้อนหาขั้นก่อนหน้าหรือไม่ ผลบอกว่าการโจมตีหยุดที่ไหนและมีอะไรยังค้างอยู่
+config:
+  inputs:
+  - id: block
+    kind: select
+    label: ฝ่ายป้องกันบล็อกที่
+    options:
+    - 'C2: บล็อกโดเมนของ beacon'
+    - 'Delivery: mail gateway กักอีเมล'
+    - 'Exploitation: ห้าม PowerShell จากไฟล์ .lnk'
+    - 'Installation: EDR กันการสร้าง Run key'
+    - ไม่มีอะไรบล็อก
+  - {id: back, kind: toggle, label: ย้อนหาหลักฐานของขั้นก่อนหน้า}
+  rows:
+  - - {id: deliver, label: Delivery, note: อีเมลแนบ invoice.iso}
+  - - {id: exploit, label: Exploitation, note: invoice.lnk เปิด PowerShell}
+  - - {id: install, label: Installation, note: Run key ชื่อ Updater}
+  - - {id: c2, label: C2, note: beacon ทุก 60 วินาที}
+  - - {id: act, label: Actions on Objectives, note: ขโมยหรือเข้ารหัส}
+  edges: [[deliver, exploit], [exploit, install], [install, c2], [c2, act]]
+  rules:
+  - {steps: ['อีเมลแนบ `invoice.iso` มาถึงเมื่อ 09:12']}
+  - when: {block: 'Delivery: mail gateway กักอีเมล'}
+    steps:
+    - {problem: true, text: mail gateway กักอีเมลไว้}
+    result: {status: หยุดที่ Delivery, tone: ok, at: deliver, summary: ไม่มีเครื่องติด แต่ควรวิเคราะห์อีเมลที่ถูกกักด้วย เพราะให้ตัวบ่งชี้ของแคมเปญเดียวกัน}
+  - {go: [exploit], steps: [ผู้ใช้เปิด `invoice.lnk`]}
+  - when: {block: 'Exploitation: ห้าม PowerShell จากไฟล์ .lnk'}
+    steps:
+    - {problem: true, text: PowerShell ไม่ได้รัน}
+    result: {status: หยุดที่ Exploitation, tone: ok, at: exploit, summary: เครื่องนี้รอด แต่ผู้รับคนอื่นมีอีเมลเดียวกันอยู่ ให้ค้นและลบจากทุกกล่อง}
+  - {go: [install], steps: ['`powershell.exe` ทำงานบนเครื่องแล้ว']}
+  - when: {block: 'Installation: EDR กันการสร้าง Run key'}
+    steps:
+    - {problem: true, text: สร้าง Run key ไม่ได้ จึงไม่มี persistence}
+    result: {status: หยุดที่ Installation, tone: info, at: install, summary: โค้ดเคยทำงานแล้ว ต้องตรวจว่าทำอะไรไปก่อนถูกหยุด และหาผู้รับอีเมลคนอื่น}
+  - {go: [c2], steps: [Run key ทำให้มัลแวร์กลับมาทุกครั้งที่ logon]}
+  - when: {block: 'C2: บล็อกโดเมนของ beacon', back: true}
+    steps: ['ย้อนจาก C2 ไปพบ Run key, `invoice.lnk` และอีเมลต้นทาง']
+    result: {status: หยุดที่ C2 และเก็บครบ, tone: ok, at: c2, summary: ลบ persistence และค้นผู้รับอีเมลแบบเดียวกันได้ทั้งหมด จึงรู้ scope จริง}
+  - when: {block: 'C2: บล็อกโดเมนของ beacon'}
+    steps:
+    - {problem: true, text: บล็อกโดเมนแล้วปิดเคส}
+    result:
+      status: หยุด C2 ได้ แต่ยังไม่จบ
+      tone: error
+      at: c2
+      summary: Run key ยังอยู่ในเครื่อง และผู้รับอีเมลคนอื่นยังเปิดไฟล์ได้ ผู้โจมตีแค่เปลี่ยนโดเมนก็กลับมาได้
+  - go: [act]
+    steps:
+    - {problem: true, text: ผู้โจมตีสั่งงานได้}
+    result: {status: การโจมตีสำเร็จ, tone: error, at: act, summary: ไม่มีขั้นใดถูกตัดเลย ขั้นนี้อาจเป็นการขโมยข้อมูล เข้ารหัส หรือขยายไปเครื่องอื่น}
+cases:
+- {status: หยุด C2 ได้ แต่ยังไม่จบ, at: c2}
+- with: {back: true}
+  status: หยุดที่ C2 และเก็บครบ
+  at: c2
+- with: {block: 'Delivery: mail gateway กักอีเมล'}
+  status: หยุดที่ Delivery
+  at: deliver
+- with: {block: ไม่มีอะไรบล็อก}
+  status: การโจมตีสำเร็จ
+  reaches: act

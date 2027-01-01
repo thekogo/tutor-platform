@@ -1,0 +1,57 @@
+type: flow-simulator
+title: 'ลองเก็บ: memory ยังเหลืออยู่ที่ไหน'
+description: การหาแหล่ง memory จากเครื่องที่ต้องสงสัย เลือกสภาพของเครื่องและที่เก็บไฟล์ dump ผลบอกว่าได้ memory ครบ มี smear หรือได้เพียงเศษข้อมูล และสรุปอะไรได้
+config:
+  inputs:
+  - {id: state, kind: select, label: สภาพเครื่อง, options: [เครื่องจริงที่ยังเปิดอยู่, VM ที่ยังเปิดอยู่, ถูก reboot ไปแล้ว, hibernate อยู่]}
+  - {id: out, kind: select, label: เขียนผลลัพธ์ไปที่, options: [USB หรือ share ของทีม, 'ไดรฟ์ C: ของเครื่องนั้น']}
+  rows:
+  - - {id: m, label: เครื่องที่ต้องสงสัย}
+  - - {id: live, label: 'WinPmem, DumpIt', note: อ่านทีละหน้า}
+    - {id: snap, label: Hypervisor snapshot, note: .vmem + .vmsn}
+    - {id: hib, label: hiberfil.sys, note: สำเนา RAM}
+    - {id: page, label: pagefile.sys, note: เศษข้อมูล}
+  - - {id: ver, label: Hash และบันทึก}
+  - - {id: vol, label: วิเคราะห์}
+  edges: [[m, live], [m, snap], [m, hib], [m, page], [live, ver], [snap, ver], [hib, ver], [page, ver], [ver, vol]]
+  rules:
+  - when: {state: เครื่องจริงที่ยังเปิดอยู่, out: 'ไดรฟ์ C: ของเครื่องนั้น'}
+    go: [live]
+    steps:
+    - {problem: true, text: dump ขนาดเท่า RAM ทับพื้นที่ unallocated ที่อาจมีไฟล์ที่ถูกลบ}
+    result: {status: ได้ memory แต่ทำลายหลักฐานบนดิสก์, tone: error, at: live, summary: ให้เขียนไปสื่อภายนอกเสมอ แล้ว hash ทันที}
+  - when: {state: เครื่องจริงที่ยังเปิดอยู่}
+    go: [live, ver, vol]
+    steps: [เครื่องยังทำงานระหว่างอ่าน แต่ละหน้าจึงมาจากคนละเวลา (smear), จดเวลาเริ่มและจบไว้ใช้อธิบาย]
+    result: {status: ได้ memory ครบ อาจมี smear, tone: ok, summary: ถ้า plugin ให้ผลแปลก เทียบหลาย plugin ก่อนสรุปว่าเป็น rootkit}
+  - when: {state: VM ที่ยังเปิดอยู่}
+    go: [snap, ver, vol]
+    steps: [hypervisor หยุด guest ไว้ จึงไม่มี smear และไม่มีโค้ดของเรารันใน guest, เก็บไฟล์ metadata คู่กับ .vmem ด้วย]
+    result: {status: ได้ memory ครบ ไม่มี smear, tone: ok, summary: ผลลัพธ์อยู่ที่ storage ของ hypervisor ไม่ใช่ในเครื่อง guest}
+  - when: {state: hibernate อยู่}
+    go: [hib, ver, vol]
+    steps: [เป็น RAM ณ ตอน hibernate แบบบีบอัด ต้องแปลงก่อนวิเคราะห์]
+    result: {status: ได้ภาพของอดีต, tone: info, summary: ใช้ได้ดีถ้า hibernate หลังเกิดเหตุ ตรวจเวลาของไฟล์ก่อน และเก็บโดยไม่เปิดเครื่องขึ้นมา}
+  - when: {state: ถูก reboot ไปแล้ว}
+    go: [page, ver, vol]
+    steps:
+    - {problem: true, text: RAM เดิมหายหมดแล้ว เหลือหน้าที่เคยถูก page out ถ้าไม่ได้ตั้งให้ล้างตอน shutdown}
+    result:
+      status: เหลือแค่เศษข้อมูล
+      tone: error
+      at: m
+      summary: เจอ string ของ C2 ได้ แต่บอกเวลาและ process ไม่ได้ และการไม่พบ process ใน RAM ใหม่ไม่ได้พิสูจน์ว่าไม่เคยมี
+cases:
+- {status: ได้ memory ครบ อาจมี smear, reaches: vol}
+- with: {out: 'ไดรฟ์ C: ของเครื่องนั้น'}
+  status: ได้ memory แต่ทำลายหลักฐานบนดิสก์
+  at: live
+- with: {state: VM ที่ยังเปิดอยู่}
+  status: ได้ memory ครบ ไม่มี smear
+  reaches: vol
+- with: {state: ถูก reboot ไปแล้ว}
+  status: เหลือแค่เศษข้อมูล
+  at: m
+- with: {state: hibernate อยู่}
+  status: ได้ภาพของอดีต
+  reaches: vol

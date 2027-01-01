@@ -45,6 +45,10 @@ lessons:
 
       การตีความ: worker ของ php-fpm ไม่ควร spawn shell เลย จึงเป็นเหตุให้สงสัย web shell อย่างแรง ส่วน process 5188 รันจาก binary ที่ถูกลบแล้ว และตั้งชื่อเลียนแบบ kernel thread (`kworker`) responder คัดลอก `/proc/5188/exe` ออกมาเก็บเป็นหลักฐานก่อนทำอย่างอื่น จากนั้นค้นหาไฟล์ `.php` ใน web root ที่ถูกแก้ไขใกล้เวลา 02:16 และดู access log ว่ามี `POST` ไปยังไฟล์นั้นจาก IP ใด
 
+      process 5188 รันจากไฟล์ที่ถูกลบไปแล้ว ลองเลือกสิ่งที่จะทำเป็นอย่างแรก แล้วดูว่าเหลืออะไร
+
+      {{visualization: deleted-binary}}
+
       ## สมมติฐานและการตรวจสอบ
 
       - **H: เข้ามาทาง SSH brute force** ถ้าจริง ควรเห็น `Failed password` จำนวนมากตามด้วย `Accepted password` จาก IP เดียวกันใน auth.log และ `lastb`/`last` ถ้าบัญชีนั้นใช้ได้แต่ key-based login หลักฐานนี้จะขัดแย้งกับสมมติฐาน
@@ -113,6 +117,10 @@ lessons:
 
       **การกักกัน EC2** ตามแนวทางของ AWS Security Incident Response Guide: เปิด termination protection, เปลี่ยน security group เป็น isolation group ที่ไม่มี rule (connection ที่ถูก track อยู่แล้วจะไม่ถูกตัด จึงอาจต้องใช้ NACL ร่วมด้วย), ถอดออกจาก Auto Scaling group และ load balancer, เก็บ memory ก่อน stop แล้ว snapshot EBS volume ไปวิเคราะห์ในบัญชี forensic แยกต่างหาก
 
+      ผู้โจมตีใช้ key ที่หลุดสร้างทางเข้าเพิ่มไว้แล้ว ลองปิดทีละทางจนเข้าไม่ได้
+
+      {{visualization: aws-key-containment}}
+
       ## สมมติฐานและการตรวจสอบ
 
       - **H: credential ของ instance role ถูกขโมยผ่าน SSRF** ถ้าจริง ควรเห็น request ไปยัง `169.254.169.254` ใน log ของ web app และเห็น CloudTrail ที่ `userIdentity.type` เป็น `AssumedRole` ของ role นั้นแต่ `sourceIPAddress` อยู่นอก AWS
@@ -175,6 +183,10 @@ lessons:
       ```
 
       การตีความ: ลำดับเหตุการณ์สอดคล้องกับ AiTM ผู้ใช้ทำ MFA เอง แล้ว session ถูกนำไปใช้จาก IP อื่น rule ถูกสร้างเพื่อซ่อนเมลเรื่องการชำระเงิน responder จึงเพิกถอน session, รีเซ็ตรหัสผ่าน, บันทึกแล้วลบ rule, ตรวจ MFA method และแอปที่ถูก consent ระหว่างช่วงถูกบุกรุก แล้วค้น IP 198.51.100.61 ทั่วทั้ง tenant
+
+      ผู้โจมตีอยู่ใน mailbox ของ `somchai` แล้ว ลองเริ่มจากรีเซ็ตรหัสผ่านอย่างเดียว แล้วเพิ่มทีละขั้นจนออกจริง
+
+      {{visualization: m365-eviction}}
 
       ## สมมติฐานและการตรวจสอบ
 

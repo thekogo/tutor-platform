@@ -1,0 +1,80 @@
+type: flow-simulator
+title: 'ลองหลบ: Sigma rule นี้มองไม่เห็นอะไร'
+description: Sigma rule ที่จับ powershell.exe กับ -enc เลือกวิธีรันหกแบบ และเลือกแก้ rule ให้เทียบ OriginalFileName หรือเพิ่มพารามิเตอร์รูปย่อ ผลบอกว่า
+  rule fire หรือพลาดเพราะเงื่อนไขใด
+config:
+  inputs:
+  - id: run
+    kind: select
+    label: สิ่งที่เกิดบนเครื่อง
+    options:
+    - powershell.exe -enc ...
+    - pwsh.exe -enc ... (PowerShell 7)
+    - สำเนาที่เปลี่ยนชื่อเป็น svc.exe -enc ...
+    - powershell.exe -ec ...
+    - PowerShell ที่ถูกโหลดใน process อื่น
+    - powershell.exe -enc ... จากระบบ deploy ของบริษัท
+  - {id: orig, kind: toggle, label: 'แก้ rule: เทียบ OriginalFileName ด้วย'}
+  - {id: short, kind: toggle, label: 'แก้ rule: เพิ่ม -e และ -ec'}
+  rows:
+  - - {id: proc, label: เกิดการรัน}
+  - - {id: log, label: process_creation, note: มี event ไหม}
+  - - {id: img, label: selection_img, note: ลงท้าย \powershell.exe}
+  - - {id: cli, label: selection_cli, note: มี -enc หรือ -EncodedCommand}
+  - - {id: fire, label: Alert}
+  edges: [[proc, log], [log, img], [img, cli], [cli, fire]]
+  rules:
+  - when: {run: PowerShell ที่ถูกโหลดใน process อื่น}
+    steps:
+    - {problem: true, text: ไม่มี process ใหม่ชื่อ `powershell.exe` ให้บันทึก}
+    result:
+      status: 'พลาด: ไม่มี log แบบที่ rule ใช้'
+      tone: error
+      at: log
+      summary: แก้ rule นี้เท่าไรก็ไม่ช่วย ต้องใช้แหล่งอื่น เช่น Script Block Logging (4104) หรือ EDR
+  - {go: [log, img]}
+  - when: {run: pwsh.exe -enc ... (PowerShell 7)}
+    steps:
+    - {problem: true, text: '`Image` คือ `pwsh.exe` ไม่ตรงเงื่อนไข และ OriginalFileName ก็ไม่ใช่ `PowerShell.EXE`'}
+    result: {status: 'พลาด: ชื่อ process', tone: error, at: img, summary: ต้องเพิ่ม `\pwsh.exe` ใน selection_img}
+  - when: {run: สำเนาที่เปลี่ยนชื่อเป็น svc.exe -enc ..., orig: false}
+    steps:
+    - {problem: true, text: '`Image` คือ `svc.exe` แม้เนื้อไฟล์จะเป็น PowerShell'}
+    result: {status: 'พลาด: ถูกเปลี่ยนชื่อ', tone: error, at: img, summary: ชื่อไฟล์เปลี่ยนได้ แต่ `OriginalFileName` ฝังอยู่ในไฟล์ ลองแก้ rule ข้อแรก}
+  - when: {run: สำเนาที่เปลี่ยนชื่อเป็น svc.exe -enc ...}
+    steps: ['`OriginalFileName` ยังเป็น `PowerShell.EXE` แม้ชื่อไฟล์จะเปลี่ยน']
+  - {go: [cli]}
+  - when: {run: powershell.exe -ec ..., short: false}
+    steps:
+    - {problem: true, text: '`-ec` เป็นรูปย่อที่ PowerShell ยอมรับ แต่ไม่ตรงกับ string ใดใน rule'}
+    result: {status: 'พลาด: พารามิเตอร์รูปย่อ', tone: error, at: cli, summary: ลองแก้ rule ข้อสอง}
+  - when: {run: powershell.exe -enc ... จากระบบ deploy ของบริษัท}
+    go: [fire]
+    steps: [ตรงทั้ง selection_img และ selection_cli]
+    result: {status: 'Fire, แต่ได้รับอนุญาต', tone: info, summary: rule ทำงานถูก จึงเป็น benign true positive ให้ยกเว้นแบบแคบด้วย parent และ signer}
+  - go: [fire]
+    steps: [ตรงทั้ง selection_img และ selection_cli]
+    result: {status: Fire, tone: ok, summary: match นี้ยืนยันว่ามีการรันพร้อมคำสั่งเข้ารหัส ยังต้องถอดคำสั่งดูว่าทำอะไร}
+cases:
+- {status: Fire, reaches: fire}
+- with: {run: pwsh.exe -enc ... (PowerShell 7), orig: true}
+  status: 'พลาด: ชื่อ process'
+  at: img
+- with: {run: สำเนาที่เปลี่ยนชื่อเป็น svc.exe -enc ...}
+  status: 'พลาด: ถูกเปลี่ยนชื่อ'
+  at: img
+- with: {run: สำเนาที่เปลี่ยนชื่อเป็น svc.exe -enc ..., orig: true}
+  status: Fire
+  reaches: fire
+- with: {run: powershell.exe -ec ...}
+  status: 'พลาด: พารามิเตอร์รูปย่อ'
+  at: cli
+- with: {run: powershell.exe -ec ..., short: true}
+  status: Fire
+  reaches: fire
+- with: {run: PowerShell ที่ถูกโหลดใน process อื่น, orig: true, short: true}
+  status: 'พลาด: ไม่มี log แบบที่ rule ใช้'
+  at: log
+- with: {run: powershell.exe -enc ... จากระบบ deploy ของบริษัท}
+  status: Fire, แต่ได้รับอนุญาต
+  reaches: fire

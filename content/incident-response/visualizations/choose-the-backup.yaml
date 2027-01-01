@@ -1,0 +1,47 @@
+type: calculator
+title: 'ลองเลือก backup: ใหม่กว่าหรือสะอาดกว่า'
+description: การเลือก backup รายวันหลัง ransomware ปรับวันที่ของ backup วันที่ผู้โจมตีเข้ามาครั้งแรก และชนิดของสิ่งที่จะกู้ ผลบอกจำนวนวันของข้อมูลที่หายไป
+  และ backup นั้นอาจมี foothold ของผู้โจมตีหรือไม่
+config:
+  inputs:
+  - {id: bk, kind: range, label: ใช้ backup วันที่, min: 1, max: 19, step: 1, default: 19, unit: ' มี.ค.'}
+  - {id: entry, kind: range, label: ผู้โจมตีเข้ามาครั้งแรกวันที่, min: 2, max: 19, step: 1, default: 3, unit: ' มี.ค.'}
+  - id: what
+    kind: select
+    label: สิ่งที่จะกู้
+    options:
+    - {label: เอกสารและฐานข้อมูล, value: 1}
+    - {label: ระบบปฏิบัติการและโปรแกรม, value: 2}
+    default: 1
+  values:
+  - {id: loss, label: ข้อมูลที่หายไป (ถึงวันที่ 20), formula: 20 - bk, unit: ' วัน'}
+  - {id: dirty, label: Backup นี้ทำหลังผู้โจมตีเข้ามา, formula: 'max(0, bk - entry)', digits: 0, unit: ' วัน', none: ไม่ใช่}
+  chart:
+    kind: bar
+    label: วันที่ในเดือนมีนาคม
+    bars:
+    - {label: ก่อนผู้โจมตีเข้ามา, from: '1', to: entry}
+    - {label: ผู้โจมตีอยู่ในระบบ, from: entry, to: '20', highlight: '1'}
+    - {label: ข้อมูลที่หายไป, from: bk, to: '20'}
+    highlight: ช่วงที่ผู้โจมตีอยู่ในระบบ
+    min: 1
+    max: 20
+  messages:
+  - when: what == 2 and bk >= entry
+    tone: error
+    text: backup นี้ทำหลังผู้โจมตีเข้ามา ระบบปฏิบัติการและโปรแกรมอาจมี persistence ติดมาด้วย ให้สร้างใหม่จาก image ที่สะอาด ไม่ใช่ restore
+  - {when: what == 2, tone: info, text: ทำก่อนผู้โจมตีเข้ามา จึงน่าจะสะอาด แต่ยังมีช่องโหว่เดิม image ใหม่ที่ patch แล้วยังเป็นทางเลือกแรก}
+  - {when: bk >= entry, tone: info, text: ใช้ได้กับเอกสาร ถ้าสแกนด้วย YARA และ indicator ของเหตุนี้ก่อน ส่วนสคริปต์และไฟล์ที่รันได้ต้องตรวจทีละไฟล์}
+  - {tone: ok, text: น่าจะสะอาดที่สุด แต่เสียงานหลายวัน สำหรับเอกสารมักไม่จำเป็นต้องย้อนไกลขนาดนี้ และต้องมั่นใจว่าวันที่ผู้โจมตีเข้ามาถูกต้อง}
+cases:
+- values: {loss: 1, dirty: 16}
+  tone: info
+- with: {what: 2}
+  values: {loss: 1, dirty: 16}
+  tone: error
+- with: {bk: 2}
+  values: {loss: 18, dirty: 0}
+  tone: ok
+- with: {bk: 2, what: 2}
+  values: {loss: 18, dirty: 0}
+  tone: info

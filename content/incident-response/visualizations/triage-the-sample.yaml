@@ -1,0 +1,61 @@
+type: flow-simulator
+title: 'ลองคัดแยก: svcupd.exe'
+description: ขั้นตอน triage ไฟล์ svcupd.exe ที่ถูก pack ด้วย UPX เลือกวิธีค้น reputation การ unpack และผลจาก sandbox ผลบอกว่าได้ IOC ที่ใช้ sweep ได้หรือไม่
+  และข้อสรุปใดที่เชื่อไม่ได้
+config:
+  inputs:
+  - {id: rep, kind: select, label: ตรวจ reputation, options: [ค้นด้วย hash, อัปโหลดไฟล์ขึ้นบริการสาธารณะ]}
+  - {id: unpack, kind: toggle, label: unpack ก่อนดู strings และ imports, default: true}
+  - {id: box, kind: select, label: sandbox ส่วนตัว, options: [เห็นพฤติกรรม, ว่างเปล่า ไม่มีพฤติกรรม]}
+  rows:
+  - - {id: s, label: svcupd.exe, note: 'แยก VM, จด hash'}
+  - - {id: h, label: Hash และ reputation}
+  - - {id: st, label: Static, note: 'strings, imports, capa'}
+  - - {id: dy, label: Sandbox}
+  - - {id: ioc, label: IOC, note: 'โดเมน, mutex, task'}
+  edges: [[s, h], [h, st], [st, dy], [dy, ioc]]
+  rules:
+  - when: {rep: อัปโหลดไฟล์ขึ้นบริการสาธารณะ}
+    go: [h]
+    steps:
+    - {problem: true, text: sample และข้อมูลขององค์กรที่อาจฝังอยู่กลายเป็นสาธารณะ ผู้โจมตีที่เฝ้าดูจะรู้ตัว}
+    result: {status: เปิดเผยการสืบสวน, tone: error, at: h, summary: ค้นด้วย SHA-256 ได้ข้อมูลเดียวกันโดยไม่ต้องส่งไฟล์}
+  - {go: [h], steps: [ไม่พบ hash แปลว่ายังไม่มีใครรายงาน ไม่ได้แปลว่าปลอดภัย]}
+  - when: {unpack: true}
+    go: [st]
+    steps: ['`upx -d` แล้ว strings แสดงโดเมน C2, mutex และคำสั่ง `schtasks`']
+  - when: {unpack: false}
+    go: [st]
+    steps:
+    - {problem: true, text: '`UPX0` มี raw size เป็น 0 จึงเห็นแค่ `LoadLibraryA` กับ `GetProcAddress`'}
+  - {go: [dy]}
+  - when: {unpack: true, box: เห็นพฤติกรรม}
+    go: [ioc]
+    steps: [พฤติกรรมตรงกับที่เห็นใน strings]
+    result: {status: ได้ IOC ครบ, tone: ok, summary: 'ส่ง SHA-256, โดเมน, mutex และชื่อ task ไป sweep ทันที ไม่ต้องรอ reverse engineering'}
+  - when: {unpack: true}
+    go: [ioc]
+    steps:
+    - {problem: true, text: 'sandbox ว่าง อาจเพราะตรวจเจอ VM, sleep นาน หรือ C2 ปิดไปแล้ว'}
+    result: {status: ได้ IOC จาก static, tone: ok, summary: strings และ capa พอให้ sweep ได้ อย่าสรุปว่าไฟล์ปลอดภัยเพราะ sandbox ไม่เห็นอะไร}
+  - when: {box: เห็นพฤติกรรม}
+    go: [ioc]
+    steps: [ได้โดเมนและไฟล์ที่ถูกสร้างจากการรัน]
+    result: {status: ได้ IOC บางส่วน, tone: info, at: st, summary: ยังไม่รู้ความสามารถที่ไม่ได้ทำงานใน sandbox ให้ unpack แล้วดูซ้ำ}
+  - steps:
+    - {problem: true, text: ไม่เห็นอะไรเลยทั้งสองทาง}
+    result: {status: ยังสรุปไม่ได้, tone: error, at: dy, summary: ไฟล์ไม่ได้ปลอดภัย แต่การตรวจยังมองไม่เห็น การ pack เองก็เป็นเหตุให้ตรวจต่อ}
+cases:
+- {status: ได้ IOC ครบ, reaches: ioc}
+- with: {rep: อัปโหลดไฟล์ขึ้นบริการสาธารณะ}
+  status: เปิดเผยการสืบสวน
+  at: h
+- with: {box: ว่างเปล่า ไม่มีพฤติกรรม}
+  status: ได้ IOC จาก static
+  reaches: ioc
+- with: {unpack: false, box: ว่างเปล่า ไม่มีพฤติกรรม}
+  status: ยังสรุปไม่ได้
+  at: dy
+- with: {unpack: false}
+  status: ได้ IOC บางส่วน
+  at: st

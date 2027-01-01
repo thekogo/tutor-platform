@@ -1,0 +1,41 @@
+type: calculator
+title: 'ลองจับเวลา: metric แต่ละตัววัดช่วงไหน'
+description: เส้นเวลาของ incident หนึ่งครั้ง ตั้งแต่ถูกเจาะ มี alert มีคนรับเรื่อง contain จนถึงกู้คืน ปรับความยาวแต่ละช่วงเป็นชั่วโมงได้ แล้วดู dwell time,
+  time to acknowledge, time to contain และ time to recover ตัวเลขเป็นตัวเลขสมมติ
+config:
+  inputs:
+  - {id: detect, kind: range, label: ถูกเจาะจนมี alert, min: 1, max: 72, step: 1, default: 40, unit: ' ชม.'}
+  - {id: ack, kind: range, label: มี alert จนมีคนรับเรื่อง, min: 0, max: 12, step: 1, default: 2, unit: ' ชม.'}
+  - {id: contain, kind: range, label: รับเรื่องจน contain, min: 1, max: 24, step: 1, default: 6, unit: ' ชม.'}
+  - {id: recover, kind: range, label: contain จนกู้คืนเสร็จ, min: 1, max: 72, step: 1, default: 24, unit: ' ชม.'}
+  values:
+  - {id: dwell, label: Dwell time, formula: detect, unit: ' ชม.'}
+  - {id: tta, label: Time to acknowledge, formula: ack, unit: ' ชม.'}
+  - {id: ttc, label: Time to contain (นับจาก alert), formula: ack + contain, unit: ' ชม.'}
+  - {id: ttr, label: Time to recover (นับจาก alert), formula: ack + contain + recover, unit: ' ชม.'}
+  - {id: free, label: ผู้โจมตีมีเวลาทำงานทั้งหมด, formula: detect + ack + contain, unit: ' ชม.'}
+  - {id: share, formula: detect / (detect + ack + contain)}
+  chart:
+    kind: bar
+    label: ชั่วโมงนับจากถูกเจาะ
+    unit: ' ชม.'
+    bars:
+    - {label: Dwell time, from: '0', to: detect}
+    - {label: Acknowledge, from: detect, to: detect + ack}
+    - {label: Contain, from: detect, to: detect + ack + contain}
+    - {label: Recover, from: detect, to: detect + ack + contain + recover}
+    min: 0
+    max: 180
+  messages:
+  - {when: ack > contain, tone: error, text: 'มี alert แล้วแต่ไม่มีใครรับเรื่องนาน {{tta}} เวลานี้นับรวมใน time to contain ด้วย จึงต้องแก้ที่การเฝ้าคิว'}
+  - {when: share > 0.5, tone: info, text: เวลาส่วนใหญ่ของผู้โจมตีอยู่ก่อนมี alert ซ้อมตอบสนองให้เร็วขึ้นช่วยได้น้อยกว่าตรวจพบให้เร็วขึ้น}
+  - {tone: ok, text: ตรวจพบเร็วแล้ว เวลาที่เหลืออยู่ที่การตอบสนอง ซึ่งวัดได้จริงด้วย functional exercise ไม่ใช่ tabletop}
+cases:
+- values: {dwell: 40, tta: 2, ttc: 8, ttr: 32, free: 48}
+  tone: info
+- with: {ack: 12}
+  values: {ttc: 18, free: 58}
+  tone: error
+- with: {detect: 2}
+  values: {dwell: 2, free: 10}
+  tone: ok

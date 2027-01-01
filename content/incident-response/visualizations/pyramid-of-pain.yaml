@@ -1,0 +1,72 @@
+type: calculator
+title: 'ลองหลบ: detection ระดับไหนทนที่สุด'
+description: Pyramid of Pain หกชั้น เลือกว่าผู้โจมตีเปลี่ยนสิ่งที่ใช้ไปถึงชั้นไหน และ rule ของเราจับที่ชั้นไหน ผลบอกว่า rule ยังจับได้หรือไม่ และเหลือกี่ชั้นที่ยังใช้ได้
+config:
+  inputs:
+  - id: change
+    kind: select
+    label: ผู้โจมตีเปลี่ยนใหม่ถึงชั้น
+    options:
+    - {label: ไม่เปลี่ยนอะไร, value: 0}
+    - {label: 'Hash: recompile', value: 1}
+    - {label: 'IP: ย้ายเซิร์ฟเวอร์', value: 2}
+    - {label: 'Domain: จดโดเมนใหม่', value: 3}
+    - {label: 'Artifacts: แก้ URI และชื่อ pipe', value: 4}
+    - {label: 'Tools: เปลี่ยนเครื่องมือ', value: 5}
+    - {label: 'TTPs: เปลี่ยนวิธีทำงาน', value: 6}
+    default: 2
+  - id: det
+    kind: select
+    label: rule ของเราจับที่
+    options:
+    - {label: Hash, value: 1}
+    - {label: IP, value: 2}
+    - {label: Domain, value: 3}
+    - {label: Artifacts, value: 4}
+    - {label: Tools, value: 5}
+    - {label: TTPs, value: 6}
+    default: 1
+  values:
+  - {id: left, label: ชั้นที่ยังจับได้, formula: 6 - change, unit: ' ชั้น'}
+  - {id: works, formula: det > change}
+  chart:
+    kind: figure
+    label: พีระมิดจากง่ายสุด (ล่าง) ถึงยากสุด (บน)
+    x: [-0.5, 14.5]
+    y: [-0.4, 6.7]
+    shapes:
+    - {kind: polygon, at: [['0.0', '0.0'], ['10.0', '0.0'], ['9.28', '0.95'], ['0.72', '0.95']], tone: 2, fill: true, when: change >= 1}
+    - {kind: polygon, at: [['0.0', '0.0'], ['10.0', '0.0'], ['9.28', '0.95'], ['0.72', '0.95']], tone: 1, fill: true, when: change < 1}
+    - {kind: text, at: ['5', '0.47'], text: Hash, strong: true}
+    - {kind: polygon, at: [['0.8', '1.05'], ['9.2', '1.05'], ['8.48', '2.0'], ['1.52', '2.0']], tone: 2, fill: true, when: change >= 2}
+    - {kind: polygon, at: [['0.8', '1.05'], ['9.2', '1.05'], ['8.48', '2.0'], ['1.52', '2.0']], tone: 1, fill: true, when: change < 2}
+    - {kind: text, at: ['5', '1.52'], text: IP, strong: true}
+    - {kind: polygon, at: [['1.59', '2.1'], ['8.41', '2.1'], ['7.69', '3.05'], ['2.31', '3.05']], tone: 2, fill: true, when: change >= 3}
+    - {kind: polygon, at: [['1.59', '2.1'], ['8.41', '2.1'], ['7.69', '3.05'], ['2.31', '3.05']], tone: 1, fill: true, when: change < 3}
+    - {kind: text, at: ['5', '2.57'], text: Domain, strong: true}
+    - {kind: polygon, at: [['2.39', '3.15'], ['7.61', '3.15'], ['6.89', '4.1'], ['3.11', '4.1']], tone: 2, fill: true, when: change >= 4}
+    - {kind: polygon, at: [['2.39', '3.15'], ['7.61', '3.15'], ['6.89', '4.1'], ['3.11', '4.1']], tone: 1, fill: true, when: change < 4}
+    - {kind: text, at: ['5', '3.62'], text: Artifacts, strong: true}
+    - {kind: polygon, at: [['3.18', '4.2'], ['6.82', '4.2'], ['6.1', '5.15'], ['3.9', '5.15']], tone: 2, fill: true, when: change >= 5}
+    - {kind: polygon, at: [['3.18', '4.2'], ['6.82', '4.2'], ['6.1', '5.15'], ['3.9', '5.15']], tone: 1, fill: true, when: change < 5}
+    - {kind: text, at: ['5', '4.67'], text: Tools, strong: true}
+    - {kind: polygon, at: [['3.98', '5.25'], ['6.02', '5.25'], ['5.3', '6.2'], ['4.7', '6.2']], tone: 2, fill: true, when: change >= 6}
+    - {kind: polygon, at: [['3.98', '5.25'], ['6.02', '5.25'], ['5.3', '6.2'], ['4.7', '6.2']], tone: 1, fill: true, when: change < 6}
+    - {kind: text, at: ['5', '5.72'], text: TTPs, strong: true}
+    - {kind: dot, at: ['10.6', (det - 1) * 1.05 + 0.47], label: rule ของเรา, side: e, tone: 3}
+  messages:
+  - {when: works, tone: ok, text: rule ยังจับได้ เพราะผู้โจมตียังไม่ได้เปลี่ยนสิ่งที่อยู่ชั้นนี้ ยิ่ง rule อยู่สูง ผู้โจมตียิ่งต้องลงแรงมากจึงจะหลบได้}
+  - {when: change == 6, tone: info, text: ผู้โจมตีต้องเปลี่ยนวิธีทำงานทั้งหมดจึงจะหลบได้ครบทุกชั้น ซึ่งยากที่สุด}
+  - {tone: error, text: 'rule เงียบ แต่ผู้โจมตียังอยู่ ยังเหลืออีก {{left}}ด้านบนที่จับได้ การค้น hash หรือ IP แล้วไม่พบจึงไม่ได้แปลว่าปลอดภัย'}
+cases:
+- values: {left: 4}
+  tone: error
+- with: {det: 6}
+  values: {left: 4}
+  tone: ok
+- with: {change: 0}
+  values: {left: 6}
+  tone: ok
+- with: {change: 6, det: 6}
+  values: {left: 0}
+  tone: info

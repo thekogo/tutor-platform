@@ -1,0 +1,23 @@
+type: annotated-passage
+title: 'ลองจับอคติ: เคส FS02'
+description: บทสนทนาสมมติของทีมในเคส rename ไฟล์จำนวนมากบน FS02 แต่ละประโยคระบุชนิดของอคติ พร้อมรายการหลักฐานให้ตัดสินว่าช่วยแยก ransomware ออกจากการย้ายข้อมูลได้หรือไม่
+config:
+  roles:
+  - {id: an, label: Anchoring}
+  - {id: av, label: Availability}
+  - {id: cb, label: Confirmation bias}
+  - {id: bp, label: Belief perseverance}
+  verdicts: {'yes': แยกได้, 'no': แยกไม่ได้}
+  passages:
+  - label: ห้องแชตของทีม
+    parts:
+    - {id: a, text: '"alert บอกว่า ransomware ก็คือ ransomware แน่นอน" ', role: an, note: ยึดชื่อ alert แรกเป็นข้อสรุป ทั้งที่ rule เห็นแค่การ rename จำนวนมาก}
+    - {id: b, text: '"ช่วงนี้ข่าวมีแต่ ransomware ด้วย" ', role: av, note: ตัดสินจากสิ่งที่นึกออกง่าย ไม่ใช่จากหลักฐานของเครื่องนี้}
+    - {id: c, text: '"ค้นหาแต่ ransom note ก่อน อย่างอื่นไว้ทีหลัง" ', role: cb, note: เลือกค้นเฉพาะสิ่งที่จะยืนยันความเชื่อเดิม}
+    - {id: d, text: '"เปิดไฟล์ .bak แล้วเป็น docx ปกติ แต่ยังไงก็ ransomware"', role: bp, note: หลักฐานหักล้างแล้ว แต่ยังเชื่อเหมือนเดิม}
+    question: หลักฐานนี้แยกสองสมมติฐานได้ไหม
+    statements:
+    - {text: 'มีการ rename 12,480 ไฟล์ในเวลาสั้น', verdict: 'no', because: เข้าได้ทั้งการเข้ารหัสและการย้ายข้อมูล, from: [a]}
+    - {text: เนื้อหาในไฟล์ .bak ยังเป็น docx ปกติ, verdict: 'yes', because: ถ้าเป็นการเข้ารหัส ไฟล์ต้องเปิดไม่ได้, from: [d]}
+    - {text: svc_migrate มี change ticket ย้าย share ในคืนนั้น, verdict: 'yes', because: อธิบายได้ว่าใครทำและเพราะอะไร และตรวจกับเจ้าของงานได้}
+    - {text: ยังไม่พบ ransom note, verdict: 'no', because: อ่อนเกินไป เพราะคนที่เชื่ออยู่แล้วก็บอกได้ว่ายังไม่ได้วาง, from: [c]}

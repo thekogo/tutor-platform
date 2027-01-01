@@ -1,0 +1,41 @@
+type: annotated-passage
+title: 'ลองแยก: mailbox ของใครถูกเจาะ'
+description: หลักฐานจากคดีหลอกโอนเงินสามชุด แต่ละชิ้นชี้ไปที่ mailbox ภายในถูกยึด mailbox ของผู้ขายถูกยึด โดเมนเลียนแบบ หรือยังแยกไม่ได้ ชุดที่สองและสามเป็นตัวอย่างเพิ่ม
+config:
+  roles:
+  - {id: our, label: mailbox ของเรา}
+  - {id: ven, label: mailbox ผู้ขาย}
+  - {id: fake, label: โดเมนเลียนแบบ}
+  - {id: 'no', label: ยังแยกไม่ได้}
+  verdicts: {'yes': ใช่, 'no': ไม่ใช่}
+  passages:
+  - label: เคสของ nok
+    parts:
+    - {id: a, text: New-InboxRule ชื่อ .. จาก 198.51.100.77, role: our, note: มีคนสร้าง rule ใน mailbox ของเราจาก IP ที่ไม่ใช่ของผู้ใช้}
+    - {text: ' · '}
+    - {id: b, text: ผู้ขายโทรมาทวงเงิน, role: 'no', note: เกิดได้ทั้งสามแบบ บอกแค่ว่าเงินไปผิดที่}
+    - {text: ' · '}
+    - {id: c, text: เมลขอเปลี่ยนบัญชีธนาคารพูดถึงใบแจ้งหนี้จริง, role: 'no', note: ผู้โจมตีอ่านบทสนทนาได้ แต่อาจอ่านจากฝั่งเราหรือฝั่งผู้ขาย}
+    question: ทำอะไรก่อน
+    statements:
+    - {text: ติดต่อธนาคารขอ recall ทันที, verdict: 'yes', because: ทำคู่ขนานกับการสืบ ไม่ต้องรอรู้ว่า mailbox ของใคร, from: [b]}
+    - {text: ลบ rule ทันทีที่พบ, verdict: 'no', because: export เป็นหลักฐานก่อน แล้วจึงลบ, from: [a]}
+    - {text: ตอบเมลผู้ขายเพื่อยืนยันบัญชีใหม่, verdict: 'no', because: อาจกำลังคุยกับผู้โจมตี ให้โทรเบอร์ในสัญญา, from: [c]}
+  - label: อีกเคสหนึ่ง (ตัวอย่างเพิ่ม)
+    parts:
+    - {id: a, text: 'header: From และ DKIM เป็นโดเมนจริงของผู้ขาย', role: ven, note: เมลออกจากระบบของผู้ขายจริง}
+    - {text: ' · '}
+    - {id: b, text: tenant ของเราไม่มี sign-in หรือ rule ผิดปกติ, role: ven, note: ลดน้ำหนักฝั่งเรา ถ้า log ครบและยังไม่หมดอายุ}
+    question: สรุปได้ไหม
+    statements:
+    - {text: DKIM ผ่าน แปลว่าเมลปลอดภัย, verdict: 'no', because: DKIM ยืนยันโดเมน ไม่ได้ยืนยันว่าเจ้าของเป็นคนส่ง, from: [a]}
+    - {text: ควรแจ้งผู้ขายทางโทรศัพท์, verdict: 'yes', because: mailbox ของเขาอาจถูกใช้หลอกลูกค้ารายอื่นด้วย, from: [a]}
+  - label: เคสที่สาม (ตัวอย่างเพิ่ม)
+    parts:
+    - {id: a, text: ผู้ส่งเป็น vendor-siam.example แต่ของจริงคือ vendorsiam.example, role: fake, note: โดเมนต่างกันหนึ่งขีด}
+    - {text: ' · '}
+    - {id: b, text: 'SPF, DKIM และ DMARC ผ่านทั้งหมด', role: fake, note: ผ่านได้เพราะผู้โจมตีเป็นเจ้าของโดเมนปลอมเอง}
+    question: สรุปได้ไหม
+    statements:
+    - {text: ต้อง revoke session ของผู้ใช้เราทันที, verdict: 'no', because: ยังไม่มีหลักฐานว่าบัญชีเราถูกเจาะ แต่ควรตรวจ sign-in และ rule, from: [b]}
+    - {text: block โดเมนนี้และค้นว่าใครได้รับอีก, verdict: 'yes', because: ตรงกับช่องทางที่ใช้จริง, from: [a]}

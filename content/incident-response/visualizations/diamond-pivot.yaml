@@ -1,0 +1,46 @@
+type: flow-simulator
+title: 'ลอง pivot: จากไฟล์หนึ่งไปถึงเหยื่อรายใหม่'
+description: เริ่มจากไฟล์ svchost32.exe บน WS-HR-03 ไล่ไปหาโดเมน IP และเครื่องอื่น เลือกได้ว่าจะ pivot ผ่านโดเมนหรือ IP IP เป็นแบบเฉพาะหรือใช้ร่วมกัน เวลาสอดคล้องหรือไม่
+  และพบหลักฐานบนเครื่องที่สองหรือไม่ ผลบอกว่าการเชื่อมโยงเชื่อได้แค่ไหน
+config:
+  inputs:
+  - {id: via, kind: select, label: หา victim รายอื่นจาก, options: [โดเมน sync.example.org, IP 203.0.113.45]}
+  - {id: ip, kind: select, label: IP นี้เป็น, options: [shared hosting, เซิร์ฟเวอร์ที่ผู้โจมตีใช้รายเดียว]}
+  - {id: time, kind: select, label: WS-FIN-11 ติดต่อปลายทางเมื่อ, options: [หลังผู้โจมตีเริ่มใช้งาน, ก่อนผู้โจมตีเริ่มใช้งาน]}
+  - {id: host, kind: toggle, label: พบ process และ persistence เดียวกันบน WS-FIN-11}
+  rows:
+  - - {id: v1, label: Victim, note: WS-HR-03}
+  - - {id: cap, label: Capability, note: svchost32.exe}
+  - - {id: dom, label: Infrastructure, note: โดเมน}
+    - {id: ipn, label: Infrastructure, note: IP}
+  - - {id: v2, label: 'Victim รายใหม่?', note: WS-FIN-11}
+  edges: [[v1, cap], [cap, dom], [dom, ipn], [dom, v2], [ipn, v2]]
+  rules:
+  - {go: [cap, dom], steps: [วิเคราะห์ไฟล์บนเครื่องเหยื่อ พบว่าเป็น backdoor, config ในไฟล์ฝังโดเมน `sync.example.org`]}
+  - when: {via: IP 203.0.113.45}
+    go: [ipn]
+    steps: [passive DNS ชี้ไปที่ `203.0.113.45`]
+  - {go: [v2], steps: [ค้น log ทั้งองค์กร พบว่า WS-FIN-11 เคยติดต่อปลายทางนี้]}
+  - when: {time: ก่อนผู้โจมตีเริ่มใช้งาน}
+    steps:
+    - {problem: true, text: เครื่องนี้ติดต่อปลายทางก่อนที่ผู้โจมตีจะเริ่มใช้}
+    result: {status: การเชื่อมโยงไม่มีน้ำหนัก, tone: info, at: v2, summary: Timestamp หักล้างการเชื่อมโยง ถ้าพบมัลแวร์บนเครื่อง ให้สืบเป็นอีกเรื่องหนึ่งก่อน}
+  - when: {host: true}
+    steps: [หลักฐานบนเครื่องตรงกับเครื่องแรก]
+    result: {status: ยืนยัน victim รายใหม่, tone: error, summary: ใส่ WS-FIN-11 ใน scope และ contain ส่วนช่อง Adversary ยังเป็น unknown}
+  - when: {via: IP 203.0.113.45, ip: shared hosting}
+    steps:
+    - {problem: true, text: IP นี้มีโดเมนอื่นอีกหลายร้อย}
+    result: {status: แค่เบาะแส, tone: info, at: ipn, summary: เครื่องอาจไปเว็บอื่นที่อยู่ IP เดียวกัน อย่าสรุปว่าทุกโดเมนบน IP นี้เป็นของผู้โจมตี}
+  - result: {status: สมมติฐานที่ควรตรวจทันที, tone: info, summary: 'น่าจะติดมัลแวร์เดียวกัน แต่ต้องยืนยันด้วย process, persistence หรือรูปแบบ beacon บนเครื่องนั้น'}
+cases:
+- {status: สมมติฐานที่ควรตรวจทันที, reaches: v2}
+- with: {via: IP 203.0.113.45}
+  status: แค่เบาะแส
+  at: ipn
+- with: {host: true}
+  status: ยืนยัน victim รายใหม่
+  reaches: v2
+- with: {time: ก่อนผู้โจมตีเริ่มใช้งาน}
+  status: การเชื่อมโยงไม่มีน้ำหนัก
+  at: v2

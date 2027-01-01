@@ -1,0 +1,53 @@
+type: flow-simulator
+title: 'ลองป้องกัน: patch ครบแล้วรอดไหม'
+description: การแพร่ของ NotPetya ในเครือข่ายหนึ่ง เลือกว่า patch MS17-010 ครบหรือไม่ ใช้บัญชี admin ร่วมกันบนเครือข่ายแบนหรือไม่ และมีสำเนา Active Directory
+  แบบออฟไลน์หรือไม่ ผลบอกช่องทางที่แพร่และการกู้คืน
+config:
+  inputs:
+  - {id: patch, kind: toggle, label: patch MS17-010 ครบทุกเครื่อง, default: true}
+  - {id: flat, kind: toggle, label: ใช้ domain admin ร่วมกันบนเครือข่ายแบน, default: true}
+  - {id: 'off', kind: toggle, label: มีสำเนา AD แบบออฟไลน์}
+  rows:
+  - - {id: me, label: เครื่องที่ใช้ M.E.Doc, note: update ที่ถูกฝัง}
+  - - {id: eb, label: EternalBlue / Romance, note: ช่องโหว่ SMBv1}
+    - {id: wm, label: WMIC / PsExec, note: credential จาก Mimikatz}
+  - - {id: all, label: เครื่องอื่นทั้งองค์กร, note: 'MBR, MFT'}
+  - - {id: dc, label: Domain controller ทุกตัว}
+  - - {id: rec, label: กู้คืน}
+  edges: [[me, eb], [me, wm], [eb, all], [wm, all], [all, dc], [dc, rec]]
+  rules:
+  - when: {patch: false, flat: false}
+    go: [eb, all]
+    steps:
+    - {problem: true, text: เครื่องที่ยังไม่ patch ถูกโจมตีผ่าน SMBv1}
+  - when: {patch: false, flat: true}
+    steps:
+    - {problem: true, text: เครื่องที่ยังไม่ patch ถูกโจมตีผ่าน SMBv1 ได้ด้วย}
+  - when: {flat: true}
+    go: [wm, all]
+    steps:
+    - {problem: true, text: credential ที่ถูกต้องไม่ต้องใช้ช่องโหว่ patch จึงไม่ช่วยช่องทางนี้}
+  - when: {patch: true, flat: false}
+    steps: [ไม่มีช่องโหว่ และ credential ที่ขโมยได้ใช้กับเครื่องอื่นไม่ได้]
+    result: {status: เสียหายเฉพาะเครื่องแรก, tone: ok, at: me, summary: เครื่องนี้ยังต้อง rebuild เพราะเป็น wiper จ่ายเงินแล้วไม่น่าจะได้ไฟล์คืน}
+  - go: [dc]
+    steps:
+    - {problem: true, text: ถ้า DC ติดด้วย DC ที่ sync กันแบบออนไลน์จะเสียหายพร้อมกัน replication ไม่ใช่ backup}
+  - when: {'off': true}
+    go: [rec]
+    steps: ['เริ่มจาก AD, DNS และ DHCP แล้วจึง rebuild เครื่องอื่นจาก build ที่สะอาด']
+    result: {status: Rebuild ได้, tone: info, summary: Maersk มีสำเนาที่รอดเพราะไฟดับ ซึ่งเป็นโชค ควรมีสำเนาออฟไลน์โดยตั้งใจ และอย่าต่อเข้าเครือข่ายที่ยังติดเชื้อ}
+  - steps:
+    - {problem: true, text: ไม่มีสำเนา AD ที่ใช้ได้}
+    result: {status: ต้องสร้าง identity ใหม่ทั้งหมด, tone: error, at: dc, summary: แอปที่พึ่ง AD กลับมาไม่ได้จนกว่าจะสร้างโดเมนใหม่}
+cases:
+- {status: ต้องสร้าง identity ใหม่ทั้งหมด, at: dc}
+- with: {'off': true}
+  status: Rebuild ได้
+  reaches: rec
+- with: {flat: false}
+  status: เสียหายเฉพาะเครื่องแรก
+  at: me
+- with: {patch: false, flat: false, 'off': true}
+  status: Rebuild ได้
+  reaches: rec
