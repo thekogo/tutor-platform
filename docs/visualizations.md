@@ -21,7 +21,7 @@ Production loads run on the homelab: see [adding-a-course-to-production.md](addi
 ## Every file
 
 ```yaml
-type: flow-simulator        # or annotated-code, option-switcher, calculator
+type: flow-simulator        # or annotated-code, option-switcher, calculator, annotated-passage
 title: "Try it: how a Gateway routes a request"
 description: >-             # what it shows, in words
   ...
@@ -119,14 +119,62 @@ cases:
 
 - `inputs`: `range`, `toggle` (1 when ticked, else 0) or `select` whose options have numeric values. Ids are lowercase with underscores; `x` is the chart's own.
 - `values`: computed in order; a formula may use the inputs and the values above it. `digits` rounds what is shown. `none` is the text shown when there is no number, e.g. a break-even that is never reached; without it that is an error.
-- **Formulas**: `+ - * / ^`, comparisons, `and`, `or`, `if(test, a, b)`, `min max abs sqrt exp ln floor ceil round mod normcdf`, `sum(i, from, to, term)`, and `root(r, from, to, f)` for where `f` crosses zero (an IRR). `0 / 0` means "no number". Quote a formula that contains a comma inside `{ }`.
+- **Formulas**: `+ - * / ^`, comparisons, `and`, `or`, `if(test, a, b)`, `min max abs sqrt exp ln floor ceil round mod normcdf`, `sum(i, from, to, term)`, `sin cos tan asin acos atan2` in degrees, `gcd lcm comb fact`, the constant `pi`, and `root(r, from, to, f)` for where `f` crosses zero (an IRR). `0 / 0` means "no number". Quote a formula that contains a comma inside `{ }`.
 - `chart` is optional:
   - `kind: line`: up to 3 `series` in terms of `x`; `marks` (`x` and `y`: a dot; `x` only: a dashed vertical line); `references` (dashed horizontal lines). Set `y.min` and `y.max` so that the scale stays still while the inputs move.
   - `kind: bar`: horizontal `bars` with `to` and optionally `from` (a timeline, a range, a waterfall); `highlight` on a bar is a condition, and `highlight` on the chart is its legend.
+  - `kind: figure`: a drawing on a plane, for geometry, areas, Venn diagrams and anything else that is a shape. See below.
 - `messages`: the first whose `when` holds is shown. Say what the numbers mean, not what they are. The last one usually has no `when`.
 - `cases` are required: `values` as shown (or `none`), and optionally the message's `tone`. Take the numbers from the Lesson's worked example or a textbook.
 
 The check tries the inputs one by one, their extremes and an even spread of combinations, and reports a value or bar without a number, a line that cannot be drawn and a message that is never shown.
+
+### Figures
+
+```yaml
+chart:
+  kind: figure
+  label: "x and y to the same scale"
+  x: [-1, 10]                      # the window, in numbers
+  y: [-1, 7]
+  axes: true                       # grid and axes, for coordinate geometry
+  points:
+    A: ["0", "0"]                  # formulas, so quote them
+    B: [width, "0"]
+    C: ["0", height]
+  shapes:
+    - {kind: polygon, at: [A, B, C], tone: 1}
+    - {kind: angle, at: [B, A, C]}              # the corner is the middle point; a square at 90 degrees
+    - {kind: line, at: [B, C], tone: 2, label: "{{c}}"}
+    - {kind: dot, at: ["width / 2", "height / 2"], when: width > 2}
+```
+
+- `at` is the name of a point or a pair of formulas. Labels may contain `{{id}}`.
+- Shapes: `polygon` (`fill`, `dashed`, `label`), `line` through two or more points (`dashed`, `arrow`, `label`), `circle` (`r`, `fill`, `dashed`), `sector` (`r`, `from`, `to` in degrees, anticlockwise from the right), `angle`, `dot` (`label`, `side`: n, ne, e...), `text` (`strong`).
+- Every shape takes `when` (a condition) and `tone` (colour 1, 2 or 3). Later shapes are drawn on top.
+- Everything must stay inside the window for every input, except lines, which are cut at the edge. The check says for which inputs something leaves it.
+- There is no table of a figure for screen readers, so the values and the message must say what it shows.
+
+## `annotated-passage`
+
+Short texts whose parts play a role (evidence, conclusion, signal word). The Learner guesses, then taps a part to see its role and why. Statements below the text can be judged against it. Use it for reading and reasoning.
+
+```yaml
+config:
+  roles: [{id: why, label: Reason}, {id: con, label: Conclusion}]       # 1 to 4
+  verdicts: {yes: Follows, no: Does not follow}                          # needed with statements
+  passages:
+    - label: Example 1
+      parts:
+        - {id: a, text: "Rent went up ", role: why, note: Comes first.}
+        - {text: "so "}                                                  # no role: plain text
+        - {id: b, text: the shop moved., role: con}
+      question: Does it follow?
+      statements:
+        - {text: Rent is why it moved, verdict: "yes", because: See so., from: [a, b]}
+```
+
+`from` outlines the parts that decide a statement. Parts are joined as they are, so put the spaces in. There are no `cases`: a person has to check the verdicts against the Lesson.
 
 ## Adding a type
 

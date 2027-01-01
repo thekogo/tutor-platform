@@ -1,0 +1,33 @@
+type: calculator
+title: 'ลองลากเส้นตั้งฉาก: ระยะสั้นที่สุดถึงเส้น'
+description: จุด P กับเส้น 3x + 4y = 6 ระยะสั้นที่สุดคือความยาวของเส้นตั้งฉาก ซึ่งมีความชัน 4/3 คูณกับ −3/4 ได้ −1
+config:
+  inputs:
+  - {id: px, kind: range, label: 'P: x', min: -6, max: 6, step: 1, default: 1}
+  - {id: py, kind: range, label: 'P: y', min: -5, max: 8, step: 1, default: 7}
+  values:
+  - {id: t, label: 3x + 4y − 6, formula: 3 * px + 4 * py - 6}
+  - {id: d, label: ระยะ, formula: abs(t) / 5, digits: 2}
+  - {id: fx, formula: px - 3 * t / 25}
+  - {id: fy, formula: py - 4 * t / 25}
+  chart:
+    kind: figure
+    label: เส้น 3x + 4y = 6
+    x: [-12, 12]
+    y: [-8, 9]
+    axes: true
+    points: {P: [px, py], F: [fx, fy], G: [fx + 4, fy - 3]}
+    shapes:
+    - {kind: line, at: [['-20', '16.5'], ['20', '-13.5']], tone: 1}
+    - {kind: line, at: [P, F], tone: 2, when: t != 0}
+    - {kind: angle, at: [P, F, G], when: abs(t) > 4}
+    - {kind: dot, at: P, label: P, side: ne}
+    - {kind: dot, at: F, when: t != 0, tone: 2}
+  messages:
+  - {when: t == 0, tone: ok, text: P อยู่บนเส้นพอดี ระยะเป็น 0}
+  - {tone: info, text: '|{{t}}| ÷ √(9 + 16) = {{d}} เส้นตั้งฉากคือทางที่สั้นที่สุด'}
+cases:
+- values: {t: 25, d: 5}
+- with: {px: 2, py: 0}
+  values: {d: 0}
+  tone: ok

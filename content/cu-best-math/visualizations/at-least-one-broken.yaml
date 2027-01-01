@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองเพิ่มจำนวนครั้ง: โอกาสอย่างน้อยหนึ่ง'
+description: โอกาสมีหลอดเสียอย่างน้อยหนึ่งหลอดคือ 1 ลบโอกาสที่ไม่เสียเลย เทียบกับวิธีผิดที่คูณโอกาสด้วยจำนวนหลอด
+config:
+  inputs:
+  - {id: p, kind: range, label: โอกาสเสียต่อหลอด, min: 5, max: 60, step: 5, default: 20, unit: '%'}
+  - {id: n, kind: range, label: จำนวนหลอด, min: 1, max: 15, step: 1, default: 3, unit: ' หลอด'}
+  values:
+  - {id: none, label: ไม่เสียเลย, formula: (1 - p / 100) ^ n * 100, digits: 1, unit: '%'}
+  - {id: at, label: เสียอย่างน้อย 1, formula: 100 - none, digits: 1, unit: '%'}
+  - {id: bad, label: วิธีผิด p × n, formula: p * n, unit: '%'}
+  chart:
+    kind: line
+    x: {label: จำนวนหลอด, min: 1, max: 15, whole: true}
+    y: {label: โอกาส, unit: '%', min: 0, max: 150}
+    series:
+    - {label: 1 − ไม่เสียเลย, formula: 100 - (1 - p / 100) ^ x * 100}
+    - {label: p × n, formula: 'min(150, p * x)'}
+    marks:
+    - {x: n, y: at, label: ตอนนี้}
+    references:
+    - {at: '100', label: เต็ม}
+  messages:
+  - {when: bad > 100, tone: error, text: 'วิธีคูณตรง ๆ ได้ {{bad}} เกิน 100% จึงผิดแน่นอน คำตอบคือ {{at}}'}
+  - {when: n == 1, tone: info, text: หลอดเดียว สองวิธีเท่ากัน}
+  - {tone: info, text: '100% ลบ {{none}} เหลือ {{at}} ไม่ใช่ {{bad}}'}
+cases:
+- values: {none: 51.2, at: 48.8, bad: 60}
+  tone: info
+- with: {n: 6}
+  values: {bad: 120}
+  tone: error

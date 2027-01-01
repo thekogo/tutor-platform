@@ -1,0 +1,38 @@
+type: calculator
+title: 'ลองหาคะแนนครั้งที่ 5: ต้องชดเชยเท่าไร'
+description: คะแนนสี่ครั้งเฉลี่ยค่าหนึ่ง ต้องการค่าเฉลี่ยใหม่ คะแนนครั้งที่ 5 ต้องเกินเป้าเท่ากับที่สี่ครั้งก่อนขาดรวมกัน
+config:
+  inputs:
+  - {id: m, kind: range, label: เฉลี่ย 4 ครั้งแรก, min: 50, max: 90, step: 1, default: 70}
+  - {id: g, kind: range, label: เฉลี่ยที่ต้องการ, min: 50, max: 90, step: 1, default: 72}
+  - {id: s, kind: range, label: คะแนนครั้งที่ 5, min: 0, max: 100, step: 1, default: 72}
+  values:
+  - {id: av, label: เฉลี่ยตอนนี้, formula: (4 * m + s) / 5, digits: 1}
+  - {id: need, label: ต้องได้, formula: 5 * g - 4 * m}
+  - {id: lack, label: 4 ครั้งแรกขาดรวม, formula: 4 * (g - m)}
+  chart:
+    kind: bar
+    label: คะแนน
+    digits: 1
+    bars:
+    - {label: 4 ครั้งแรก, to: m}
+    - {label: ครั้งที่ 5, to: s}
+    - {label: เฉลี่ยใหม่, to: av, highlight: '1'}
+    highlight: เฉลี่ยใหม่
+    references:
+    - {at: g, label: เป้า}
+    min: 0
+    max: 100
+  messages:
+  - {when: need > 100, tone: error, text: 'ต้องได้ {{need}} ซึ่งเกินคะแนนเต็ม 100 เป็นไปไม่ได้'}
+  - {when: av >= g, tone: ok, text: 'ถึงเป้าแล้ว เฉลี่ย {{av}}'}
+  - {tone: info, text: 'เฉลี่ยยังแค่ {{av}} ได้เท่าเป้าไม่พอ ต้องได้ {{need}} เพื่อชดเชยที่ขาดไป {{lack}}'}
+cases:
+- values: {av: 70.4, need: 80, lack: 8}
+  tone: info
+- with: {s: 80}
+  values: {av: 72}
+  tone: ok
+- with: {g: 78}
+  values: {need: 110}
+  tone: error

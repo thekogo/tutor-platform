@@ -1,0 +1,25 @@
+type: calculator
+title: 'ลองต่อรูป: (a + b)² มีอะไรอยู่ข้างใน'
+description: สี่เหลี่ยมจัตุรัสด้าน a + b แบ่งเป็นสี่ส่วน คือ a² b² และสี่เหลี่ยมผืนผ้า ab สองรูป
+config:
+  inputs:
+  - {id: a, kind: range, label: a, min: 1, max: 6, step: 1, default: 4}
+  - {id: b, kind: range, label: b, min: 1, max: 6, step: 1, default: 3}
+  values:
+  - {id: s, label: (a + b)², formula: (a + b) ^ 2}
+  - {id: q, label: a² + b², formula: a ^ 2 + b ^ 2}
+  - {id: d, label: 2ab, formula: 2 * a * b}
+  chart:
+    kind: figure
+    label: สี่เหลี่ยมด้าน {{a}} + {{b}}
+    x: [0, 12]
+    y: [0, 12]
+    shapes:
+    - {kind: polygon, at: [['0', '0'], [a, '0'], [a, a], ['0', a]], tone: 1, label: a²}
+    - {kind: polygon, at: [[a, a], [a+b, a], [a+b, a+b], [a, a+b]], tone: 1, label: b²}
+    - {kind: polygon, at: [[a, '0'], [a+b, '0'], [a+b, a], [a, a]], tone: 2, label: ab}
+    - {kind: polygon, at: [['0', a], [a, a], [a, a+b], ['0', a+b]], tone: 2, label: ab}
+  messages:
+  - {tone: info, text: 'a² + b² = {{s}} − {{d}} = {{q}} ถ้าลืม 2ab จะตอบผิดเป็น {{s}}'}
+cases:
+- values: {s: 49, q: 25, d: 24}

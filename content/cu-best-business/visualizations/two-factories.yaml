@@ -1,0 +1,37 @@
+type: calculator
+title: 'ลองรวมโรงงานสองแห่ง: ทำไมเฉลี่ยตรง ๆ ไม่ได้'
+description: อัตราการใช้กำลังผลิตรวมของโรงงานสองแห่งที่มีขนาดต่างกัน เทียบกับค่าเฉลี่ยธรรมดา
+config:
+  inputs:
+  - {id: c1, kind: range, label: กำลังผลิตแห่งแรก, min: 5000, max: 50000, step: 5000, default: 10000, unit: ' ชิ้นต่อวัน'}
+  - {id: u1, kind: range, label: ใช้กำลังผลิตแห่งแรก, min: 10, max: 100, step: 5, default: 50, unit: '%'}
+  - {id: c2, kind: range, label: กำลังผลิตแห่งที่สอง, min: 5000, max: 50000, step: 5000, default: 30000, unit: ' ชิ้นต่อวัน'}
+  - {id: u2, kind: range, label: ใช้กำลังผลิตแห่งที่สอง, min: 10, max: 100, step: 5, default: 90, unit: '%'}
+  values:
+  - {id: made, label: ผลิตจริงรวม, formula: (c1 * u1 + c2 * u2) / 100, unit: ' ชิ้น'}
+  - {id: cap, label: กำลังผลิตรวม, formula: c1 + c2, unit: ' ชิ้น'}
+  - {id: rate, label: ใช้กำลังผลิตรวม, formula: made / cap * 100, digits: 1, unit: '%'}
+  - {id: simple, label: เฉลี่ยธรรมดา, formula: (u1 + u2) / 2, digits: 1, unit: '%'}
+  chart:
+    kind: bar
+    label: อัตราการใช้กำลังผลิต
+    unit: '%'
+    digits: 1
+    bars:
+    - {label: แห่งแรก, to: u1}
+    - {label: แห่งที่สอง, to: u2}
+    - {label: รวม, to: rate, highlight: '1'}
+    highlight: ค่ารวมที่ถูก
+    references:
+    - {at: simple, label: เฉลี่ยธรรมดา}
+    min: 0
+    max: 100
+  messages:
+  - {when: abs(rate - simple) < 0.05, tone: ok, text: โรงงานขนาดเท่ากันหรือใช้กำลังเท่ากัน เฉลี่ยธรรมดาจึงถูกพอดี}
+  - {tone: info, text: 'ผลิตจริง {{made}} จาก {{cap}} คือ {{rate}} ไม่ใช่ {{simple}} เพราะโรงงานที่ใหญ่กว่ามีน้ำหนักมากกว่า'}
+cases:
+- values: {made: 32000, cap: 40000, rate: 80, simple: 70}
+  tone: info
+- with: {c2: 10000}
+  values: {rate: 70}
+  tone: ok

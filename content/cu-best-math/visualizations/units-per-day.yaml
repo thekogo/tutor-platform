@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองรวมแรง: บวกอัตรา ไม่ใช่บวกวัน'
+description: งาน 24 หน่วย A ทำ 4 B ทำ 3 C ทำ 2 หน่วยต่อวัน เลือกว่าใครช่วยบ้าง แล้วดูจำนวนวัน
+config:
+  inputs:
+  - {id: aa, kind: toggle, label: A (6 วัน), default: true}
+  - {id: bb, kind: toggle, label: B (8 วัน), default: true}
+  - {id: cc, kind: toggle, label: C (12 วัน), default: true}
+  values:
+  - {id: ra, formula: 'if(aa, 4, 0)'}
+  - {id: rb, formula: 'if(bb, 3, 0)'}
+  - {id: rc, formula: 'if(cc, 2, 0)'}
+  - {id: r, label: อัตรารวม, formula: ra + rb + rc, unit: ' หน่วยต่อวัน'}
+  - {id: d, label: เสร็จใน, formula: 'if(r > 0, 24 / r, 0 / 0)', digits: 2, unit: ' วัน', none: ไม่เสร็จ}
+  chart:
+    kind: bar
+    label: หน่วยต่อวัน
+    unit: ' หน่วย'
+    bars:
+    - {label: A, from: '0', to: ra}
+    - {label: B, from: ra, to: ra + rb}
+    - {label: C, from: ra + rb, to: r}
+    - {label: รวม, from: '0', to: r, highlight: '1'}
+    highlight: อัตรารวม
+    min: 0
+    max: 10
+  messages:
+  - {when: r == 0, tone: error, text: ไม่มีใครทำงานเลย}
+  - {when: (aa and bb) or (aa and cc) or (bb and cc), tone: ok, text: 'อัตรารวม {{r}} งาน 24 หน่วยเสร็จใน {{d}} ต้องเร็วกว่าคนที่เร็วที่สุดทำคนเดียวเสมอ'}
+  - {tone: info, text: 'ทำคนเดียว ใช้ {{d}}'}
+cases:
+- values: {r: 9, d: 2.67}
+  tone: ok
+- with: {aa: false, bb: false, cc: false}
+  values: {d: none}
+  tone: error
+- with: {bb: false, cc: false}
+  values: {d: 6}
+  tone: info

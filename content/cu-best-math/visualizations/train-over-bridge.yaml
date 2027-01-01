@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองให้รถไฟข้ามสะพาน: ต้องวิ่งไกลเท่าไร'
+description: รถไฟยาว 180 เมตร วิ่ง 25 เมตรต่อวินาที ข้ามสะพาน เริ่มนับเมื่อหัวขบวนถึงสะพาน จบเมื่อท้ายขบวนพ้นสะพาน
+config:
+  inputs:
+  - {id: b, kind: range, label: สะพานยาว, min: 0, max: 400, step: 20, default: 320, unit: ' ม.'}
+  - {id: l, kind: range, label: รถไฟยาว, min: 60, max: 300, step: 20, default: 180, unit: ' ม.'}
+  - {id: t, kind: range, label: เวลา, min: 0, max: 28, step: 0.5, default: 8, unit: ' วินาที'}
+  values:
+  - {id: d, label: ต้องวิ่งทั้งหมด, formula: l + b, unit: ' ม.'}
+  - {id: tt, label: ใช้เวลา, formula: d / 25, digits: 1, unit: ' วินาที'}
+  - {id: h, label: หัวขบวนวิ่งไปแล้ว, formula: 25 * t, unit: ' ม.'}
+  chart:
+    kind: figure
+    label: มองจากด้านข้าง
+    x: [-320, 720]
+    y: [-90, 130]
+    shapes:
+    - {kind: polygon, at: [['0', '-40'], [b, '-40'], [b, '-8'], ['0', '-8']], tone: 3, when: b > 0}
+    - {kind: line, at: [['-320', '0'], ['720', '0']]}
+    - {kind: polygon, at: [['min(h, 720) - l', '4'], ['min(h, 720)', '4'], ['min(h, 720)', '50'], ['min(h, 720) - l', '50']], tone: 1, when: h - l < 700}
+    - {kind: line, at: [['0', '-40'], ['0', '90']], dashed: true}
+    - {kind: line, at: [[b, '-40'], [b, '90']], dashed: true, when: b > 0}
+    - {kind: text, at: ['0', '112'], text: เริ่ม}
+    - {kind: text, at: [b, '112'], text: สุดสะพาน, when: b >= 200}
+    - {kind: text, at: [b / 2, '-66'], text: สะพาน, when: b > 100}
+  messages:
+  - {when: h >= d, tone: ok, text: 'พ้นสะพานทั้งขบวนแล้ว ใช้ {{tt}}'}
+  - {when: h >= b, tone: error, text: หัวขบวนพ้นแล้ว แต่ท้ายยังอยู่บนสะพาน ถ้าหยุดนับตรงนี้จะลืมความยาวรถไฟ}
+  - {tone: info, text: 'กำลังข้าม ต้องวิ่งให้ครบ {{d}} คือความยาวรถไฟ + สะพาน'}
+cases:
+- values: {d: 500, tt: 20, h: 200}
+  tone: info
+- with: {t: 14}
+  values: {h: 350}
+  tone: error
+- with: {t: 20}
+  values: {h: 500}
+  tone: ok

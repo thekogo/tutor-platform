@@ -1,0 +1,34 @@
+type: calculator
+title: 'ลองรวมการเติบโต: เฉลี่ยร้อยละตรง ๆ ไม่ได้'
+description: ยอดขายสินค้าสองชนิดเติบโตคนละอัตรา การเติบโตของยอดรวมขึ้นกับขนาดของแต่ละชนิด
+config:
+  inputs:
+  - {id: a, kind: range, label: A โต (จาก 80), min: -50, max: 100, step: 5, default: 25, unit: '%'}
+  - {id: b, kind: range, label: B โต (จาก 120), min: -50, max: 100, step: 5, default: 5, unit: '%'}
+  values:
+  - {id: na, label: A ใหม่, formula: 80 * (100 + a) / 100, digits: 1}
+  - {id: nb, label: B ใหม่, formula: 120 * (100 + b) / 100, digits: 1}
+  - {id: g, label: ยอดรวมโต, formula: (na + nb - 200) / 200 * 100, digits: 1, unit: '%'}
+  - {id: bad, label: เฉลี่ยร้อยละตรง ๆ, formula: (a + b) / 2, digits: 1, unit: '%'}
+  chart:
+    kind: bar
+    label: ยอดขาย
+    bars:
+    - {label: A เดิม, from: '0', to: '80'}
+    - {label: B เดิม, from: '80', to: '200'}
+    - {label: A ใหม่, from: '0', to: na, highlight: '1'}
+    - {label: B ใหม่, from: na, to: na + nb, highlight: '1'}
+    highlight: ปีใหม่
+    references:
+    - {at: '200', label: รวมเดิม}
+    min: 0
+    max: 400
+  messages:
+  - {when: a == b, tone: ok, text: โตเท่ากัน เฉลี่ยตรง ๆ จึงถูกพอดี}
+  - {tone: info, text: 'ยอดรวมโต {{g}} ไม่ใช่ {{bad}} เพราะ B ใหญ่กว่าจึงมีน้ำหนักมากกว่า'}
+cases:
+- values: {na: 100, nb: 126, g: 13, bad: 15}
+  tone: info
+- with: {b: 25}
+  values: {g: 25}
+  tone: ok

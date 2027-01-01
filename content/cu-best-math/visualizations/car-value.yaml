@@ -1,0 +1,27 @@
+type: calculator
+title: 'ลองดูราคารถ: ลดปีละ 25% ไม่ใช่ลดเท่าเดิมทุกปี'
+description: มูลค่ารถ 800,000 บาทที่ลดลงเป็นร้อยละคงที่ต่อปี เทียบกับการลดเป็นเงินเท่ากันทุกปี
+config:
+  inputs:
+  - {id: p, kind: range, label: ลดลงปีละ, min: 5, max: 50, step: 5, default: 25, unit: '%'}
+  - {id: n, kind: range, label: ผ่านไป, min: 0, max: 10, step: 1, default: 3, unit: ' ปี'}
+  values:
+  - {id: r, label: อัตราส่วนร่วม r, formula: 1 - p / 100, digits: 2}
+  - {id: v, label: มูลค่า, formula: 800000 * r ^ n, unit: ' บาท'}
+  - {id: l, label: ถ้าลดเท่ากันทุกปี, formula: 'max(0, 800000 * (1 - p * n / 100))', unit: ' บาท'}
+  chart:
+    kind: line
+    x: {label: ปี, min: 0, max: 10, whole: true}
+    y: {label: มูลค่า, unit: ' บาท', min: 0, max: 800000}
+    series:
+    - {label: ลดเป็นร้อยละ, formula: 800000 * r ^ x}
+    - {label: ลดเท่ากันทุกปี, formula: 'max(0, 800000 * (1 - p * x / 100))'}
+    marks:
+    - {x: n, y: v, label: ตอนนี้}
+  messages:
+  - {when: n == 1, tone: info, text: ปีแรกสองแบบเท่ากัน เพราะฐานยังเป็นราคาเดิม}
+  - {tone: info, text: 'ผ่านไป {{n}} คูณด้วย {{r}} ซ้ำปีละครั้ง เหลือ {{v}} ไม่ใช่ {{l}}'}
+cases:
+- values: {r: 0.75, v: 337500, l: 200000}
+- with: {n: 1}
+  values: {v: 600000, l: 600000}

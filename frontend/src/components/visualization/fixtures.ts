@@ -201,3 +201,31 @@ export const subnets: Authored<"calculator"> & { cases: z.input<typeof calcCaseS
     { with: { growth: true }, values: { sales: 80 }, tone: "error" },
   ],
 };
+
+export const passage = {
+  type: "annotated-passage",
+  title: "Evidence and conclusion",
+  description: "A short argument with its parts.",
+  config: {
+    roles: [
+      { id: "why", label: "Reason" },
+      { id: "con", label: "Conclusion" },
+    ],
+    verdicts: { yes: "Follows", no: "Does not follow" },
+    passages: [
+      {
+        label: "Example 1",
+        parts: [
+          { id: "a", text: "Rent went up ", role: "why", note: "Comes first." },
+          { text: "so " },
+          { id: "b", text: "the shop moved.", role: "con" },
+        ],
+        question: "Does it follow?",
+        statements: [
+          { text: "Rent is why it moved", verdict: "yes", because: "See so.", from: ["a", "b"] },
+          { text: "The shop closed", verdict: "no", because: "It moved." },
+        ],
+      },
+    ],
+  },
+};

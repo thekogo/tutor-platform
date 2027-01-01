@@ -1,0 +1,34 @@
+type: calculator
+title: 'ลองเลื่อนระยะทาง: สาย 12 นาที ถึงก่อน 8 นาที'
+description: เวลาเดินทางที่ความเร็วสองค่าเทียบกัน ผลต่างของเวลาต้องเท่ากับ 20 นาที
+config:
+  inputs:
+  - {id: d, kind: range, label: ระยะทาง, min: 10, max: 200, step: 5, default: 60, unit: ' กม.'}
+  - {id: v1, kind: range, label: ความเร็วแรก, min: 30, max: 55, step: 5, default: 50, unit: ' กม./ชม.'}
+  - {id: v2, kind: range, label: ความเร็วที่สอง, min: 60, max: 100, step: 5, default: 60, unit: ' กม./ชม.'}
+  values:
+  - {id: t1, label: เวลาที่ความเร็วแรก, formula: d / v1 * 60, unit: ' นาที'}
+  - {id: t2, label: เวลาที่ความเร็วที่สอง, formula: d / v2 * 60, unit: ' นาที'}
+  - {id: g, label: ต่างกัน, formula: t1 - t2, digits: 1, unit: ' นาที'}
+  chart:
+    kind: line
+    x: {label: ระยะทาง, unit: ' กม.', min: 0, max: 200}
+    y: {label: เวลา, unit: ' นาที', min: 0, max: 400}
+    series:
+    - {label: ความเร็วแรก, formula: x / v1 * 60}
+    - {label: ความเร็วที่สอง, formula: x / v2 * 60}
+    marks:
+    - {x: d, label: ตอนนี้}
+  messages:
+  - {when: abs(g - 20) < 0.01, tone: ok, text: 'ต่างกัน 20 นาทีพอดี ระยะทางคือ {{d}}'}
+  - {when: g < 20, tone: info, text: 'ต่างกันแค่ {{g}} ระยะทางต้องมากกว่านี้'}
+  - {tone: info, text: 'ต่างกันถึง {{g}} ระยะทางต้องน้อยกว่านี้'}
+cases:
+- values: {t1: 72, t2: 60, g: 12}
+  tone: info
+- with: {d: 100}
+  values: {t1: 120, t2: 100, g: 20}
+  tone: ok
+- with: {d: 150}
+  values: {g: 30}
+  tone: info

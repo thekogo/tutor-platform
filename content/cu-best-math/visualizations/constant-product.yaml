@@ -1,0 +1,28 @@
+type: calculator
+title: 'ลองเลื่อน x: ผลคูณคงที่'
+description: y แปรผกผันกับ x โดย xy = 30 เทียบร้อยละที่ x เปลี่ยนกับร้อยละที่ y เปลี่ยนจากจุดเริ่ม x = 3
+config:
+  inputs:
+  - {id: a, kind: range, label: x, min: 1, max: 15, step: 0.5, default: 5}
+  values:
+  - {id: y, label: y, formula: 30 / a, digits: 2}
+  - {id: pr, label: xy, formula: a * y}
+  - {id: px, label: x เปลี่ยนจาก 3, formula: (a / 3 - 1) * 100, digits: 1, unit: '%'}
+  - {id: py, label: y เปลี่ยนจาก 10, formula: (y / 10 - 1) * 100, digits: 1, unit: '%'}
+  chart:
+    kind: line
+    x: {label: x, digits: 1, min: 1, max: 15}
+    y: {label: y, digits: 1, min: 0, max: 30}
+    series:
+    - {label: y = 30/x, formula: 30 / x}
+    marks:
+    - {x: '3', y: '10', label: เริ่ม}
+    - {x: a, y: y, label: ตอนนี้}
+  messages:
+  - {when: a == 3, tone: ok, text: 'จุดเริ่ม x = 3, y = 10 ผลคูณ 30'}
+  - {tone: info, text: 'x เปลี่ยน {{px}} แต่ y เปลี่ยน {{py}} ร้อยละไม่เท่ากัน แม้ผลคูณยังเป็น {{pr}}'}
+cases:
+- values: {y: 6, pr: 30, py: -40}
+- with: {a: 3}
+  values: {y: 10}
+  tone: ok

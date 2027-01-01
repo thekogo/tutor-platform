@@ -1,0 +1,36 @@
+type: calculator
+title: 'ลองอบมะม่วง: เนื้อแห้งไม่หายไปไหน'
+description: มะม่วงสด 30 กิโลกรัมมีเนื้อแห้ง 6 กิโลกรัม เมื่อระเหยน้ำออก เนื้อแห้งคงที่แต่สัดส่วนน้ำเปลี่ยน
+config:
+  inputs:
+  - {id: e, kind: range, label: ระเหยน้ำออก, min: 0, max: 23, step: 0.5, default: 10, unit: ' กก.'}
+  values:
+  - {id: t, label: น้ำหนักที่เหลือ, formula: 30 - e, digits: 1, unit: ' กก.'}
+  - {id: w, label: น้ำที่เหลือ, formula: 24 - e, digits: 1, unit: ' กก.'}
+  - {id: p, label: สัดส่วนน้ำ, formula: w / t * 100, digits: 1, unit: '%'}
+  - {id: bad, label: ถ้าลบร้อยละตรง ๆ (80 − 25), formula: 30 * (1 - 0.55), digits: 1, unit: ' กก.'}
+  chart:
+    kind: bar
+    label: กิโลกรัม
+    unit: ' กก.'
+    digits: 1
+    bars:
+    - {label: เนื้อแห้ง, from: '0', to: '6', highlight: '1'}
+    - {label: น้ำ, from: '6', to: t}
+    - {label: รวม, from: '0', to: t}
+    highlight: คงที่
+    min: 0
+    max: 30
+  messages:
+  - {when: abs(p - 25) < 0.001, tone: ok, text: 'ได้น้ำ 25% พอดี เหลือ {{t}} ไม่ใช่ {{bad}}'}
+  - {when: p > 25, tone: info, text: 'ระเหยไป {{e}} ยังมีน้ำถึง {{p}} เพราะทั้งน้ำและน้ำหนักรวมลดพร้อมกัน'}
+  - {tone: info, text: 'แห้งเกินไปแล้ว เหลือน้ำแค่ {{p}}'}
+cases:
+- values: {t: 20, w: 14, p: 70}
+  tone: info
+- with: {e: 22}
+  values: {t: 8, p: 25, bad: 13.5}
+  tone: ok
+- with: {e: 23}
+  values: {p: 14.3}
+  tone: info

@@ -26,6 +26,11 @@ describe("formulas", () => {
     ["ceil(0.1 * 3 / 0.1)", 3],
     ["round(2.5) + floor(2.9) + abs(-1) + sqrt(9)", 9],
     ["ln(exp(2))", 2],
+    ["sin(30) + cos(60) + tan(45)", 2],
+    ["asin(0.5) + acos(0.5) + atan2(1, 1)", 135],
+    ["gcd(12, 18) + lcm(4, 6)", 18],
+    ["comb(5, 2) + fact(4) + comb(2, 3)", 34],
+    ["cos(90)", 0],
   ])("%s = %d", (source, want) => expect(evaluate(source, { a: 2 })).toBeCloseTo(want, 9));
 
   it("knows the normal distribution", () => {

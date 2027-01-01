@@ -1,0 +1,39 @@
+type: calculator
+title: 'ลองเลื่อนและยืดข้อมูล: อะไรเปลี่ยน SD'
+description: แถบแสดงช่วงค่าเฉลี่ยบวกลบหนึ่ง SD ของข้อมูลเดิมและของ y = ax + b
+config:
+  inputs:
+  - {id: a, kind: range, label: a (คูณ), min: -3, max: 3, step: 0.5, default: 3}
+  - {id: b, kind: range, label: b (บวก), min: -50, max: 50, step: 5, default: -10}
+  values:
+  - {id: m, label: ค่าเฉลี่ยใหม่, formula: a * 30 + b, digits: 1}
+  - {id: s, label: SD ใหม่, formula: abs(a) * 4, digits: 1}
+  - {id: v, label: ความแปรปรวนใหม่ (เดิม 16), formula: a ^ 2 * 16, digits: 1}
+  chart:
+    kind: figure
+    label: จุดคือค่าเฉลี่ย แถบคือ ± 1 SD
+    x: [-175, 175]
+    y: [-52, 58]
+    shapes:
+    - {kind: line, at: [['-155', '0'], ['155', '0']]}
+    - {kind: line, at: [['0', '-4'], ['0', '4']]}
+    - {kind: text, at: ['0', '-14'], text: '0'}
+    - {kind: polygon, at: [['26', '8'], ['34', '8'], ['34', '22'], ['26', '22']], tone: 1}
+    - {kind: dot, at: ['30', '15'], tone: 1}
+    - {kind: text, at: ['30', '36'], text: เดิม 30, strong: true}
+    - {kind: polygon, at: [[m - s, '-22'], [m + s, '-22'], [m + s, '-8'], [m - s, '-8']], tone: 2, when: s > 0}
+    - {kind: dot, at: [m, '-15'], tone: 2}
+    - {kind: text, at: [m, '-38'], text: 'ใหม่ {{m}}', strong: true}
+  messages:
+  - {when: a == 0, tone: error, text: a = 0 ทุกค่ากลายเป็น b หมด ไม่มีการกระจาย}
+  - {when: a == 1, tone: ok, text: a = 1 แค่เลื่อนข้อมูล SD ยังเป็น 4}
+  - {tone: info, text: 'ค่าเฉลี่ย {{m}} ใช้ทั้ง a และ b แต่ SD {{s}} ใช้แค่ |a| ส่วน b ไม่มีผล'}
+cases:
+- values: {m: 80, s: 12, v: 144}
+  tone: info
+- with: {a: 1, b: 10}
+  values: {s: 4, m: 40}
+  tone: ok
+- with: {a: 0}
+  values: {s: 0}
+  tone: error

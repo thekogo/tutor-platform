@@ -1,0 +1,29 @@
+type: calculator
+title: 'ลองลากเส้นผ่านสองใบเสร็จ: ค่าแรกเข้าอยู่ไหน'
+description: ใบเสร็จค่าเช่ารถสองใบกำหนดเส้นตรงหนึ่งเส้น ความชันคือค่าเช่าต่อวัน จุดตัดแกนตั้งคือค่าแรกเข้า
+config:
+  inputs:
+  - {id: y1, kind: range, label: เช่า 3 วันจ่าย, min: 3000, max: 5000, step: 100, default: 4100, unit: ' บาท'}
+  - {id: y2, kind: range, label: เช่า 7 วันจ่าย, min: 6000, max: 10000, step: 100, default: 8500, unit: ' บาท'}
+  values:
+  - {id: m, label: ค่าเช่าต่อวัน (ความชัน), formula: (y2 - y1) / 4, unit: ' บาท'}
+  - {id: c, label: ค่าแรกเข้า (จุดตัดแกน), formula: y1 - 3 * m, unit: ' บาท'}
+  chart:
+    kind: line
+    x: {label: จำนวนวัน, min: 0, max: 10, whole: true}
+    y: {label: จ่าย, unit: ' บาท', min: -4000, max: 14000}
+    series:
+    - {label: ค่าเช่า, formula: m * x + c}
+    marks:
+    - {x: '3', y: y1, label: 3 วัน}
+    - {x: '7', y: y2, label: 7 วัน}
+    - {x: '0', y: c, label: แรกเข้า}
+  messages:
+  - {when: c < 0, tone: error, text: ค่าแรกเข้าติดลบ ใบเสร็จชุดนี้ไม่สมจริง}
+  - {when: c > 0, tone: info, text: 'วันละ {{m}} และค่าแรกเข้า {{c}} หารยอดจ่ายด้วยจำนวนวันตรง ๆ ไม่ได้ เพราะเส้นไม่ผ่านจุดกำเนิด'}
+  - {tone: info, text: ค่าแรกเข้าเป็น 0 เส้นผ่านจุดกำเนิดพอดี}
+cases:
+- values: {m: 1100, c: 800}
+- with: {y1: 3000}
+  values: {m: 1375, c: -1125}
+  tone: error

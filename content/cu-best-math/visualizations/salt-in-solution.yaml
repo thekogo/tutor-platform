@@ -1,0 +1,34 @@
+type: calculator
+title: 'ลองเติมเกลือ: ตัวหารคือสารละลาย ไม่ใช่น้ำ'
+description: ความเข้มข้นของน้ำเกลือเมื่อเติมเกลือลงในน้ำ เทียบการหารด้วยสารละลายกับการหารด้วยน้ำ
+config:
+  inputs:
+  - {id: w, kind: range, label: น้ำ, min: 100, max: 500, step: 10, default: 270, unit: ' กรัม'}
+  - {id: s, kind: range, label: เกลือ, min: 0, max: 200, step: 1, default: 27, unit: ' กรัม'}
+  values:
+  - {id: t, label: สารละลาย, formula: w + s, unit: ' กรัม'}
+  - {id: cc, label: ความเข้มข้น, formula: s / t * 100, digits: 1, unit: '%'}
+  - {id: bad, label: ถ้าหารด้วยน้ำ, formula: s / w * 100, digits: 1, unit: '%'}
+  chart:
+    kind: bar
+    label: กรัม
+    unit: ' กรัม'
+    bars:
+    - {label: น้ำ, from: '0', to: w}
+    - {label: เกลือ, from: w, to: t, highlight: '1'}
+    - {label: สารละลาย, from: '0', to: t}
+    highlight: เกลือ
+    min: 0
+    max: 700
+  messages:
+  - {when: abs(cc - 10) < 0.001, tone: ok, text: ได้ 10% พอดี น้ำเป็น 90% ของสารละลาย}
+  - {tone: info, text: 'เข้มข้น {{cc}} ไม่ใช่ {{bad}} เพราะเติมเกลือแล้วสารละลายหนักขึ้นเป็น {{t}}'}
+cases:
+- values: {t: 297, cc: 9.1, bad: 10}
+  tone: info
+- with: {s: 30}
+  values: {t: 300, cc: 10}
+  tone: ok
+- with: {w: 100, s: 100}
+  values: {t: 200, cc: 50}
+  tone: info

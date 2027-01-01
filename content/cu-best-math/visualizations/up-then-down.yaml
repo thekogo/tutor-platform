@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองขึ้นแล้วลง: กลับมาที่เดิมไหม'
+description: ราคาเริ่ม 100 เปลี่ยนสองครั้ง เทียบผลจริงที่คูณกันกับการบวกร้อยละตรง ๆ
+config:
+  inputs:
+  - {id: a, kind: range, label: ครั้งที่ 1, min: -50, max: 50, step: 5, default: 30, unit: '%'}
+  - {id: b, kind: range, label: ครั้งที่ 2, min: -50, max: 50, step: 5, default: -30, unit: '%'}
+  values:
+  - {id: p1, label: หลังครั้งที่ 1, formula: 100 + a, digits: 1}
+  - {id: p2, label: หลังครั้งที่ 2, formula: p1 * (100 + b) / 100, digits: 2}
+  - {id: net, label: ผลสุทธิ, formula: p2 - 100, digits: 2, unit: '%'}
+  - {id: add, label: ถ้าบวกตรง ๆ, formula: a + b, unit: '%'}
+  chart:
+    kind: bar
+    label: ราคา
+    digits: 1
+    bars:
+    - {label: เริ่ม, to: '100'}
+    - {label: ครั้งที่ 1, to: p1}
+    - {label: ครั้งที่ 2, to: p2, highlight: '1'}
+    highlight: ผลสุดท้าย
+    min: 0
+    max: 225
+  messages:
+  - {when: a == -b and a != 0, tone: error, text: 'ขึ้นและลงเท่ากัน ผลสุทธิขาดทุนเสมอ {{net}}'}
+  - {tone: info, text: 'ผลสุทธิ {{net}} การบวกตรง ๆ จะได้ {{add}}'}
+cases:
+- values: {p2: 91, net: -9, add: 0}
+  tone: error
+- with: {a: -20, b: -5}
+  values: {net: -24, add: -25}
+  tone: info

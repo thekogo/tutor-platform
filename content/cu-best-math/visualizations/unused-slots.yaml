@@ -1,0 +1,42 @@
+type: calculator
+title: 'ลองเติมทีละช่อง: แต่ละช่องเลือกได้กี่แบบ'
+description: รหัสจากเลข 0 ถึง 9 แต่ละช่องมีจำนวนตัวเลือก คูณกันได้จำนวนรหัสทั้งหมด และหักรหัสที่ไม่มี 0 ออก
+config:
+  inputs:
+  - {id: n, kind: range, label: จำนวนหลัก, min: 1, max: 5, step: 1, default: 3, unit: ' หลัก'}
+  - {id: rep, kind: toggle, label: ใช้เลขซ้ำได้, default: true}
+  values:
+  - {id: s0, formula: 'if(rep, 10, 10)'}
+  - {id: s1, formula: 'if(rep, 10, 9)'}
+  - {id: s2, formula: 'if(rep, 10, 8)'}
+  - {id: s3, formula: 'if(rep, 10, 7)'}
+  - {id: s4, formula: 'if(rep, 10, 6)'}
+  - {id: all, label: รหัสทั้งหมด, formula: 'if(rep, 10 ^ n, fact(10) / fact(10 - n))'}
+  - {id: no0, label: ไม่มีเลข 0 เลย, formula: 'if(rep, 9 ^ n, fact(9) / fact(9 - n))'}
+  - {id: at, label: มีเลข 0 อย่างน้อยหนึ่งตัว, formula: all - no0}
+  chart:
+    kind: figure
+    label: ตัวเลือกของแต่ละช่อง
+    x: [-0.5, 10.5]
+    y: [-0.3, 2.3]
+    shapes:
+    - {kind: polygon, at: [[0+0.1, '0.2'], [0+1.7, '0.2'], [0+1.7, '1.8'], [0+0.1, '1.8']], when: n > 0, tone: 1}
+    - {kind: text, at: [0+0.9, '1'], text: '{{s0}}', strong: true, when: n > 0}
+    - {kind: polygon, at: [[2+0.1, '0.2'], [2+1.7, '0.2'], [2+1.7, '1.8'], [2+0.1, '1.8']], when: n > 1, tone: 1}
+    - {kind: text, at: [2+0.9, '1'], text: '{{s1}}', strong: true, when: n > 1}
+    - {kind: polygon, at: [[4+0.1, '0.2'], [4+1.7, '0.2'], [4+1.7, '1.8'], [4+0.1, '1.8']], when: n > 2, tone: 1}
+    - {kind: text, at: [4+0.9, '1'], text: '{{s2}}', strong: true, when: n > 2}
+    - {kind: polygon, at: [[6+0.1, '0.2'], [6+1.7, '0.2'], [6+1.7, '1.8'], [6+0.1, '1.8']], when: n > 3, tone: 1}
+    - {kind: text, at: [6+0.9, '1'], text: '{{s3}}', strong: true, when: n > 3}
+    - {kind: polygon, at: [[8+0.1, '0.2'], [8+1.7, '0.2'], [8+1.7, '1.8'], [8+0.1, '1.8']], when: n > 4, tone: 1}
+    - {kind: text, at: [8+0.9, '1'], text: '{{s4}}', strong: true, when: n > 4}
+    - {kind: text, at: [0+1.9, '1'], text: ×, when: n > 1}
+    - {kind: text, at: [2+1.9, '1'], text: ×, when: n > 2}
+    - {kind: text, at: [4+1.9, '1'], text: ×, when: n > 3}
+    - {kind: text, at: [6+1.9, '1'], text: ×, when: n > 4}
+  messages:
+  - {tone: info, text: 'ทั้งหมด {{all}} หักรหัสที่ไม่มี 0 ออก {{no0}} เหลือ {{at}} เร็วกว่านับทีละกรณี'}
+cases:
+- values: {all: 1000, no0: 729, at: 271}
+- with: {rep: false}
+  values: {all: 720, no0: 504, at: 216}

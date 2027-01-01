@@ -1,0 +1,30 @@
+type: calculator
+title: 'ลองเดินทีละก้าว: พจน์ที่ n ห่างพจน์แรกกี่ก้าว'
+description: ลำดับเลขคณิตเป็นเส้นตรง ไปถึงพจน์ที่ n ต้องเดิน n − 1 ก้าว ก้าวละ d
+config:
+  inputs:
+  - {id: a, kind: range, label: พจน์แรก a₁, min: -10, max: 20, step: 1, default: 1}
+  - {id: d, kind: range, label: ผลต่าง d, min: -7, max: 7, step: 1, default: 3}
+  - {id: n, kind: range, label: พจน์ที่ n, min: 1, max: 30, step: 1, default: 10}
+  values:
+  - {id: t, label: aₙ, formula: a + (n - 1) * d}
+  - {id: k, label: จำนวนก้าว n − 1, formula: n - 1}
+  - {id: bad, label: ถ้าเผลอใช้ n ก้าว, formula: a + n * d}
+  chart:
+    kind: line
+    x: {label: พจน์ที่, min: 1, max: 30, whole: true}
+    y: {label: ค่า}
+    series:
+    - {label: aₙ, formula: a + (x - 1) * d}
+    marks:
+    - {x: '1', y: a, label: a₁}
+    - {x: n, y: t, label: aₙ}
+  messages:
+  - {when: n == 1, tone: info, text: อยู่ที่พจน์แรก ยังไม่ได้เดินสักก้าว}
+  - {tone: info, text: 'พจน์ที่ {{n}} เดิน {{k}} ก้าว ได้ {{t}} ไม่ใช่ {{bad}}'}
+cases:
+- values: {t: 28, k: 9, bad: 31}
+- with: {n: 4}
+  values: {t: 10}
+- with: {n: 25}
+  values: {t: 73}

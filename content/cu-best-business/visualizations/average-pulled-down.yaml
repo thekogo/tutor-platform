@@ -1,0 +1,34 @@
+type: calculator
+title: 'ลองไขปริศนา: ทั้งสองกลุ่มดีขึ้น แต่ค่าเฉลี่ยรวมลดลง'
+description: คะแนนเฉลี่ยของสองชั้นปีเพิ่มขึ้นทั้งคู่ ปรับจำนวนนักเรียนปีหลังของกลุ่มคะแนนต่ำ แล้วดูว่าค่าเฉลี่ยรวมลดลงได้อย่างไร ตัวเลขเป็นตัวเลขสมมติ
+config:
+  inputs:
+  - {id: n, kind: range, label: นักเรียนชั้นปีที่ 1 ปีหลัง (เดิม 100), min: 50, max: 400, step: 10, default: 300, unit: ' คน'}
+  - {id: up, kind: range, label: คะแนนเฉลี่ยเพิ่มขึ้นทั้งสองชั้นปี, min: 1, max: 10, step: 1, default: 2, unit: ' คะแนน'}
+  values:
+  - {id: m0, label: ค่าเฉลี่ยรวมเดิม, formula: (100 * 50 + 100 * 80) / 200, digits: 1}
+  - {id: m1, label: ค่าเฉลี่ยรวมใหม่, formula: (n * (50 + up) + 100 * (80 + up)) / (n + 100), digits: 1}
+  - {id: sh, label: สัดส่วนชั้นปีที่ 1, formula: n / (n + 100) * 100, unit: '%'}
+  chart:
+    kind: bar
+    label: คะแนนเฉลี่ย
+    digits: 1
+    bars:
+    - {label: ชั้นปีที่ 1 เดิม, to: '50'}
+    - {label: ชั้นปีที่ 1 ใหม่, to: 50 + up}
+    - {label: ชั้นปีที่ 2 เดิม, to: '80'}
+    - {label: ชั้นปีที่ 2 ใหม่, to: 80 + up}
+    - {label: รวม เดิม, to: m0, highlight: '1'}
+    - {label: รวม ใหม่, to: m1, highlight: '1'}
+    highlight: ค่าเฉลี่ยรวม
+    min: 0
+    max: 100
+  messages:
+  - {when: m1 < m0, tone: error, text: 'ทั้งสองกลุ่มดีขึ้น {{up}} แต่ค่าเฉลี่ยรวมลดจาก {{m0}} เหลือ {{m1}} เพราะกลุ่มคะแนนต่ำมีสัดส่วน {{sh}}'}
+  - {tone: ok, text: ค่าเฉลี่ยรวมไม่ลดลง เพราะสัดส่วนของกลุ่มคะแนนต่ำยังไม่มากพอ}
+cases:
+- values: {m0: 65, m1: 59.5, sh: 75}
+  tone: error
+- with: {n: 100}
+  values: {m1: 67}
+  tone: ok

@@ -1,0 +1,32 @@
+type: calculator
+title: 'ลองหักล้าง: ส่วนแบ่งเพิ่ม แต่ยอดขายเพิ่มจริงไหม'
+description: ส่วนแบ่งตลาดของแบรนด์ชาเพิ่มขึ้น ปรับส่วนแบ่งใหม่และการเปลี่ยนแปลงของตลาด แล้วดูว่ายอดขายยังเพิ่มอยู่หรือไม่ ให้ตลาดเดิมเท่ากับ 100
+config:
+  inputs:
+  - {id: old, kind: range, label: ส่วนแบ่งเดิม, min: 5, max: 20, step: 1, default: 10, unit: '%'}
+  - {id: new, kind: range, label: ส่วนแบ่งใหม่, min: 5, max: 20, step: 1, default: 12, unit: '%'}
+  - {id: mk, kind: range, label: ตลาดเปลี่ยน, min: -50, max: 30, step: 5, default: -10, unit: '%'}
+  values:
+  - {id: s0, label: ยอดขายเดิม, formula: old, digits: 1}
+  - {id: s1, label: ยอดขายใหม่, formula: new * (100 + mk) / 100, digits: 1}
+  - {id: be, label: ตลาดต้องหดเท่าไรยอดขายจึงเท่าเดิม, formula: 100 - old / new * 100, digits: 1, unit: '%'}
+  chart:
+    kind: bar
+    label: ยอดขายเมื่อตลาดเดิมเท่ากับ 100
+    digits: 1
+    bars:
+    - {label: เดิม, to: s0}
+    - {label: ใหม่, to: s1, highlight: s1 < s0}
+    highlight: ยอดขายลดลง
+    min: 0
+    max: 26
+  messages:
+  - {when: new <= old, tone: info, text: ไม่เกี่ยวกับข้อสรุปนี้ เพราะส่วนแบ่งไม่ได้เพิ่ม}
+  - {when: s1 < s0, tone: error, text: 'หักล้างได้ ส่วนแบ่งเพิ่มแต่ยอดขายลดจาก {{s0}} เป็น {{s1}} เพราะตลาดหดมากกว่า'}
+  - {tone: ok, text: 'ยังไม่หักล้าง ยอดขายไม่ได้ลดลง ({{s0}} → {{s1}}) ตลาดต้องหดเกิน {{be}} จึงจะหักล้างได้'}
+cases:
+- values: {s0: 10, s1: 10.8}
+  tone: ok
+- with: {mk: -25}
+  values: {s1: 9}
+  tone: error

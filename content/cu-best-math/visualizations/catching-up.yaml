@@ -1,0 +1,41 @@
+type: calculator
+title: 'ลองไล่ตาม: B ทัน A เมื่อไร'
+description: A ออกก่อน B ออกตามจากจุดเดิมด้วยความเร็วมากกว่า กราฟระยะทางตามเวลา จุดตัดคือเวลาที่ทันกัน
+config:
+  inputs:
+  - {id: va, kind: range, label: A, min: 20, max: 60, step: 5, default: 40, unit: ' กม./ชม.'}
+  - {id: vb, kind: range, label: B, min: 30, max: 100, step: 5, default: 60, unit: ' กม./ชม.'}
+  - {id: h, kind: range, label: A ออกก่อน, min: 0.5, max: 3, step: 0.5, default: 1, unit: ' ชม.'}
+  - {id: t, kind: range, label: เวลาหลัง B ออก, min: 0, max: 8, step: 0.5, default: 1, unit: ' ชม.'}
+  values:
+  - {id: lead, label: ระยะนำ, formula: va * h, unit: ' กม.'}
+  - {id: rel, label: ความเร็วสัมพัทธ์, formula: vb - va, unit: ' กม./ชม.'}
+  - {id: tc, label: ทันกันหลัง B ออก, formula: 'if(vb > va, lead / rel, 0 / 0)', digits: 2, unit: ' ชม.', none: ไม่มีวันทัน}
+  - {id: gap, label: A นำอยู่ตอนนี้, formula: lead + va * t - vb * t, unit: ' กม.'}
+  chart:
+    kind: line
+    x: {label: เวลาหลัง B ออก, unit: ' ชม.', digits: 1, min: 0, max: 8}
+    y: {label: ระยะทาง, unit: ' กม.', min: 0, max: 800}
+    series:
+    - {label: A, formula: va * (x + h)}
+    - {label: B, formula: vb * x}
+    marks:
+    - {x: tc, y: vb * tc, label: ทันกัน}
+    - {x: t, label: ตอนนี้}
+  messages:
+  - {when: vb <= va, tone: error, text: B ไม่เร็วกว่า A จึงไม่มีวันทัน}
+  - {when: abs(gap) < 0.001, tone: ok, text: B ทัน A พอดี}
+  - {when: gap > 0, tone: info, text: 'A ยังนำอยู่ {{gap}} ระยะห่างลดลงด้วยความเร็ว {{rel}}'}
+  - {tone: info, text: B แซง A ไปแล้ว}
+cases:
+- values: {lead: 40, rel: 20, tc: 2, gap: 20}
+  tone: info
+- with: {t: 2}
+  values: {gap: 0}
+  tone: ok
+- with: {vb: 40}
+  values: {tc: none}
+  tone: error
+- with: {t: 3}
+  values: {gap: -20}
+  tone: info

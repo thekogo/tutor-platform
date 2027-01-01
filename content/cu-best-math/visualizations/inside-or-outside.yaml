@@ -1,0 +1,33 @@
+type: calculator
+title: 'ลองเลื่อน x: นอกบวก ในลบ'
+description: กราฟ (x − r₁)(x − r₂) อยู่ใต้แกนระหว่างราก และเหนือแกนนอกราก
+config:
+  inputs:
+  - {id: r1, kind: range, label: ราก r₁, min: -5, max: 0, step: 1, default: -2}
+  - {id: r2, kind: range, label: ราก r₂, min: 1, max: 6, step: 1, default: 4}
+  - {id: p, kind: range, label: x ที่ทดสอบ, min: -7, max: 8, step: 0.5, default: 1}
+  values:
+  - {id: v, label: (x − r₁)(x − r₂), formula: (p - r1) * (p - r2), digits: 2}
+  chart:
+    kind: line
+    x: {label: x, digits: 1, min: -7, max: 8}
+    y: {label: ค่าของนิพจน์, digits: 1, min: -40, max: 80}
+    series:
+    - {label: (x − r₁)(x − r₂), formula: (x - r1) * (x - r2)}
+    marks:
+    - {x: p, y: v, label: x ตอนนี้}
+    - {x: r1, label: r₁}
+    - {x: r2, label: r₂}
+  messages:
+  - {when: v == 0, tone: info, text: x ตรงกับราก ค่าเป็น 0 รวมในคำตอบเฉพาะเมื่อเครื่องหมายเป็น ≤ หรือ ≥}
+  - {when: v < 0, tone: error, text: 'อยู่ระหว่างราก ค่าติดลบ ({{v}}) เป็นคำตอบของ < 0'}
+  - {tone: ok, text: 'อยู่นอกราก ค่าเป็นบวก ({{v}}) เป็นคำตอบของ > 0'}
+cases:
+- values: {v: -9}
+  tone: error
+- with: {p: 4}
+  values: {v: 0}
+  tone: info
+- with: {p: 5}
+  values: {v: 7}
+  tone: ok

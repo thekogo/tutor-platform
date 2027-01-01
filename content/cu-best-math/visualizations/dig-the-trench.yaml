@@ -1,0 +1,27 @@
+type: calculator
+title: 'ลองปรับทีละตัว: ตรงหรือผกผัน'
+description: จำนวนวันขุดคูขึ้นกับจำนวนคน ชั่วโมงต่อวัน และความยาวคู อ้างอิงจากคน 8 คน วันละ 6 ชั่วโมง ขุด 72 เมตรใน 3 วัน
+config:
+  inputs:
+  - {id: m, kind: range, label: จำนวนคน, min: 2, max: 20, step: 1, default: 6, unit: ' คน'}
+  - {id: h, kind: range, label: ชั่วโมงต่อวัน, min: 4, max: 10, step: 1, default: 8, unit: ' ชม.'}
+  - {id: w, kind: range, label: ความยาวคู, min: 24, max: 192, step: 24, default: 96, unit: ' ม.'}
+  values:
+  - {id: r, label: งานต่อคนต่อชั่วโมง, formula: 72 / (8 * 6 * 3), digits: 2, unit: ' ม.'}
+  - {id: d, label: ใช้เวลา, formula: w / (r * m * h), digits: 2, unit: ' วัน'}
+  chart:
+    kind: line
+    x: {label: จำนวนคน, unit: ' คน', min: 2, max: 20, whole: true}
+    y: {label: จำนวนวัน, unit: ' วัน', digits: 1, min: 0, max: 50}
+    series:
+    - {label: จำนวนวัน, formula: w / (r * x * h)}
+    marks:
+    - {x: m, y: d, label: ตอนนี้}
+  messages:
+  - {when: m == 8 and h == 6 and w == 72, tone: ok, text: ตรงกับข้อมูลชุดแรกของโจทย์ 3 วัน}
+  - {tone: info, text: 'ใช้ {{d}} คนหรือชั่วโมงเพิ่ม วันลด (ผกผัน) ความยาวเพิ่ม วันเพิ่ม (ตรง)'}
+cases:
+- values: {r: 0.5, d: 4}
+- with: {m: 8, h: 6, w: 72}
+  values: {d: 3}
+  tone: ok
