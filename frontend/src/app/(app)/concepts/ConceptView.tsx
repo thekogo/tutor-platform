@@ -86,7 +86,7 @@ function ConceptPage({ concept, course, graph, mastery }: Awaited<ReturnType<typ
             {T.lesson}
           </h2>
           {concept.lessonMd ? (
-            <Markdown>{concept.lessonMd}</Markdown>
+            <Markdown lesson>{concept.lessonMd}</Markdown>
           ) : (
             <EmptyState title={`ยังไม่มี${T.lesson}สำหรับเรื่องนี้`}>ลองทำ{T.quiz}เพื่อฝึกไปก่อน แล้วอ่านคำอธิบายเฉลยหลังตอบแต่ละข้อ</EmptyState>
           )}

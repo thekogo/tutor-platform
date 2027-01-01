@@ -456,6 +456,9 @@ func (s *Service) UpsertLesson(ctx context.Context, course, slug, body string) e
 	if strings.TrimSpace(body) == "" {
 		return E(KindInvalid, "body_required", "body_md is required")
 	}
+	if err := checkVisualizations(body); err != nil {
+		return err
+	}
 	if err := s.q.UpsertLesson(ctx, store.UpsertLessonParams{ConceptID: c.ID, BodyMd: body}); err != nil {
 		return err
 	}

@@ -1,0 +1,133 @@
+# The manifests behind this diagram are in gateway-api-manifests.yaml: keep the two in step.
+# Checked against the Gateway API v1.7.1 spec. Status codes: 404 for no matching rule and 500 for an
+# invalid backend are MUST; 503 for no ready endpoints is SHOULD.
+type: flow-simulator
+title: "Try it: how a Gateway routes a request"
+description: >-
+  One Gateway with an HTTP and an HTTPS listener, and three HTTPRoutes in different namespaces. Change the scheme, host,
+  path, canary header or traffic weight to see which listener, route and Service handle the request. Then break it: a
+  namespace without the label the Gateway allows (404), a missing ReferenceGrant (500), or a Service with no ready Pods (503).
+config:
+  inputs:
+    - {id: scheme, kind: select, label: Scheme, options: [https, http]}
+    - {id: host, kind: select, label: Host, options: [www.shop.example.com, api.shop.example.com, blog.shop.example.com, www.other.example.org]}
+    - {id: path, kind: select, label: Path, options: [/, /cart, /checkout, /v1/orders]}
+    - {id: canary, kind: toggle, label: "Send the header `x-canary: true`"}
+    - {id: weight, kind: range, label: Weight of web-v2, min: 0, max: 100, step: 10, default: 10, unit: "%"}
+    - {id: no-label, kind: toggle, group: Break it, label: "Namespace `store` lacks the label the Gateway allows"}
+    - {id: no-grant, kind: toggle, group: Break it, label: "Delete the ReferenceGrant in `payments`"}
+    - {id: cart-down, kind: toggle, group: Break it, label: "No Pod of `cart` is ready"}
+  rows:
+    - [{id: client, label: Client, note: browser}]
+    - [{id: l80, label: "listener :80", note: HTTP}, {id: l443, label: "listener :443", note: "*.shop.example.com"}]
+    - [{id: redirect, label: redirect-route, note: "ns: infra"}, {id: store, label: store-route, note: "ns: store"}, {id: api, label: api-route, note: "ns: api"}]
+    - - {id: web-v1, label: web-v1, note: "ns: store"}
+      - {id: web-v2, label: web-v2, note: "ns: store"}
+      - {id: cart, label: cart, note: "ns: store"}
+      - {id: pay, label: pay, note: "ns: payments"}
+      - {id: api-svc, label: api, note: "ns: api"}
+  edges:
+    - [client, l80]
+    - [client, l443]
+    - [l80, redirect]
+    - {from: l443, to: store, brokenWhen: {no-label: true}}
+    - [l443, api]
+    - [store, web-v1]
+    - [store, web-v2]
+    - [store, cart]
+    - {from: store, to: pay, brokenWhen: {no-grant: true}}
+    - [api, api-svc]
+  rules:
+    - when: {scheme: http}
+      go: [l80, redirect]
+      steps:
+        - The request arrives on port 80, so the HTTP listener takes it.
+        - "`redirect-route` is attached to this listener by `sectionName` and has a `RequestRedirect` filter."
+        - The Gateway answers by itself. The request never reaches a Service.
+      result: {status: 301, tone: info, summary: "Moved to https://. The browser sends the request again on port 443."}
+
+    - go: [l443]
+    - when: {host: www.other.example.org}
+      steps: [{problem: true, text: "The listener only serves `*.shop.example.com`, but the client asks for `{{host}}`."}]
+      result: {status: No listener, tone: error, at: l443, summary: "No listener matches this host. With most controllers the TLS handshake itself fails."}
+    - steps: ["The host matches `*.shop.example.com`, so the listener terminates TLS with the Secret in `certificateRefs`."]
+    - when: {host: blog.shop.example.com}
+      steps: [{problem: true, text: "No HTTPRoute lists this hostname."}]
+      result: {status: 404, tone: error, at: l443, summary: "The listener accepts the host, but no route takes over."}
+
+    - when: {host: api.shop.example.com}
+      go: [api]
+      steps: ["The hostname matches `api-route`."]
+    - when: {host: api.shop.example.com, path: {not: /v1/orders}}
+      steps: [{problem: true, text: "The only rule in `api-route` is PathPrefix `/v1`, which does not match `{{path}}`."}]
+      result: {status: 404, tone: error, at: api, summary: "Right host, but no rule matches the path."}
+    - when: {host: api.shop.example.com}
+      go: [api-svc]
+      steps: ["The path matches PathPrefix `/v1`.", "The request goes to Service `api`."]
+      result: {status: 200, tone: ok, summary: Answered by `api`.}
+
+    - when: {no-label: true}
+      steps:
+        - "Namespace `store` does not have the label `shared-gateway: \"true\"` that `allowedRoutes` selects."
+        - {problem: true, text: "`store-route` gets `Accepted=False` (`NotAllowedByListeners`) and is not used."}
+      result: {status: 404, tone: error, at: store, summary: "The route exists, but the Gateway does not let it attach."}
+    - go: [store]
+      steps: ["The hostname matches `store-route`."]
+    - when: {path: [/cart, /checkout]}
+      steps: ["Both `{{path}}` and `/` match. `{{path}}` wins because its prefix is longer."]
+    - when: {path: [/cart, /checkout], canary: true}
+      steps: ["The `x-canary` header changes nothing here: path length is compared before the number of header matches."]
+    - when: {path: /cart, cart-down: true}
+      steps: [{problem: true, text: "Service `cart` has no ready endpoints."}]
+      result: {status: 503, tone: error, at: cart, summary: "Every rule is right, but there is no Pod to send the request to."}
+    - when: {path: /cart}
+      go: [cart]
+      steps: ["The request goes to a ready Pod of `cart`."]
+      result: {status: 200, tone: ok, summary: Answered by `cart`.}
+    - when: {path: /checkout, no-grant: true}
+      steps: [{problem: true, text: "`pay` is in another namespace and no ReferenceGrant allows it: `ResolvedRefs=False` (`RefNotPermitted`)."}]
+      result: {status: 500, tone: error, at: pay, summary: "The route points to a Service in another namespace without its owner's permission."}
+    - when: {path: /checkout}
+      go: [pay]
+      steps: ["`pay` is in namespace `payments`, where a ReferenceGrant allows HTTPRoutes from `store`."]
+      result: {status: 200, tone: ok, summary: Answered by `pay`.}
+    - when: {canary: true}
+      go: [web-v2]
+      steps:
+        - "Two rules match PathPrefix `/`. The one that also matches the header wins because it is more specific."
+        - "The request always goes to `web-v2`, whatever the weights are."
+      result: {status: 200, tone: ok, summary: Answered by `web-v2` through the canary rule.}
+    - steps: ["The path matches PathPrefix `/`, which splits traffic by weight: {{weight}}% to `web-v2`, the rest to `web-v1`."]
+      split:
+        - weight: {input: weight, outOf: 100}
+          label: web-v1
+          go: [web-v1]
+          steps: ["This request goes to `web-v1`."]
+          result: {status: 200, tone: ok, summary: Answered by `web-v1`.}
+        - weight: {input: weight}
+          label: web-v2
+          go: [web-v2]
+          steps: ["This request goes to `web-v2`."]
+          result: {status: 200, tone: ok, summary: Answered by `web-v2`.}
+cases:
+  - {with: {}, status: 200, split: {web-v1: 90, web-v2: 10}}
+  - {with: {weight: 0}, reaches: web-v1, split: {web-v1: 100}}
+  - {with: {weight: 100}, reaches: web-v2, split: {web-v2: 100}}
+  - {with: {scheme: http}, status: 301, reaches: redirect}
+  - {with: {scheme: http, no-label: true, host: www.other.example.org}, status: 301}
+  - {with: {host: www.other.example.org}, status: No listener, at: l443}
+  - {with: {host: blog.shop.example.com}, status: 404, at: l443}
+  - {with: {host: api.shop.example.com}, status: 404, at: api}
+  - {with: {host: api.shop.example.com, path: /v1/orders}, status: 200, reaches: api-svc}
+  # The three failures only touch the routes they belong to.
+  - {with: {host: api.shop.example.com, path: /v1/orders, no-label: true, no-grant: true, cart-down: true}, status: 200, reaches: api-svc}
+  - {with: {no-label: true}, status: 404, at: store}
+  - {with: {path: /cart}, status: 200, reaches: cart}
+  - {with: {path: /cart, canary: true}, status: 200, reaches: cart}
+  - {with: {path: /cart, cart-down: true}, status: 503, at: cart}
+  - {with: {path: /cart, no-grant: true}, status: 200, reaches: cart}
+  - {with: {path: /checkout}, status: 200, reaches: pay}
+  - {with: {path: /checkout, no-grant: true}, status: 500, at: pay}
+  - {with: {path: /checkout, cart-down: true}, status: 200, reaches: pay}
+  - {with: {canary: true, weight: 0}, status: 200, reaches: web-v2}
+  - {with: {path: /v1/orders, canary: true}, status: 200, reaches: web-v2}

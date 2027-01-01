@@ -77,7 +77,7 @@ type setPrereqsIn struct {
 type lessonIn struct {
 	Course  string `json:"course" jsonschema:"Course slug"`
 	Concept string `json:"concept" jsonschema:"Concept slug"`
-	BodyMd  string `json:"body_md" jsonschema:"Markdown Lesson: explanation and worked examples (KaTeX math allowed)"`
+	BodyMd  string `json:"body_md" jsonschema:"Markdown Lesson: explanation and worked examples (KaTeX math allowed). A fenced visualization block must hold JSON with type, title, description and config: see docs/visualizations.md"`
 }
 
 type createQuestionsIn struct {

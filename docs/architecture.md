@@ -73,6 +73,8 @@ On a Concept page, `POST /api/concepts/{id}/help` (`app.AskConceptHelp`) does th
 
 **Mixed Quiz:** `POST /api/sessions` `{kind: quiz, mixed: true, questionCount: 10|20|30}`. `mixedQuizPicks` takes Active, non-Exam Questions by Primary Concept across all live Concepts. It picks one per Topic in turn, Topics in random order, using unanswered Questions first and then repeats (least recently answered first), and shuffles the final order. The session has `mixed = true` and no `concept_id`/`topic_id`, so the UI shows no Topic. Every non-Exam `AnswerResult` carries `primaryConcept` (Concept and Topic) to reveal it after answering. No Content Request is raised from a Mixed Quiz. `GET /api/courses/{id}/practice-pool` gives fresh/active counts overall and per Topic, so the Course page can show used-up Topics and offer Course-wide Question Generation. `ConceptDetail.questionGenerationAvailable` gates the UI.
 
+**Visualizations** (ADR 0006, [visualizations.md](visualizations.md)): a Lesson's Markdown may hold fenced ` ```visualization ` blocks of JSON. The Concept page renders them as React components (`frontend/src/components/visualization/`), loaded only when a Lesson has one; everywhere else they stay plain code. `upsert_lesson` rejects a block without a type, title, description and config. The Tutor Chat and Question Generation see only the title and description.
+
 **MCP auth:** `Authorization: Bearer <MCP_TOKEN>` (env), acts as Content Admin with Owner visibility.
 
 **MCP tools** (Content Admin):

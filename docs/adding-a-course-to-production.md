@@ -117,6 +117,8 @@ Authors (people or agents) write **one JSON file per Topic**, following the brie
 - Optional: write a compact YAML per Topic instead and compile it with `scripts/content_compile.py`, which places the correct
   answer at a balanced, shuffled position per Concept and adds the `Answer: X.` prefix (see `content/system-design/authoring-brief.md`).
 
+- Optional: add interactive figures to a Lesson. See [visualizations.md](visualizations.md).
+
 ## 5. Validate locally
 
 ```bash
@@ -146,8 +148,9 @@ Copy the loader, the graph and the JSON files across:
 
 ```bash
 ssh homelab 'mkdir -p ~/tutor-platform/<slug>-load/{scripts,content/<slug>,data}'
-scp scripts/content_load.py scripts/mcp_call.py homelab:tutor-platform/<slug>-load/scripts/
+scp scripts/content_load.py scripts/visualizations.py scripts/mcp_call.py homelab:tutor-platform/<slug>-load/scripts/
 scp content/<slug>/graph.yaml homelab:tutor-platform/<slug>-load/content/<slug>/
+scp -r content/<slug>/visualizations homelab:tutor-platform/<slug>-load/content/<slug>/   # if the Lessons use any
 scp /path/to/*.json homelab:tutor-platform/<slug>-load/data/
 python3 -c "import yaml,json; print(json.dumps({'graph': yaml.safe_load(open('content/<slug>/graph.yaml'))}, ensure_ascii=False))" > graph-args.json
 scp graph-args.json homelab:tutor-platform/<slug>-load/data/

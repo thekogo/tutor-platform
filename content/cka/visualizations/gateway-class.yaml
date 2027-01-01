@@ -1,0 +1,51 @@
+type: option-switcher
+title: Same Gateway, different GatewayClass
+description: >-
+  Shows how one line, gatewayClassName, decides what really receives the traffic: a cloud load balancer outside the
+  cluster (GKE), proxy Pods inside the cluster (Envoy Gateway), or a proxy on every node (Cilium), with the trade-offs of each.
+config:
+  options:
+    - id: eg
+      label: eg
+      code: |
+        kind: Gateway
+        spec:
+          gatewayClassName: eg   # Envoy Gateway: gateway.envoyproxy.io/gatewayclass-controller
+      diagram:
+        - {label: Client}
+        - {label: LoadBalancer IP, note: forwards at L4}
+        - {label: Envoy Pods, note: the proxy, highlight: true, group: In the cluster}
+        - {label: App Pods, group: In the cluster}
+      points:
+        - {label: Like, text: Running HAProxy or NGINX on machines you manage.}
+        - {label: Good, text: Works on almost any cluster.}
+        - {label: Trade-off, text: You look after the proxy Pods and their resources.}
+    - id: cilium
+      label: cilium
+      code: |
+        kind: Gateway
+        spec:
+          gatewayClassName: cilium   # Cilium: io.cilium/gateway-controller
+      diagram:
+        - {label: Client}
+        - {label: LoadBalancer IP, note: forwards at L4}
+        - {label: Envoy on each node, note: the proxy, highlight: true, group: In the cluster}
+        - {label: App Pods, group: In the cluster}
+      points:
+        - {label: Like, text: A software load balancer built into every server.}
+        - {label: Good, text: No separate set of proxy Pods for each Gateway.}
+        - {label: Trade-off, text: The cluster must use Cilium as its CNI.}
+    - id: gke
+      label: gke-l7-global-external-managed
+      code: |
+        kind: Gateway
+        spec:
+          gatewayClassName: gke-l7-global-external-managed   # Google Kubernetes Engine
+      diagram:
+        - {label: Client}
+        - {label: Cloud Load Balancer, note: the proxy, highlight: true}
+        - {label: App Pods, group: In the cluster}
+      points:
+        - {label: Like, text: Renting a ready-made load balancer.}
+        - {label: Good, text: No proxy for you to run.}
+        - {label: Trade-off, text: "GKE only, and the load balancer is billed separately."}

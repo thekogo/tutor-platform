@@ -142,7 +142,13 @@ html[data-theme="dark"] :focus-visible { outline-color: #60a5fa; }
 .prose-lesson th, .prose-lesson td { @apply border border-slate-300 px-3 py-1.5 text-left; }
 .prose-lesson th { @apply bg-slate-100; }
 .prose-lesson code { @apply rounded bg-slate-100 px-1 py-0.5 text-sm; }
+.prose-lesson pre { @apply my-3 overflow-x-auto; }
+.prose-lesson p > code, .prose-lesson li > code { overflow-wrap: anywhere; }
 .prose-lesson a { @apply text-blue-700 underline; }
+
+/* A Visualization inside a Lesson lays itself out: undo the prose spacing. */
+.prose-lesson .viz :is(p, ol, pre) { margin: 0; }
+.prose-lesson .viz code { @apply bg-transparent p-0; font-size: inherit; }
 
 /* Mastery Map canvas follows the theme's card colour instead of React Flow's own. */
 .react-flow { --xy-background-color: var(--color-white); }
