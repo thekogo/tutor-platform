@@ -1,0 +1,31 @@
+type: calculator
+title: "ลองตั้งภาษี: เท่าไรจึงแก้ผลกระทบภายนอกพอดี"
+description: >-
+  ตลาดสินค้า A ที่การผลิตก่อมลพิษ ปรับภาษีต่อหน่วยและต้นทุนภายนอก แล้วดูปริมาณ ราคาที่ผู้ซื้อจ่าย ราคาที่ผู้ขายได้ และความสูญเสียทางสังคม
+config:
+  inputs:
+    - {id: tax, kind: range, label: ภาษีต่อหน่วย, min: 0, max: 30, step: 2, default: 0, unit: " บาท"}
+    - {id: ext, kind: range, label: ต้นทุนภายนอกต่อหน่วย, min: 0, max: 20, step: 2, default: 10, unit: " บาท"}
+  values:
+    - {id: q, label: ปริมาณ, formula: 80 - tax, unit: " หน่วย"}
+    - {id: opt, label: ปริมาณที่เหมาะสมต่อสังคม, formula: 80 - ext, unit: " หน่วย"}
+    - {id: buyer, label: ผู้ซื้อจ่าย, formula: 100 - 0.5 * q, unit: " บาท"}
+    - {id: seller, label: ผู้ขายได้รับสุทธิ, formula: buyer - tax, unit: " บาท"}
+    - {id: rev, label: รายได้ภาษี, formula: tax * q, unit: " บาท"}
+    - {id: dwl, label: ความสูญเสียทางสังคม, formula: 0.5 * (q - opt)^2, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: ปริมาณ, unit: " หน่วย", min: 0, max: 120}
+    y: {label: บาทต่อหน่วย, unit: " บาท", digits: 1, min: 20, max: 100}
+    series:
+      - {label: อุปสงค์, formula: 100 - 0.5 * x}
+      - {label: ต้นทุนผู้ผลิตรวมภาษี, formula: 20 + tax + 0.5 * x}
+      - {label: ต้นทุนทางสังคม (MSC), formula: 20 + ext + 0.5 * x}
+    marks: [{x: q, y: buyer, label: ตลาด}]
+  messages:
+    - {when: tax < ext, tone: error, text: "ภาษีต่ำกว่าต้นทุนภายนอก ตลาดยังผลิตเกินระดับที่เหมาะสม สูญเสีย {{dwl}}"}
+    - {when: tax > ext, tone: error, text: "ภาษีสูงเกินต้นทุนภายนอก ผลิตน้อยเกินไป ภาษีกลายเป็นตัวสร้างความสูญเสีย {{dwl}} เอง"}
+    - {tone: ok, text: "ภาษีเท่ากับต้นทุนภายนอกพอดี ผู้ผลิตรับต้นทุนเต็มจำนวน ปริมาณจึงตรงกับที่เหมาะสมต่อสังคม"}
+cases:
+  - {values: {q: 80, buyer: 60, opt: 70, dwl: 50}, tone: error}
+  - {with: {tax: 10}, values: {q: 70, buyer: 65, seller: 55, rev: 700, dwl: 0}, tone: ok}

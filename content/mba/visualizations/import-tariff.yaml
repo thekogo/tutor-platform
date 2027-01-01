@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับภาษีนำเข้า: ใครได้ ใครเสีย"
+description: >-
+  ตลาดในประเทศเมื่อราคาโลกคือ 40 บาท ปรับภาษีนำเข้าแล้วดูราคาในประเทศ ปริมาณซื้อ ปริมาณที่ผลิตเอง การนำเข้า รายได้ภาษี และความสูญเสียส่วนเกิน
+config:
+  inputs:
+    - {id: t, kind: range, label: ภาษีนำเข้าต่อหน่วย, min: 0, max: 40, step: 2, default: 10, unit: " บาท"}
+  values:
+    - {id: full, formula: 1000 / 15}
+    - {id: p, label: ราคาในประเทศ, formula: "min(40 + t, full)", digits: 1, unit: " บาท"}
+    - {id: qd, label: ปริมาณซื้อ, formula: 1000 - 10 * p, unit: " หน่วย"}
+    - {id: qs, label: ผลิตในประเทศ, formula: 5 * p, unit: " หน่วย"}
+    - {id: imp, label: นำเข้า, formula: qd - qs, unit: " หน่วย"}
+    - {id: rev, label: รายได้ภาษี, formula: t * imp, unit: " บาท"}
+    - {id: dwl, label: ความสูญเสียส่วนเกิน, formula: 0.5 * (p - 40) * (qs - 200 + 600 - qd), unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: ราคาในประเทศ, unit: " บาท", digits: 1, min: 30, max: 70}
+    y: {label: ปริมาณ, unit: " หน่วย"}
+    series:
+      - {label: ปริมาณซื้อ, formula: 1000 - 10 * x}
+      - {label: ผลิตในประเทศ, formula: 5 * x}
+    marks: [{x: 40, label: ราคาโลก}, {x: p, label: ราคาในประเทศ}]
+  messages:
+    - {when: t == 0, tone: info, text: "ไม่มีภาษี นำเข้า {{imp}} ผู้บริโภคได้ราคาต่ำสุด ผู้ผลิตในประเทศขายได้น้อยสุด"}
+    - {when: imp < 0.5, tone: error, text: "ภาษีสูงจนไม่มีการนำเข้าเลย รายได้ภาษีเป็นศูนย์ แต่ความสูญเสียสูงถึง {{dwl}}"}
+    - {tone: info, text: "ช่องว่างระหว่างสองเส้นที่ราคาในประเทศคือการนำเข้าที่เหลือ {{imp}} ยิ่งภาษีสูง ความสูญเสียโตเร็วกว่าตัวภาษี"}
+cases:
+  - {values: {p: 50, qd: 500, qs: 250, imp: 250, rev: 2500, dwl: 750}, tone: info}
+  - {with: {t: 0}, values: {qd: 600, qs: 200, imp: 400, dwl: 0}}
+  - {with: {t: 20}, values: {dwl: 3000}}
+  - {with: {t: 30}, values: {imp: 0}, tone: error}

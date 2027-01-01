@@ -1,0 +1,770 @@
+lessons:
+  - concept: api-design
+    body_md: |
+      # API design: REST, gRPC and the transport underneath (TCP vs. UDP)
+
+      An API is a contract. Once clients depend on it, changing it is expensive, so the design deserves as much care as the database schema.
+
+      ## Key ideas
+
+      **Resource-oriented REST.** Model nouns as resources and use HTTP methods for verbs: `POST /links` creates, `GET /links/{code}` reads, `PATCH /links/{code}` updates part, `DELETE /links/{code}` removes. Use status codes honestly: `201 Created`, `400` for bad input, `401/403` for auth, `404`, `409 Conflict` for uniqueness violations, `429` for rate limits, `5xx` for server faults. `GET`, `PUT` and `DELETE` are defined as **idempotent** (repeating them has the same effect); `POST` is not.
+
+      **Contracts that survive change.**
+      - *Pagination*: return a cursor (`next_cursor`) instead of page numbers for large or changing lists.
+      - *Versioning*: add fields freely (clients must ignore unknown fields); never remove or change the meaning of a field without a new version (`/v2/` or a header).
+      - *Errors*: a stable machine-readable error code plus a human message.
+      - *Idempotency keys* on non-idempotent writes (see the retries Concept).
+
+      **gRPC.** Uses HTTP/2 and Protocol Buffers: a typed schema, compact binary encoding, generated clients, and streaming in both directions. It is a strong default for internal service-to-service calls. It is weaker for public browser clients (it needs gRPC-Web or a proxy) and harder to debug by hand than JSON.
+
+      **GraphQL** lets clients ask for exactly the fields they need in one round trip. It suits varied front ends, but caching, authorisation per field and query cost limits are harder.
+
+      **TCP vs. UDP.** TCP gives a reliable, ordered byte stream with congestion control. Its costs are a connection handshake (plus TLS) and head-of-line blocking: one lost packet stalls everything behind it. UDP sends independent datagrams with no delivery or ordering guarantee and no handshake. It suits realtime voice, video and games, where late data is useless, and DNS. QUIC (under HTTP/3) runs on UDP and rebuilds reliability per stream to avoid head-of-line blocking between streams.
+
+      ## Example
+
+      A short-link API:
+
+      ```
+      POST /v1/links            {"url": "...", "alias": "promo"}   -> 201 {"code": "promo", ...}
+                                                                    -> 409 {"error": "alias_taken"}
+      GET  /v1/links/{code}     -> 200 {...}   (owner view)
+      GET  /{code}              -> 302 Location: https://...        (public redirect)
+      GET  /v1/links?cursor=abc&limit=50 -> 200 {"items": [...], "next_cursor": "def"}
+      ```
+
+      Internally, the redirect service calls the link store over gRPC. The public API stays REST/JSON for browser and partner compatibility.
+
+      ## Tradeoffs
+
+      | | REST/JSON | gRPC | GraphQL |
+      |---|---|---|---|
+      | Best for | public APIs, browsers | internal calls, streaming | many varied clients |
+      | Payload | text, larger | binary, compact | JSON, client-shaped |
+      | HTTP caching | easy | hard | hard |
+      | Contract | OpenAPI (optional) | .proto (required) | schema (required) |
+
+      ## Common mistakes
+
+      - Verbs in URLs (`/createLink`) and `200 OK` with an error inside the body.
+      - Offset pagination over huge, changing tables: it is slow and skips or repeats items.
+      - Removing or renaming a field without a version.
+      - Choosing UDP "because it's faster" for data that must arrive complete, such as payments or file uploads.
+
+      ## In an interview
+
+      After requirements, sketch 3-5 endpoints with methods, key fields and status codes. Say which calls are idempotent and how lists paginate. Interviewers probe versioning, error semantics and why you picked gRPC or REST. One-liner: *resources plus honest status codes outside, typed RPC inside, cursors for lists, and never break a published field.*
+
+  - concept: load-balancing
+    body_md: |
+      # Load balancers and API gateways
+
+      A load balancer (LB) spreads requests over a pool of identical servers, so clients do not need to know which instance serves them. It is also where health checking, TLS termination and graceful deploys happen.
+
+      ## Key ideas
+
+      **Layer 4 vs. layer 7.**
+      - *L4* balancers route TCP/UDP connections by IP and port without reading the payload. They are very fast and protocol-agnostic, but cannot route by URL or header.
+      - *L7* balancers parse HTTP. They can route `/api/*` and `/static/*` differently, terminate TLS, add headers, retry idempotent requests and balance per request instead of per connection (important for long-lived HTTP/2 or gRPC connections).
+
+      **Algorithms.**
+      - *Round robin* (optionally weighted): simple, fine for uniform requests.
+      - *Least connections / least outstanding requests*: better when request costs vary.
+      - *Power of two choices*: pick two servers at random and send to the less loaded one. Close to least-loaded without global state.
+      - *Hash-based (consistent hashing)* on a key such as user ID or cache key: the same key goes to the same server, which helps local caches or stateful sessions. Consistent hashing keeps most keys in place when servers join or leave.
+
+      **Health checks and draining.** The LB probes each backend (active checks) or watches error rates (passive checks) and removes unhealthy ones. During deploys, *connection draining* stops new requests to an instance while in-flight ones finish.
+
+      **The LB must not be a single point of failure.** Run LBs in pairs (active-passive with a floating IP, or anycast/DNS across several), or use a managed cloud LB.
+
+      **API gateway vs. load balancer.** A gateway is an L7 proxy with application concerns: authentication, rate limiting, request validation, routing to many backend services, API keys, and sometimes response aggregation. Many deployments use both: an LB in front of gateway instances, and the gateway in front of services.
+
+      ## Example
+
+      A link service runs 20 redirect servers, each with an in-process LRU cache of hot codes. With round robin, every server caches the same hot set and the hit ratio per server is mediocre. With consistent hashing on the short code at the L7 LB, each code goes to one server, so each cache holds a different slice and the total effective cache is about 20× larger. When a server is removed, only its ~1/20 of codes move.
+
+      ## Tradeoffs
+
+      Hash-based routing improves cache locality but can create hot spots if one key is very popular. Fix that with replication of hot keys or bounded-load consistent hashing. L7 features cost CPU and add a hop. Gateways centralise cross-cutting concerns but can become a bottleneck and a coupling point if business logic creeps in.
+
+      ## Common mistakes
+
+      - One LB with no redundancy.
+      - Health checks that only test "the process is up", not "it can serve requests".
+      - L4 balancing of long-lived gRPC connections, so all requests from one client pin to one backend.
+      - Putting business logic in the gateway.
+      - Forgetting draining, so deploys drop in-flight requests.
+
+      ## In an interview
+
+      Put an LB in front of every horizontally scaled tier, say L4 or L7 and why, and name the algorithm. Mention health checks and redundancy of the LB itself. One-liner: *L7 for HTTP routing, least-loaded or consistent hashing by need, health checks plus draining, and never a single LB.*
+
+  - concept: retries-idempotency
+    body_md: |
+      # Timeouts, retries, idempotency and circuit breakers
+
+      In a distributed system every remote call can succeed, fail, or leave you *not knowing* which. Timeouts, retries and idempotency are how you handle the third case without double-charging anyone.
+
+      ## Key ideas
+
+      **Timeouts on every call.** Without one, a slow dependency ties up threads or connections until the caller falls over too. Set the timeout from the dependency's latency distribution (a bit above its p99) and from the caller's own deadline. Propagate deadlines downstream so inner calls do not keep working after the outer request gave up.
+
+      **The ambiguity of a timeout.** If a payment call times out, the payment may or may not have happened. Retrying blindly can charge twice. Not retrying can lose the payment.
+
+      **Idempotency.** An operation is idempotent if doing it twice has the same effect as doing it once. `SET balance = 100` is idempotent; `balance = balance + 10` is not. Make non-idempotent writes safe to retry with an **idempotency key**: the client generates a unique key per logical operation and sends it with every attempt. The server stores `(key → result)` atomically with the operation's effect, and on a repeat it returns the stored result instead of acting again.
+
+      **Retry safely.**
+      - Retry only errors that may be transient (timeouts, 503, connection reset), not 400s.
+      - Use **exponential backoff with jitter** (for example, wait random(0, base × 2^attempt)) so thousands of clients do not retry in sync.
+      - Cap attempts, and keep a **retry budget** (retries ≤ ~10% of requests) so retries cannot multiply load during an outage.
+      - Retry at one layer. If three layers each retry 3 times, one failure becomes 27 calls.
+
+      **Circuit breakers.** Track the failure rate to a dependency. When it crosses a threshold the breaker *opens*: calls fail fast (or use a fallback) without hitting the dependency. After a cool-down it goes *half-open* and lets a few trial calls through; success closes it again. This protects both the caller's resources and the struggling dependency.
+
+      ## Example
+
+      `POST /payments` with header `Idempotency-Key: 7f3c...`:
+      1. The server begins a transaction and inserts `(key, status='started')`. A unique constraint means a concurrent duplicate fails here.
+      2. It calls the payment processor, records the result with the key, and commits.
+      3. The client's connection drops and it retries with the same key. The server finds the key with a stored result and returns the same `201` response. No second charge.
+
+      ## Tradeoffs
+
+      Keys must be stored (with a TTL such as 24 hours) and checked on every write. Backoff increases latency for the unlucky request but protects the system. Circuit breakers can reject requests that would have succeeded, so tune thresholds and provide fallbacks (cached data, a degraded feature).
+
+      ## Common mistakes
+
+      - No timeout, or a timeout longer than the caller's own.
+      - Retrying non-idempotent operations without a key.
+      - Retries without jitter, which causes synchronized retry storms after an outage.
+      - Retries at every layer, which multiplies load.
+      - Generating the idempotency key on the server per attempt (it must identify the *logical* operation, so the client creates it).
+
+      ## In an interview
+
+      Whenever you draw a call to a payment, inventory or external service, say: "timeout, retry with backoff and jitter, idempotency key, circuit breaker." Interviewers probe what happens when a request times out after the side effect happened. One-liner: *every call has a timeout, every retried write has an idempotency key, and failing dependencies get fenced off by a breaker.*
+
+  - concept: overload-control
+    body_md: |
+      # Tail latency, batching, backpressure and load shedding
+
+      Systems rarely fail at average load. They fail when load spikes or one component slows down and queues build everywhere. This Concept covers the tools that keep latency bounded and the system alive under stress.
+
+      ## Key ideas
+
+      **Tail latency amplification.** If a request fans out to N backends in parallel and waits for all of them, it is as slow as the slowest. If each backend is slow (above its p99) 1% of the time, a request fanning out to 100 backends hits at least one slow response with probability 1 − 0.99¹⁰⁰ ≈ 63%. So the backend p99 becomes roughly the user's median. Mitigations: fewer fan-out hops, **hedged requests** (send a duplicate to another replica if the first has not answered by the p95), partial results with a deadline, and removing the causes of slowness (GC pauses, noisy neighbours).
+
+      **Queueing.** As utilisation approaches 100%, queueing delay grows sharply, not linearly. Keep steady-state utilisation well below saturation (often 60-70%) to absorb bursts.
+
+      **Batching.** Group many small operations into one (a batch insert, a batched network write, Kafka producer batching). Per-operation overhead (round trips, fsyncs, syscalls) is paid once per batch. Throughput rises a lot. Latency rises slightly, because items wait for the batch, so cap the batch by both size and time (for example, 500 items or 10 ms).
+
+      **Backpressure.** When a consumer cannot keep up, the signal must flow upstream so producers slow down. Bounded queues, TCP flow control, reactive streams and `429`/`503` responses do this. Unbounded queues hide overload until memory runs out, and every queued request is already too late.
+
+      **Load shedding.** Deliberately reject some work early and cheaply, so the work you accept still finishes on time. Shed by priority (drop prefetch and analytics before checkout), by deadline (drop requests that have already waited longer than the client will wait), or by a concurrency limit (adaptive limits such as those based on observed latency).
+
+      **Graceful degradation.** Serve a simpler response (cached results, no personalisation) instead of an error.
+
+      ## Example
+
+      An API normally handles 5,000 RPS at 80 ms p99. A marketing push sends 12,000 RPS. Without shedding, every request queues, latency climbs to 10 s, clients time out at 2 s and retry, and the load effectively doubles. That is congestion collapse: throughput of *useful* work goes toward zero. With a concurrency limit and priority shedding, the service rejects about 50% of low-priority traffic immediately with `503 + Retry-After`, keeps p99 near 100 ms for the rest, and completes roughly 6,000 useful requests per second.
+
+      ## Tradeoffs
+
+      Shedding and backpressure trade completeness for stability. Some users get errors so most get service. Batching trades a little latency for throughput. Hedging trades extra load (typically a few percent) for lower tail latency.
+
+      ## Common mistakes
+
+      - Unbounded in-memory queues.
+      - Processing requests whose client has already timed out.
+      - Retries during overload without budgets, which amplifies it.
+      - Measuring only the average latency.
+      - Batching with no time cap, so a quiet period leaves items waiting forever.
+
+      ## In an interview
+
+      When the design has fan-out or a hot path, say how you bound latency (deadlines, hedging) and what happens at 2-3× peak (shed low-priority work, backpressure, degrade). One-liner: *bound every queue, push back early, shed what you cannot finish in time, and watch the tail, not the mean.*
+
+questions:
+  # ── api-design ──
+  - c: api-design
+    d: 1
+    f: concept-check
+    q: |
+      Which HTTP method is **not** idempotent by definition?
+    a: POST
+    x: [PUT, DELETE, GET]
+    why: |
+      Repeating a GET, PUT or DELETE has the same effect as doing it once; repeating a POST can create a second resource or a second charge. That is why non-idempotent POSTs need idempotency keys to be retried safely.
+  - c: api-design
+    d: 1
+    f: concept-check
+    q: |
+      A client tries to create a short link with an alias that already exists. Which response is most appropriate?
+    a: 409 Conflict with an error code such as alias_taken
+    x:
+      - 200 OK with a message saying the alias is taken
+      - 500 Internal Server Error, since the database rejected the insert
+      - 404 Not Found, since no new resource was created by the request
+    why: |
+      A uniqueness violation is a client-visible conflict with the current state, so 409 with a stable error code lets clients react programmatically. A 200 hides the failure, and 500 wrongly blames the server for a valid business rule.
+  - c: api-design
+    d: 1
+    f: tradeoff-choice
+    q: |
+      Which situation is the best fit for **UDP** rather than TCP?
+    a: Realtime voice chat, where late packets are useless and should not stall newer audio
+    x:
+      - Uploading a large file, where every byte must arrive and the transfer should be as fast as possible
+      - Processing card payments between two services that need confirmation of each message
+      - Replicating database writes from a primary to a replica in another datacenter
+    why: |
+      UDP avoids retransmission stalls and head-of-line blocking, which suits realtime media where late data is discarded anyway. File uploads, payments and replication need every byte delivered in order, which is what TCP provides.
+    also: [realtime-transport]
+  - c: api-design
+    d: 1
+    f: concept-check
+    q: |
+      Why is gRPC a common choice for **internal** service-to-service calls?
+    a: Typed contracts, generated clients, binary encoding over HTTP/2 and streaming
+    x:
+      - Browsers can call it directly without any proxy, which simplifies front-end development a lot
+      - Its responses are always cached automatically by CDNs and standard HTTP caches
+      - It removes the need for timeouts because HTTP/2 connections never stall
+    why: |
+      gRPC's protobuf contracts, generated stubs, efficient encoding and bidirectional streaming make internal calls fast and type-safe. Browsers need gRPC-Web or a proxy, HTTP caching of gRPC is hard, and timeouts are still required.
+  - c: api-design
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A public API lists a user's transactions; users scroll back through thousands of rows while new transactions keep arriving. Which pagination design is best?
+    a: Cursor-based pagination that returns a next_cursor encoding the last seen (timestamp, id)
+    x:
+      - Offset pagination with ?page=N&size=50, since clients can jump straight to any page they want
+      - Return all transactions in one response and let the client paginate locally in memory
+      - Offset pagination, but cache each page for an hour so the results stay stable while scrolling
+    why: |
+      Cursors seek directly to the next rows using an index and are stable when new rows are inserted. Offsets get slower for deep pages and skip or repeat items as data shifts. Caching pages only hides the inconsistency for a while.
+    also: [indexing-btree]
+  - c: api-design
+    d: 2
+    f: failure-scenario
+    q: |
+      A team renames the response field `user_name` to `username` in their public API without changing the version. What is the most likely consequence?
+    a: Existing clients that read user_name break, because a published field was removed
+    x:
+      - Nothing, since JSON clients ignore unknown fields
+      - Only clients written in strongly typed languages break; JavaScript clients adapt automatically
+      - The API gateway automatically maps the old field name to the new one for older clients
+    why: |
+      Clients can safely ignore new fields, but removing or renaming an existing one breaks every client that reads it. Additive changes are safe, while removals need a new version or a deprecation period with both fields present.
+  - c: api-design
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A mobile app's home screen needs data from 6 different resources, and the mobile network adds about 300 ms per round trip. Different screens need very different subsets of fields. Which API approach reduces round trips most directly?
+    a: A GraphQL endpoint or backend-for-frontend returning the screen's exact fields in one request
+    x:
+      - Six parallel REST calls from the app, since parallel requests cost the same as one request
+      - Switching the transport from TCP to UDP to remove the handshake latency on each call
+      - Adding more fields to every REST resource so that each call returns everything any screen might need
+    why: |
+      One client-shaped request avoids multiple high-latency round trips, and GraphQL or a BFF lets each screen ask for its exact shape. Parallel calls still cost connection and radio overhead, UDP does not give reliable API calls, and bloating every resource wastes bandwidth.
+  - c: api-design
+    d: 2
+    f: concept-check
+    q: |
+      What is **head-of-line blocking** in TCP?
+    a: A lost packet stalls all later data on the connection until it is retransmitted
+    x:
+      - The first client to connect to a server blocks all other clients until its request completes
+      - The TCP handshake must finish before DNS resolution can start, which delays every connection
+      - A slow receiver forcing the sender to stop sending
+    why: |
+      TCP delivers bytes in order, so data behind a lost segment cannot be handed to the application until the gap is filled. QUIC/HTTP/3 avoids this across streams by doing reliability per stream over UDP.
+  - c: api-design
+    d: 2
+    f: design-step
+    q: |
+      You are designing the API for a URL shortener. Which endpoint set is the most appropriate starting point?
+    a: "POST /v1/links to create, GET /{code} to redirect (302), GET /v1/links/{code} for details"
+    x:
+      - "GET /createLink?url=... to create, and GET /getLink?code=... returning JSON with the destination URL"
+      - "POST /v1/redirect for every visit with the code in the body, returning the destination URL as JSON"
+      - "A single POST /api endpoint with an action field that selects create, redirect or stats"
+    why: |
+      Resource-oriented endpoints use the right methods: a POST create, and a GET redirect that browsers follow natively and caches can serve. Verbs in GET URLs make creation unsafe for crawlers, and a POST redirect or a single action endpoint breaks normal browser and cache behaviour.
+    also: [design-url-shortener]
+  - c: api-design
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A multiplayer game sends player positions 30 times per second. Old positions are worthless once a newer one arrives, but "item purchased" events must never be lost. Which transport design fits best?
+    a: Positions over UDP (newest wins); purchases over a reliable, acknowledged channel
+    x:
+      - Send everything over TCP, because reliability is always preferable for a game and the overhead is negligible
+      - Everything over UDP, sending each purchase three times
+      - Send positions over TCP to guarantee their order, and purchases over UDP because they are infrequent
+    why: |
+      Position updates are loss-tolerant and suffer from TCP's retransmission stalls, while purchases need guaranteed delivery. Mixing the channels by data type gives both properties. Resending blindly over UDP still offers no guarantee, and the last option inverts the needs.
+  - c: api-design
+    d: 3
+    f: failure-scenario
+    q: |
+      A public REST API adds a new required request field `currency` in v1 and rejects requests without it. Mobile apps released last year start failing on checkout. What should the team have done?
+    a: Made the field optional with a default in v1, or required it only in v2
+    x:
+      - Released the change on a weekend, when fewer users are active, so fewer checkouts fail at once
+      - Returned 200 OK with an error so old apps don't crash
+      - Asked users to update their apps before the change and blocked old versions at the gateway
+    why: |
+      Adding a required input breaks existing clients, just like removing an output field. Backward-compatible evolution means new inputs are optional with defaults, or the requirement ships in a new version. Timing or a disguised 200 do not stop old clients from failing.
+  - c: api-design
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Internal services exchange high-volume messages, and the team also needs server push of updates to some services over long-lived connections. A browser dashboard needs a small read-only view of the same data. Which combination is most reasonable?
+    a: gRPC with streaming between services, plus a small REST/JSON endpoint for the browser
+    x:
+      - REST/JSON everywhere, polling every second for updates, because one style is simpler to operate
+      - gRPC everywhere, including directly from the browser
+      - Raw UDP between services for speed, and GraphQL for the dashboard to cover all browser needs
+    why: |
+      gRPC streaming suits efficient typed internal traffic with push, and the browser is better served by REST/JSON (or gRPC-Web through a proxy). Browsers cannot speak native gRPC, polling everywhere wastes resources, and raw UDP gives up reliability for business data.
+
+  # ── load-balancing ──
+  - c: load-balancing
+    d: 1
+    f: concept-check
+    q: |
+      What can a **layer 7** load balancer do that a layer 4 load balancer cannot?
+    a: Route by URL path or header, such as /api to one pool and /static to another
+    x:
+      - Spread TCP connections across several servers by source IP and port number
+      - Remove backends that stop accepting TCP connections from the pool automatically
+      - Forward UDP datagrams to a pool of backends without inspecting their contents
+    why: |
+      L7 balancers parse HTTP, so they can route by path, header or cookie and balance per request. Spreading connections, basic TCP health checks and UDP forwarding are all possible at L4.
+  - c: load-balancing
+    d: 1
+    f: concept-check
+    q: |
+      What is **connection draining** used for?
+    a: Letting in-flight requests finish on an instance that gets no new requests, as during a deploy
+    x:
+      - Closing idle client connections quickly so that the load balancer can accept more new ones
+      - Moving all connections from an overloaded server to the least loaded one in the middle of a request
+      - Reducing the number of database connections each application server keeps open in its pool
+    why: |
+      Draining removes an instance from rotation gracefully, so deploys and scale-downs do not cut off requests mid-flight. It does not migrate live requests, and it is unrelated to database connection pools.
+  - c: load-balancing
+    d: 1
+    f: concept-check
+    q: |
+      How does the **power of two choices** algorithm pick a backend?
+    a: It samples two backends at random and picks the one with fewer outstanding requests
+    x:
+      - It alternates strictly between two primary backends and only uses others if both fail
+      - It sends each request to two backends and returns whichever response arrives first
+      - It doubles the weight of a backend each time that backend responds faster than average
+    why: |
+      Comparing just two random candidates gets close to least-loaded balancing without needing global, perfectly fresh load data. Sending to two backends and taking the faster one is a hedged request, which is a different technique.
+  - c: load-balancing
+    d: 1
+    f: concept-check
+    q: |
+      Which feature distinguishes an **API gateway** from a plain load balancer?
+    a: Application concerns: authentication, API keys, rate limiting, per-service routing
+    x:
+      - Spreading requests across identical instances of the same service in a pool
+      - Running active health checks and removing unhealthy backends from rotation
+      - Terminating TLS connections so that backends receive plain HTTP traffic
+    why: |
+      A gateway is an L7 proxy that adds cross-cutting API concerns like auth, quotas and per-route routing. Balancing, health checks and TLS termination are things ordinary load balancers already do.
+  - c: load-balancing
+    d: 2
+    f: failure-scenario
+    q: |
+      Services call a backend over gRPC through an **L4** load balancer. One client service sends most of the traffic, and one backend instance is at 95% CPU while the others are nearly idle. What is the most likely cause?
+    a: gRPC sends many requests over one long-lived connection, and L4 balances connections, not requests
+    x:
+      - The overloaded backend has a slower CPU, so the L4 LB should use weighted round robin instead
+      - The L4 load balancer's health checks are failing, so it sends all traffic to the only healthy backend
+      - gRPC requests are too large for L4 balancing and should be split into several smaller requests
+    why: |
+      With L4 balancing, every request on one HTTP/2 connection lands on the same backend. An L7 (HTTP/2-aware) balancer or client-side balancing spreads individual requests. Weights or health checks would not fix connection-level pinning.
+    also: [api-design]
+  - c: load-balancing
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Each of 20 app servers keeps an in-memory cache of product pages. With round robin, each server's hit ratio is low because every server caches the same hot items. What routing change most improves cache efficiency?
+    a: Consistent hashing on the product ID, so each product's requests go to the same server
+    x:
+      - Least-connections balancing, so that busy servers receive fewer requests and keep their caches warm
+      - Random routing, which spreads keys more evenly than round robin across all the servers
+      - Sticky sessions by user cookie, so each user's requests always go to the same server
+    why: |
+      Hashing on the cache key partitions the key space, so each server caches a distinct slice and the effective cache grows about 20×. Consistent hashing keeps most keys in place when servers change. Sticky sessions group by user, not by product, so hot products are still cached everywhere.
+    also: [consistent-hashing]
+  - c: load-balancing
+    d: 2
+    f: failure-scenario
+    q: |
+      A site runs 10 app servers behind a single load balancer instance. The LB's host fails and the whole site goes down, although all app servers are healthy. What is the design flaw?
+    a: The load balancer is a single point of failure; it needs a redundant pair or a managed LB
+    x:
+      - Ten app servers are too few; with more servers, the load balancer failure would have been absorbed
+      - The health checks were too lenient to catch it
+      - The app servers should have used sticky sessions so that clients could reconnect to them directly
+    why: |
+      Redundancy behind a component does not help if the component in front is a single instance. LBs run in pairs with failover or behind DNS/anycast. More app servers or different health checks do nothing when the LB itself is down.
+  - c: load-balancing
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Requests to a search backend vary widely in cost: some take 5 ms, others 2 s. Which balancing algorithm handles this best?
+    a: Least outstanding requests (or power of two choices on in-flight counts)
+    x:
+      - Round robin, because over many requests each server receives the same number of requests
+      - IP hash on the client address, so that every client's requests stay together on one server
+      - Weighted round robin by CPU core count
+    why: |
+      When costs vary, equal request counts do not mean equal load. Routing to the server with the fewest in-flight requests adapts to actual work. Round robin and static weights ignore how busy a server currently is.
+  - c: load-balancing
+    d: 2
+    f: failure-scenario
+    q: |
+      A load balancer's health check calls `/health`, which always returns 200 if the process is running. The database connection pool on one instance is exhausted, and that instance returns 500 for every real request but stays in rotation. What fixes this?
+    a: Make the health check test real dependencies, or eject instances on error rate
+    x:
+      - Check health more often, every 100 ms instead of every 10 seconds, so that the failure is noticed sooner
+      - Restart all instances every hour so that exhausted connection pools are cleared on a schedule
+      - Switch from L7 to L4 balancing
+    why: |
+      The health check measured liveness, not the ability to serve. A readiness check that tests critical dependencies, or passive ejection based on error rates, removes the broken instance. Checking a meaningless signal more often still says "healthy".
+  - c: load-balancing
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Requests are routed by consistent hashing on the short code to per-server caches. One viral code receives 30% of all traffic and overloads its server. Which fix keeps the cache locality benefits for everything else?
+    a: Detect hot keys and replicate them to several servers, or use bounded-load hashing
+    x:
+      - Switch the whole load balancer back to round robin so that every server receives an equal share of requests
+      - Add more virtual nodes to the hash ring
+      - Increase the TTL of the viral code in the per-server cache so that its server handles it more cheaply
+    why: |
+      Hot-key replication or bounded load sends overflow for that one key to other servers, while other keys stay partitioned. Round robin gives up locality everywhere. Virtual nodes balance key ranges, but a single key still maps to one node. A longer TTL does not reduce the request load on that server.
+    also: [consistent-hashing]
+  - c: load-balancing
+    d: 3
+    f: design-step
+    q: |
+      A company has 15 microservices, each with its own public endpoint, and every team reimplements authentication and rate limiting differently. What is the best architectural step?
+    a: An API gateway for auth, rate limiting and routing, with business logic left in the services
+    x:
+      - Merge all 15 services into one monolith so authentication only needs to be implemented once
+      - Add an L4 load balancer in front of each service, which centralises authentication at the network level
+      - Move authentication and rate limiting into a shared library and also into a central business-logic gateway
+    why: |
+      A gateway centralises cross-cutting concerns consistently without merging services. L4 balancers cannot do HTTP auth. Putting business logic into the gateway couples every team to it and turns it into a bottleneck.
+    also: [rate-limiting]
+  - c: load-balancing
+    d: 3
+    f: failure-scenario
+    q: |
+      During a deploy, instances are terminated as soon as the new version passes health checks. Users see a burst of 502 errors at every deploy, although the new version works. What is missing?
+    a: Connection draining: stop new requests to old instances and let in-flight ones finish first
+    x:
+      - Stricter health checks on the new version, because the 502s mean the new code is still failing intermittently
+      - Larger instances during deploys
+      - Sticky sessions, so that users stay on the old instances until their browser sessions expire naturally
+    why: |
+      Killing an instance with requests in flight produces 502s at the LB even though the new code is fine. Deregister first, drain in-flight requests, then terminate. The new version is healthy, so stricter checks or bigger instances do not help.
+
+  # ── retries-idempotency ──
+  - c: retries-idempotency
+    d: 1
+    f: concept-check
+    q: |
+      Which operation is **idempotent**?
+    a: Set the user's email to "a@example.com"
+    x:
+      - Add 10 credits to the balance
+      - Append a new comment to the discussion thread
+      - Send a welcome email to the newly created user
+    why: |
+      Setting a field to a fixed value has the same effect however many times it runs. Adding credits, appending comments and sending emails each repeat their effect on every retry.
+  - c: retries-idempotency
+    d: 1
+    f: concept-check
+    q: |
+      Why should retries use **exponential backoff with jitter**?
+    a: Growing, randomised delays stop clients retrying in lockstep against a recovering service
+    x:
+      - Jitter makes each retry more likely to reach a different server behind the load balancer
+      - Exponential delays guarantee the retried request will succeed by the third attempt
+      - Backoff is required by the HTTP specification for all 5xx responses from servers
+    why: |
+      Without jitter, clients that failed together retry together, causing synchronized spikes. Exponential growth reduces pressure as failures persist. Backoff gives no guarantee of success and is not mandated by HTTP.
+  - c: retries-idempotency
+    d: 1
+    f: concept-check
+    q: |
+      What does an **open** circuit breaker do?
+    a: Fails calls to the dependency immediately (or uses a fallback) without sending them
+    x:
+      - Sends all calls to the dependency again after a failure, but with a longer timeout
+      - Opens extra connections to the dependency so that more requests can be handled in parallel
+      - Retries every failed call to the dependency until the first attempt finally succeeds
+    why: |
+      When the failure rate passes a threshold, the breaker opens and short-circuits calls, protecting both the caller's resources and the struggling dependency. After a cool-down it goes half-open and tries a few calls.
+  - c: retries-idempotency
+    d: 1
+    f: concept-check
+    q: |
+      Who should generate an **idempotency key** for a "create payment" request, and when?
+    a: The client, once per logical payment, reused on every retry of it
+    x:
+      - The server, once per incoming HTTP request, so that every attempt is tracked separately
+      - The database, as an auto-increment ID assigned when the payment row is inserted
+      - The load balancer, per forwarded attempt
+    why: |
+      The key must identify the logical operation across attempts, so the client creates it once and reuses it. A server- or database-generated ID per attempt would be different on each retry and could not detect duplicates.
+  - c: retries-idempotency
+    d: 2
+    f: failure-scenario
+    q: |
+      A client calls `POST /orders`, the request times out, and the client retries. The customer ends up with two identical orders. What is the root cause?
+    a: The create was retried without an idempotency key, so the duplicate went undetected
+    x:
+      - The timeout was too long; a shorter timeout would have stopped the first request from completing
+      - The load balancer sent the retry to a different server, which had not seen the first order
+      - The database lacked a read replica
+    why: |
+      A timeout does not mean the first attempt failed. It may have committed. Without a key that both attempts share, the server treats the retry as a new order. Shorter timeouts or routing do not change that ambiguity.
+  - c: retries-idempotency
+    d: 2
+    f: estimation
+    q: |
+      A request flows client → gateway → service A → service B. Three callers (the client, the gateway and service A) each retry a failed call to the next hop up to 3 times (4 attempts total). Service B is completely down. How many calls can reach service B for one user action?
+    a: 64
+    x: ["12", "4", "16"]
+    why: |
+      Attempts multiply across the three retrying callers: the client makes 4 attempts, each reaches the gateway, which makes 4 attempts to A, and each of those makes 4 attempts to B, so 4 × 4 × 4 = 64 calls to B for one user action. Sixteen would be the count with only two retrying callers. This retry amplification is why retries should happen at one layer and be capped by a retry budget. Twelve would be the number if the attempts added up instead of multiplying.
+  - c: retries-idempotency
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Which response should a client **not** retry automatically?
+    a: 400 Bad Request because a required field is missing
+    x:
+      - 503 Service Unavailable, returned with a Retry-After header of 2 seconds
+      - A connection reset with no response
+      - A request timeout on an idempotent GET that read the product catalogue
+    why: |
+      A 400 means the request itself is wrong, so an identical retry fails again. 503s, connection resets and timeouts on idempotent reads may be transient and are reasonable to retry with backoff.
+  - c: retries-idempotency
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A service's dependency has p99 latency of 80 ms and the service's own deadline is 300 ms. Which timeout setting for that dependency is most reasonable?
+    a: About 100-150 ms, a little above the dependency's p99 and well inside the caller's deadline
+    x:
+      - 10 seconds, so that slow responses are never cut off and the user always gets a result in the end
+      - 20 ms, so that every slow request fails fast and the service itself stays responsive
+      - No timeout at all, letting the TCP connection detect when the dependency has failed
+    why: |
+      A timeout slightly above p99 lets nearly all normal calls finish, while still leaving room within the 300 ms deadline for a retry or a fallback. Ten seconds ties up resources long after the user gave up, and 20 ms fails most healthy calls.
+  - c: retries-idempotency
+    d: 2
+    f: design-step
+    q: |
+      A service calls a flaky recommendations API on every page view. When that API is down, page threads pile up waiting and the whole site slows. Which pattern best contains the damage?
+    a: A circuit breaker with a short timeout and a fallback such as cached recommendations
+    x:
+      - Retry each recommendations call five times with backoff, so that transient failures become invisible to users
+      - A bigger thread pool for page requests
+      - Call the recommendations API asynchronously after the page is served and then discard the result
+    why: |
+      A breaker plus a short timeout stops threads from waiting on a dead dependency, and the fallback keeps the page useful. More retries add load and latency. A bigger thread pool only delays exhaustion. Discarding the result removes the feature even when the API is healthy.
+  - c: retries-idempotency
+    d: 3
+    f: failure-scenario
+    q: |
+      A payment service implements idempotency keys like this: (1) look up the key, (2) if not found, call the payment processor, (3) insert the key with the result. Two retries with the same key arrive at the same moment, and the customer is charged twice. What is the flaw?
+    a: Check and claim are not atomic; insert the key first under a unique constraint, then call the processor
+    x:
+      - The key's TTL is too short, so the first attempt's key had already expired before the second attempt arrived
+      - The client should have waited longer before retrying, because idempotency keys only work for slow retries
+      - The processor call must happen inside the same database transaction as the key lookup to be safe
+    why: |
+      Both requests see "not found" in step 1 before either inserts. Claiming the key atomically, with an insert on a unique constraint, makes exactly one request proceed and the other wait or get the stored result. An external API call cannot be part of a database transaction anyway.
+    also: [transactions-isolation]
+  - c: retries-idempotency
+    d: 3
+    f: failure-scenario
+    q: |
+      A database has a 30-second outage. When it recovers, it is immediately overloaded and stays down for 10 more minutes. Clients retry failed requests every 1 second with no jitter. What best explains the extended outage?
+    a: Synchronized retries from all clients hit the database at once the moment it recovered
+    x:
+      - The database spent 10 minutes replaying its WAL
+      - Clients' connection pools had shrunk to zero during the outage and took 10 minutes to grow back
+      - The retries were spread too evenly over time, which kept the database too busy to finish recovery
+    why: |
+      Fixed-interval retries without jitter make every client that failed hit the database at once, a retry storm or thundering herd. Exponential backoff with jitter, retry budgets and circuit breakers spread and cap that load. Evenly spread retries are the cure, not the cause.
+  - c: retries-idempotency
+    d: 3
+    f: tradeoff-choice
+    q: |
+      An order service must call an external shipping API that does **not** support idempotency keys. The call sometimes times out after the shipment was actually created. Which approach best avoids duplicate shipments?
+    a: Before retrying, look the shipment up by your own order reference and create it only if missing
+    x:
+      - Never retry the call; if it times out, mark the order failed and ask the customer to place a new order
+      - Retry immediately up to three times, since a duplicate shipment is cheaper than a missed one
+      - Wrap the shipping call and the order update in one database transaction so that both commit together
+    why: |
+      When the remote side cannot dedupe, the caller must resolve the ambiguity by checking state (using a reference you control) before acting again. Blind retries risk duplicates, never retrying loses real shipments, and an external call cannot join a local transaction.
+
+  # ── overload-control ──
+  - c: overload-control
+    d: 1
+    f: concept-check
+    q: |
+      What is **backpressure**?
+    a: A slow consumer signals upstream so producers slow down instead of piling up work
+    x:
+      - The load balancer retries a request on another server when the first server fails
+      - A cache returns stale data when the database is under heavy load during peak hours
+      - A database replays its write-ahead log to rebuild its state after a crash
+    why: |
+      Backpressure propagates "I'm full" upstream through bounded queues, flow control or 429/503 responses, so overload is visible and controlled instead of growing hidden queues. The other choices describe retries, stale-serving and crash recovery.
+  - c: overload-control
+    d: 1
+    f: concept-check
+    q: |
+      What is the main benefit of **batching** many small writes into one?
+    a: Fixed per-call costs (round trips, fsyncs) are paid once per batch, raising throughput
+    x:
+      - Each individual write finishes sooner, because it no longer waits behind other writes
+      - Writes no longer need to be durable, because the batch is stored only in memory
+      - It removes the need for a timeout on writes, since batches never fail partially
+    why: |
+      Batching amortises fixed costs over many items and raises throughput, at the price of a small added wait for each item. Durability and partial failure still need handling.
+  - c: overload-control
+    d: 1
+    f: concept-check
+    q: |
+      What does **load shedding** mean?
+    a: Rejecting some requests early and cheaply so accepted ones still finish on time
+    x:
+      - Moving load from a busy datacenter to another one through DNS changes during an incident
+      - Adding servers automatically when CPU usage rises above a configured threshold
+      - Deleting old data from the database to make queries faster under heavy load
+    why: |
+      Shedding trades completeness for stability. Under overload it is better to serve most users well than everyone badly. Autoscaling and failover are complementary but slower and different mechanisms.
+  - c: overload-control
+    d: 1
+    f: concept-check
+    q: |
+      Why do services aim to run well below 100% utilisation in steady state?
+    a: Queueing delay rises steeply near 100%, leaving no room for bursts
+    x:
+      - Servers always crash above 80% CPU, so the margin is needed to prevent hardware damage
+      - Cloud providers charge more per CPU-hour above a 70% utilisation threshold
+      - Monitoring is inaccurate above about 90%
+    why: |
+      Near saturation, small bursts create long queues and latency rises steeply, not linearly. Headroom of around 30-40% absorbs spikes. The other choices are not real constraints.
+  - c: overload-control
+    d: 2
+    f: estimation
+    q: |
+      A page request fans out to 100 backend servers in parallel and waits for all of them. Each backend independently has a 1% chance of a slow response. Roughly what fraction of page requests hit at least one slow backend?
+    a: About 63%
+    x: ["About 1%", "About 10%", "About 100%"]
+    why: |
+      P(no slow response) = 0.99¹⁰⁰ ≈ 0.37, so about 63% of requests see at least one slow backend. The backend's tail becomes the user's typical experience. Ten percent would be the result for about 10 backends.
+  - c: overload-control
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A search request fans out to 50 index shards, each with 2 replicas. The p99 is dominated by occasional slow shards caused by GC pauses. Which technique most directly reduces the p99?
+    a: Hedged requests, which send a second copy to the other replica if the first has not answered by about the p95
+    x:
+      - Increasing the per-shard timeout from 200 ms to 2 s, so that slow shards are not cut off and their results still count
+      - Adding a cache for complete search results, which removes the shard fan-out for every query
+      - Doubling the number of shards so that each shard holds less data and responds faster on average
+    why: |
+      Hedging sidesteps a slow replica at the cost of a few percent extra load and targets the tail directly. Longer timeouts make the tail worse. Caching helps only repeated queries. More shards increase fan-out, which makes the tail problem worse.
+  - c: overload-control
+    d: 2
+    f: failure-scenario
+    q: |
+      A service puts incoming requests in an unbounded in-memory queue. During a traffic spike, memory grows, latency climbs to 30 seconds, and the process is killed out of memory. Clients had a 2-second timeout. What was the core mistake?
+    a: The unbounded queue hid overload; excess work should be rejected early, not queued past timeouts
+    x:
+      - The queue was too small; it should have spilled to disk so that no request was ever lost during the spike
+      - The service should have processed the queue newest-first only after the spike, once memory was available
+      - The 2-second client timeout was too short
+    why: |
+      Requests waiting past the client's timeout are wasted work. A bounded queue with fast rejection (backpressure) keeps latency bounded and avoids the crash. Spilling to disk or raising client timeouts only grows the backlog of work nobody will use.
+  - c: overload-control
+    d: 2
+    f: tradeoff-choice
+    q: |
+      An e-commerce API is overloaded during a sale. Traffic includes checkout calls, product page views and background "recommended for you" prefetches. Which shedding policy is best?
+    a: Shed prefetches first, then degrade product pages to cached versions, and protect checkout
+    x:
+      - Shed traffic randomly across all request types, which treats every customer fairly during the sale
+      - Shed checkout calls first, because they are the most expensive requests and free the most capacity
+      - Shed nothing and add client retries
+    why: |
+      Priority shedding protects the requests that matter most to users and the business, while low-value work is dropped first. Random shedding fails checkouts as often as prefetches, and retries without shedding deepen the overload.
+  - c: overload-control
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A logging pipeline writes each log line to storage with its own network call. Throughput tops out at 2,000 lines/s per writer, but each line may be delayed by up to 1 second without harm. What change most increases throughput?
+    a: Batch lines and flush at a size limit or a short time limit, whichever comes first
+    x:
+      - Open a new network connection for every log line so that writes can run fully in parallel
+      - Write each line synchronously with fsync, which makes the storage layer handle writes faster
+      - Compress each line before its own network call
+    why: |
+      The 1-second tolerance allows batching. Batches amortise per-call overhead and multiply throughput, and the time cap bounds the added delay. A connection per line adds setup overhead, and per-line compression barely helps small payloads.
+  - c: overload-control
+    d: 3
+    f: failure-scenario
+    q: |
+      A service normally runs at 60% capacity. A traffic spike pushes it to 130%. Latency rises past the clients' 1 s timeout, clients retry, and soon the service completes almost **no** requests successfully, even though it is busy at 100% CPU. What is this, and what is the most effective fix?
+    a: Congestion collapse; limit concurrency, reject early and drop requests past their deadline
+    x:
+      - A memory leak triggered by the spike; restart the service on a schedule until the leak is found and fixed
+      - Database deadlocks under load; switch the isolation level to serializable to prevent them
+      - Insufficient retries; raise client retries from 1 to 5 so that more requests eventually succeed
+    why: |
+      The service spends its CPU on requests that time out before finishing, and retries add more such requests, so useful throughput approaches zero. That is congestion collapse. Rejecting excess work early and dropping requests past their deadline keeps goodput near capacity. More retries make it worse.
+    also: [retries-idempotency]
+  - c: overload-control
+    d: 3
+    f: design-step
+    q: |
+      An API handles bursty traffic: usually 1,000 RPS, with 10-second bursts to 5,000 RPS. It can process 2,000 RPS. Clients will wait up to 3 seconds. Which design keeps the most useful work flowing?
+    a: A bounded queue of about 3 s of work; reject when full and drop requests past their deadline
+    x:
+      - An unbounded queue, so that every request in a burst is eventually processed once the burst ends
+      - No queue at all, rejecting every request that arrives while all workers are busy
+      - A queue that holds 60 seconds of work, so that bursts are smoothed over a full minute
+    why: |
+      A queue holding about 3 s of work (about 6,000 requests at 2,000 RPS) absorbs short bursts within the clients' patience. Anything that would wait longer is rejected quickly. Unbounded or 60-second queues serve requests nobody waits for, and no queue rejects work that could have finished in time.
+  - c: overload-control
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A team adds hedged requests to all calls to their storage layer: if no reply in 10 ms (about the median), send a duplicate to another replica. Storage load jumps about 50% and overall latency gets **worse** during peaks. What should they change?
+    a: Hedge only after about the p95 and cap hedges at a few percent of traffic
+    x:
+      - Hedge even earlier, at about 5 ms, so that slow requests are rescued before they affect the median
+      - Send three copies of every request at once
+      - Remove timeouts on the storage calls, since hedging already protects against slow replicas
+    why: |
+      Hedging at the median duplicates about half of all requests and overloads the storage, which raises latency. Hedging only past the p95 targets the true tail for a few percent of extra load. Hedging earlier or sending triples makes the overload worse.

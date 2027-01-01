@@ -1,0 +1,1635 @@
+{
+ "lessons": [
+  {
+   "concept": "ir-plan-playbooks",
+   "body_md": "# IR policy, plan, playbooks and runbooks\n\nในช่วงเตรียมความพร้อม (preparation) องค์กรต้องเขียนเอกสารหลายชั้นเพื่อให้ตอนเกิดเหตุจริงทุกคนรู้ว่า \"ใครมีอำนาจ ทำอะไร ตอนไหน\" เอกสารแต่ละชั้นตอบคำถามต่างกัน ถ้าปนกัน เอกสารจะยาวจนไม่มีใครเปิดอ่านตอนตีสอง\n\n## แนวคิดหลัก\n\n**1. IR policy (นโยบาย)** ตอบคำถาม \"ทำไม\" และ \"ใครมีอำนาจ\" เป็นเอกสารสั้น ผู้บริหารระดับสูงอนุมัติ และเปลี่ยนไม่บ่อย NIST SP 800-61 Rev. 2 ระบุองค์ประกอบที่ควรมี ได้แก่ คำมั่นของผู้บริหาร (management commitment), วัตถุประสงค์, ขอบเขต, นิยามของ incident และคำที่เกี่ยวข้อง, โครงสร้างองค์กรและบทบาท/อำนาจหน้าที่ (เช่น อำนาจตัดระบบออกจากเครือข่าย หรือยึดอุปกรณ์), การจัดลำดับความรุนแรง (severity), ตัวชี้วัด และช่องทางรายงาน\n\n**2. IR plan (แผน)** ตอบคำถาม \"โปรแกรม IR ทำงานอย่างไร\" เช่น พันธกิจ กลยุทธ์ แนวทางขององค์กร (ใช้ทีมภายในหรือ outsource) วิธีสื่อสารกับหน่วยงานอื่น ตัวชี้วัด และ roadmap การพัฒนาความสามารถ แผนเชื่อมนโยบายเข้ากับการปฏิบัติ\n\n**3. Playbook** คือขั้นตอนสำหรับ *ประเภท* เหตุการณ์หนึ่ง เช่น phishing, ransomware, business email compromise (BEC) หรือ account compromise playbook ที่ดีมีอย่างน้อย:\n- **trigger**: อะไรทำให้เริ่มใช้ playbook นี้ (alert ใด รายงานจากใคร)\n- **decision points**: จุดที่ต้องตัดสินใจพร้อมเกณฑ์ เช่น \"ผู้ใช้กรอกรหัสผ่านหรือไม่\" \"มีข้อมูลส่วนบุคคลเกี่ยวข้องหรือไม่\"\n- **owners**: ใครรับผิดชอบและใครอนุมัติแต่ละขั้น\n- **evidence to collect**: หลักฐานที่ต้องเก็บ *ก่อน* ทำ containment ที่ทำลายหลักฐาน\n- **escalation และ exit criteria**: เมื่อไรยกระดับ เมื่อไรถือว่าปิดได้ และเมื่อไรต้องเปลี่ยนไปใช้ playbook อื่น\n\n**4. Runbook** คือขั้นตอนเชิงเทคนิคทีละคำสั่งสำหรับงานย่อยงานเดียว เช่น \"isolate host ใน EDR\" หรือ \"revoke session ของผู้ใช้ใน Entra ID\" playbook หนึ่งเล่มมักเรียกใช้หลาย runbook\n\n**CISA Federal Government Cybersecurity Incident and Vulnerability Response Playbooks** (2021) เป็นตัวอย่างที่เปิดให้อ่านได้ ประกอบด้วย incident response playbook ที่เรียงตามระยะ (preparation, detection and analysis, containment, eradication and recovery, post-incident activities) พร้อม checklist และ vulnerability response playbook แยกต่างหาก รูปแบบนี้ใช้ decision tree และ checklist ให้คนทำงานเดินตามได้ภายใต้ความกดดัน\n\n## ตัวอย่าง\n\nPlaybook \"Phishing – ผู้ใช้คลิกลิงก์\" ของบริษัท สยามโลจิสติกส์ จำกัด (ย่อ):\n\n| ขั้น | การกระทำ / เกณฑ์ | Owner |\n|---|---|---|\n| Trigger | ผู้ใช้กดรายงานอีเมล หรือ email gateway แจ้ง URL ที่ถูกจัดเป็นอันตรายหลังส่งถึง | SOC L1 |\n| เก็บหลักฐาน | เก็บอีเมลต้นฉบับพร้อม header, URL, รายชื่อผู้รับทั้งหมด | SOC L1 |\n| Decision 1 | มีผู้ใช้คลิกหรือไม่ (proxy/DNS log) | SOC L1 |\n| Decision 2 | มีการส่งรหัสผ่านหรือไม่ (POST ไปยังโดเมน, sign-in จาก IP แปลก) | SOC L2 |\n| ถ้าใช่ | reset password, revoke sessions, ตรวจ MFA method และ inbox rule ที่เพิ่มใหม่ | IAM team |\n| Escalate | พบการเข้าถึงอีเมลการเงินหรือข้อมูลส่วนบุคคล → แจ้ง IC และ legal/DPO | SOC L2 |\n| Exit | ไม่มีการคลิก ลบอีเมลจากทุก mailbox แล้วบล็อกโดเมน | SOC L1 |\n\nจุดสำคัญคือแต่ละ decision point ระบุว่า \"ดูหลักฐานจากแหล่งไหน\" ไม่ใช่แค่ถามคำถาม\n\n## สมมติฐานและการตรวจสอบ\n\nDecision point ของ playbook คือ hypothesis ที่เขียนไว้ล่วงหน้า \"ผู้ใช้ส่งรหัสผ่าน\" เป็นสมมติฐานที่ทดสอบได้ด้วย proxy log (POST ไปยังโดเมน phishing) และ sign-in log ของ IdP (การ login สำเร็จจาก IP ที่ไม่รู้จักหลังเวลาคลิก) คำถามที่ต้องถามทุกครั้งคือ **แหล่งหลักฐานนั้นครอบคลุมกรณีนี้จริงหรือไม่** ถ้าผู้ใช้ทำงานจากบ้านผ่าน split tunnel โดยไม่ผ่าน proxy การไม่เห็น POST ใน proxy log ไม่ได้หักล้างสมมติฐาน\n\nPlaybook ควรมีทางออกให้ \"จัดประเภทใหม่\" เพราะ incident จริงมักไม่ตรงกับ trigger แรก alert phishing อาจกลายเป็น BEC หรือ ransomware ถ้า playbook บังคับให้เดินทางเดียวจนจบ ทีมจะยึดติดกับสมมติฐานแรก (anchoring) ได้ง่าย\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เขียน playbook เป็นรายการคำสั่งเทคนิคล้วน ไม่มี decision point ไม่มี owner และไม่มีเกณฑ์ escalate ซึ่งก็คือ runbook ที่ตั้งชื่อผิด\n- ให้ขั้น containment ที่ทำลายหลักฐาน (reimage, ลบไฟล์) มาก่อนขั้นเก็บหลักฐาน\n- ใส่รายละเอียดที่เปลี่ยนบ่อย (เบอร์โทร ชื่อคน) ไว้ในนโยบาย จนนโยบายล้าสมัยเร็ว\n- ใช้ playbook เป็นกฎตายตัว ไม่มีช่องให้ incident commander เบี่ยงออกพร้อมบันทึกเหตุผล\n- ไม่ทบทวน playbook หลัง incident หรือหลัง tabletop จึงไม่มีใครรู้ว่าขั้นไหนใช้ไม่ได้แล้ว\n\n## ในงานจริง\n\nทีม IR มักเก็บ playbook ไว้ใน wiki หรือ SOAR (เช่น แปลง decision tree เป็น workflow อัตโนมัติ) และเก็บสำเนา offline ไว้ใช้ตอนระบบหลักล่ม เลือกเขียน playbook ตามความเสี่ยงจริงขององค์กรก่อน (ประเภท incident ที่เกิดบ่อยหรือกระทบหนัก) และทดสอบด้วย tabletop ทุกครั้งที่แก้ไขใหญ่ ข้อสรุปคือ policy ให้อำนาจ, plan บอกการจัดองค์กร, playbook บอกการตัดสินใจ, runbook บอกวิธีทำ\n"
+  },
+  {
+   "concept": "csirt-roles",
+   "body_md": "# CSIRT models and incident roles\n\nเครื่องมือดีแค่ไหนก็ช่วยไม่ได้ถ้าตอนเกิดเหตุไม่มีใครรู้ว่าใครตัดสินใจ ใครลงมือ และใครคุยกับผู้บริหาร บทนี้ว่าด้วยรูปแบบทีม CSIRT (Computer Security Incident Response Team) และบทบาทระหว่าง incident\n\n## แนวคิดหลัก\n\n**รูปแบบทีม (team models)** ตาม NIST SP 800-61 Rev. 2:\n- **Central**: ทีมเดียวดูแลทั้งองค์กร เหมาะกับองค์กรขนาดเล็กหรืออยู่ที่เดียว\n- **Distributed**: หลายทีม แยกตามสาขา ภูมิภาค หรือบริษัทลูก ต้องมีกระบวนการกลางให้ทุกทีมทำงานแบบเดียวกัน\n- **Coordinating**: ทีมที่ให้คำแนะนำและประสานงานแก่ทีมอื่นโดยไม่มีอำนาจสั่งการเหนือทีมเหล่านั้น เช่น CSIRT ระดับกลุ่มบริษัทหรือระดับประเทศ\n\n**รูปแบบกำลังคน (staffing)**: พนักงานทั้งหมด (employees), outsource บางส่วน (เช่น MSSP เฝ้า SOC 24/7 แต่ทีมในบ้านทำ IR) หรือ outsource ทั้งหมด **IR retainer** คือสัญญาล่วงหน้ากับบริษัท IR ภายนอก สิ่งที่ต้องตกลงก่อนเกิดเหตุ ได้แก่ เวลาตอบสนอง (SLA), ช่องทางเรียกใช้, วิธีให้สิทธิ์เข้าถึงระบบ, การติดตั้ง EDR/เครื่องมือเก็บหลักฐาน และบทบาทของฝ่ายกฎหมาย (บางองค์กรให้ที่ปรึกษากฎหมายเป็นผู้ว่าจ้างบริษัท IR)\n\n**บทบาทระหว่าง incident**:\n- **Incident Commander (IC)**: เจ้าของ incident ตั้งเป้าหมาย ตัดสินใจ มอบหมายงาน และกำหนดจังหวะการ update IC *ไม่ควรลงมือวิเคราะห์เอง* เพราะจะไม่มีใครมองภาพรวม\n- **Technical / Investigation lead**: คุมงานวิเคราะห์ ถือ hypothesis matrix และแจกงานให้ analyst\n- **Scribe**: บันทึก timeline ของการค้นพบ การตัดสินใจ (ใคร ตัดสินอะไร เมื่อไร เพราะอะไร) และงานที่มอบหมาย บันทึกนี้ใช้เขียนรายงานและเป็นหลักฐานทางกฎหมาย\n- **Communications lead**: สื่อสารภายใน ผู้บริหาร ลูกค้า สื่อ ตามที่ legal อนุมัติ\n- **Legal / DPO / Compliance**: ประเมินหน้าที่การแจ้งเหตุ (เช่น PDPA) และคุ้มครองสิทธิ์ทางกฎหมาย\n- **HR**: จำเป็นเมื่อสมมติฐานเกี่ยวกับพนักงาน (insider)\n- **Business / system owner และ IT operations**: ตัดสินผลกระทบทางธุรกิจและลงมือแก้ระบบ\n\n**RACI** (Responsible, Accountable, Consulted, Informed) บอกว่าใครทำ ใครรับผิดชอบสุดท้าย ใครต้องถาม และใครต้องรู้ กฎสำคัญคือ **แต่ละงานมี Accountable ได้คนเดียว** ถ้ามีสองคน ตอนเกิดเหตุจะรอกันเอง\n\n**Escalation path** ระบุเกณฑ์ (เช่น severity) ว่าเมื่อไรต้องแจ้งใคร ภายในกี่นาที พร้อมผู้สำรองทุกตำแหน่งและช่องทางติดต่อ 24/7\n\n## ตัวอย่าง\n\nRACI สำหรับ ransomware ที่บริษัท สยามโลจิสติกส์ จำกัด (ย่อ):\n\n| งาน | R | A | C | I |\n|---|---|---|---|---|\n| ตัดการเชื่อมต่อ internet ของสำนักงานใหญ่ | Network team | IC | เจ้าของระบบ ERP | CEO |\n| เก็บ memory และ triage image | Forensic analyst | Technical lead | Legal | IC |\n| ประเมินหน้าที่แจ้ง PDPC | DPO | Legal counsel | IC | CEO |\n| แถลงต่อลูกค้า | Comms lead | CEO | Legal, IC | พนักงานทั้งหมด |\n\nเมื่อมีตารางนี้ IC ไม่ต้องเสียเวลาถามว่าใครอนุมัติตัดเน็ต เพราะอำนาจถูกมอบไว้ล่วงหน้าแล้ว\n\n## สมมติฐานและการตรวจสอบ\n\nบทบาทส่งผลต่อคุณภาพการให้เหตุผลโดยตรง ถ้า IC ลงมือวิเคราะห์เอง ทีมจะเห็นแค่สมมติฐานที่ IC กำลังไล่อยู่ การแยก IC กับ technical lead ทำให้มีคนถามว่า \"เรามีสมมติฐานแข่งกันกี่ข้อ ข้อไหนยังไม่ได้ทดสอบ\" scribe บันทึกสถานะของแต่ละสมมติฐาน (เปิด / ยืนยัน / ถูกหักล้าง) พร้อมหลักฐาน เพื่อไม่ให้ข้อสันนิษฐานกลายเป็น \"ข้อเท็จจริง\" เพียงเพราะถูกพูดซ้ำในที่ประชุม\n\nเมื่อสมมติฐานหนึ่งคือ insider โดยเฉพาะคนในทีม IT หรือ SOC escalation path ปกติอาจผ่านตัวผู้ต้องสงสัย ต้องจำกัดข้อมูลแบบ need-to-know และดึง HR กับ legal เข้ามา ส่วนการทดสอบสมมติฐาน (บัญชีถูกขโมย หรือเจ้าของบัญชีทำเอง) ต้องทำโดยไม่เตือนผู้ต้องสงสัย เช่น เทียบเครื่องต้นทางของ logon กับอุปกรณ์ที่เจ้าของบัญชีใช้ประจำ\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- IC ลงไปวิเคราะห์ memory dump เอง ทำให้ไม่มีใครประสานงาน\n- RACI มี Accountable สองคนในงานเดียว หรือไม่มีเลย\n- contact list ไม่มีผู้สำรอง หรือยังมีชื่อคนที่ลาออกไปแล้ว\n- เรียก IR retainer ช้าเพราะอยาก \"ลองเองก่อน\" จนหลักฐาน volatile หายไป\n- ทีมแบบ distributed ทำ containment คนละแบบกับ incident เดียวกัน โดยไม่มีใครเป็นผู้ตัดสินกลาง\n\n## ในงานจริง\n\nหลายองค์กรยืมแนวคิด Incident Command System (ICS) จากงานบรรเทาสาธารณภัยมาใช้ คือ IC คนเดียว บทบาทชัดเจน และ span of control ที่จำกัด ระหว่าง incident ใหญ่ IC จะกำหนด battle rhythm เช่น update ทุก 2 ชั่วโมง มีการส่งต่องานข้ามกะ (handover) เป็นลายลักษณ์อักษร และทบทวนรายชื่อ escalation ทุกไตรมาส ข้อสรุปคือ ทุกงานต้องมีเจ้าของคนเดียวที่ระบุชื่อไว้ก่อนเกิดเหตุ\n"
+  },
+  {
+   "concept": "forensic-readiness",
+   "body_md": "# Forensic readiness: logging, visibility and the jump kit\n\nForensic readiness (ความพร้อมด้านนิติวิทยาศาสตร์ดิจิทัล) คือการเตรียมให้องค์กร *มีหลักฐานอยู่แล้ว* ตอนที่ต้องใช้ แนวคิดนี้ถูกอธิบายใน Rowlingson, \"A Ten Step Process for Forensic Readiness\" (2004) โดยมีเป้าหมายให้ใช้หลักฐานดิจิทัลได้มากที่สุดด้วยต้นทุนการสืบสวนที่ต่ำที่สุด ระหว่าง incident เราเพิ่ม log ย้อนหลังไม่ได้ สิ่งที่ไม่ได้เก็บไว้ก่อนก็คือคำถามที่ตอบไม่ได้\n\n## แนวคิดหลัก\n\n**1. แหล่ง log ที่ต้องมี (log sources)**\n- Windows Security log บน domain controller และ endpoint: logon (4624/4625), process creation (4688 ซึ่งต้องเปิด \"Include command line in process creation events\" จึงจะเห็น command line), การล้าง log (1102)\n- Sysmon: Event ID 1 (process creation พร้อม ParentImage และ CommandLine), 3 (network connection), 11 (file create), 22 (DNS query)\n- PowerShell Script Block Logging: Event ID 4104 ใน `Microsoft-Windows-PowerShell/Operational`\n- DNS resolver, web proxy, firewall/NetFlow, VPN, email gateway, EDR telemetry\n- Cloud: AWS CloudTrail (Event history ให้ดู management events ย้อนหลัง 90 วันเท่านั้น ถ้าต้องการนานกว่านั้นต้องสร้าง trail ไปเก็บใน S3) และ audit log ของ Microsoft 365 / Entra ID\n\n**2. Retention และการรวมศูนย์** เก็บ log ให้นานกว่าระยะที่ attacker อาจแฝงตัวอยู่ (dwell time) และส่งเข้า SIEM หรือที่เก็บกลาง เพราะ log บนเครื่องถูก overwrite เมื่อเต็มและถูก attacker ล้างได้\n\n**3. เวลา (time)** ทุกระบบ sync NTP, เก็บหรือแปลงเป็น UTC และจดว่าแต่ละแหล่งใช้ time zone อะไร timeline ข้ามระบบที่เวลาคลาดกันเพียงไม่กี่นาทีก็กลับลำดับเหตุการณ์ได้\n\n**4. Inventory** asset inventory (เครื่องไหน ใครเป็นเจ้าของ สำคัญแค่ไหน IP ใดจาก DHCP) และ identity inventory (privileged account, service account, ใครมีสิทธิ์อะไร) ถ้าไม่มี การกำหนดขอบเขต (scoping) จะช้ามาก\n\n**5. EDR coverage** วัดเป็นสัดส่วนของเครื่องที่ติดตั้งและรายงานผลจริง และรู้ว่าเครื่องกลุ่มไหนไม่มี เช่น legacy server หรือ OT\n\n**6. Out-of-band communication** ช่องทางสื่อสารที่ไม่พึ่ง AD, อีเมล หรือ chat ขององค์กร เพราะ attacker อาจอ่านได้หรือระบบอาจล่ม ต้องมีสำเนา offline ของแผนและรายชื่อติดต่อ\n\n**7. Jump kit** ชุดอุปกรณ์ที่พร้อมใช้ทันที เช่น forensic laptop, write blocker, external drive ที่ล้างแล้ว, สาย/adapter, USB ที่มีเครื่องมือ triage (เช่น KAPE, Velociraptor offline collector, FTK Imager), แบบฟอร์ม chain of custody, สมุดบันทึก, สำเนาแผนและรายชื่อติดต่อ\n\n## ตัวอย่าง\n\nหลัง ransomware ที่บริษัท สยามโลจิสติกส์ จำกัด ทีมพบว่า:\n\n| คำถามสืบสวน | หลักฐานที่ต้องใช้ | สถานะ |\n|---|---|---|\n| attacker เข้ามาทางไหน | VPN log | เก็บ 14 วัน แต่ activity แรกเกิดก่อนนั้น ตอบไม่ได้ |\n| รันอะไรบน file server | 4688 + command line | เปิด 4688 แต่ไม่เปิด command line เห็นชื่อ process ไม่เห็น argument |\n| ไปเครื่องไหนบ้าง | 4624 จาก DC ใน SIEM | มี เพราะส่ง log เข้า SIEM |\n| ลำดับเหตุการณ์ | เวลาจากทุกแหล่ง | firewall ใช้เวลาท้องถิ่น +07:00 ส่วน Windows ใช้ UTC ต้องแปลงก่อน |\n\nแต่ละแถวที่ตอบไม่ได้กลายเป็น action item ของ preparation รอบถัดไป\n\n## สมมติฐานและการตรวจสอบ\n\nReadiness เป็นตัวกำหนดว่าสมมติฐานไหน *ทดสอบได้* ก่อนสรุปว่า \"ไม่มี lateral movement\" ต้องถามว่าเรามี 4624 จากทุกเครื่องในช่วงเวลานั้นหรือไม่ ก่อนสรุปว่า \"ไม่มี PowerShell\" ต้องรู้ว่า Script Block Logging เปิดบนเครื่องนั้นหรือไม่ การไม่พบหลักฐาน (absence of evidence) มีความหมายเฉพาะเมื่อแหล่งนั้นครอบคลุมเครื่องและช่วงเวลาที่ถามอยู่จริง\n\nเครื่องมือช่วยคือ **coverage map**: ตารางว่าแต่ละแหล่งครอบคลุมเครื่องกลุ่มไหน ช่วงเวลาไหน และ retention เท่าไร เมื่อ hunt ผ่าน EDR แล้วได้ 0 hit ให้รายงานว่า \"ไม่พบในเครื่องที่มี EDR\" ไม่ใช่ \"ไม่พบในองค์กร\"\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เปิด 4688 แต่ไม่เปิด command line หรือเปิด Script Block Logging เฉพาะบาง OU\n- เก็บ log ไว้บนเครื่องอย่างเดียว ขนาด log เล็กจน overwrite ภายในไม่กี่วัน\n- ปล่อยให้แต่ละระบบใช้ time zone ต่างกันโดยไม่มีใครจดไว้\n- ตั้งห้อง IR ใน chat ขององค์กรที่ attacker ควบคุมอยู่\n- ถือว่าผล hunt 0 hit จาก EDR หมายถึงทั้งองค์กรสะอาด\n\n## ในงานจริง\n\nทีมที่พร้อมจะทบทวน logging baseline ทุกปี ทดสอบดึง log ย้อนหลังจริง (ไม่ใช่แค่ดู config) ตรวจ EDR coverage ทุกสัปดาห์ และตรวจ jump kit ตามรอบ (อัปเดตเครื่องมือ ชาร์จแบตเตอรี่ ล้าง drive) ข้อสรุปคือ คำถามที่จะถามตอนเกิดเหตุต้องถูกเตรียมคำตอบไว้ใน log ตั้งแต่วันนี้\n"
+  },
+  {
+   "concept": "tabletop-exercises",
+   "body_md": "# Tabletop exercises and IR metrics\n\nแผนที่ไม่เคยถูกซ้อมเป็นเพียงสมมติฐานว่าองค์กรรับมือได้ การซ้อม (exercise) คือวิธีทดสอบสมมติฐานนั้นก่อนเจอเหตุจริง ส่วนตัวชี้วัด (metrics) บอกว่าความสามารถดีขึ้นจริงหรือไม่\n\n## แนวคิดหลัก\n\n**ประเภทการซ้อม** (ตาม HSEEP ของสหรัฐฯ และ NIST SP 800-84 \"Guide to Test, Training, and Exercise Programs for IT Plans and Capabilities\"):\n- **Discussion-based** เช่น **tabletop exercise (TTX)**: ผู้เข้าร่วมนั่งคุยตามสถานการณ์สมมติ ไม่แตะระบบจริง ทดสอบบทบาท การตัดสินใจ การสื่อสาร และความเข้าใจในแผน\n- **Operations-based** เช่น **functional exercise** (ลงมือทำฟังก์ชันจริงบางส่วน เช่น isolate เครื่องผ่าน EDR หรือ restore จาก backup ในสภาพแวดล้อมที่ควบคุม) และ **full-scale exercise** (หลายหน่วยงานทำงานจริงพร้อมกัน)\n\n**องค์ประกอบของ tabletop**:\n- **Objectives**: เขียนก่อนเขียนสถานการณ์ เช่น \"IC แจ้ง legal ภายใน 1 ชั่วโมงหลังยืนยันว่ามีข้อมูลส่วนบุคคลรั่ว\"\n- **Scenario และ injects**: inject คือข้อมูลใหม่ที่ผู้คุมใส่เข้ามาเป็นระยะ (เช่น \"ฝ่ายขายแจ้งว่าลูกค้าได้อีเมลเรียกค่าไถ่\") เพื่อบังคับให้ตัดสินใจ ลำดับ inject ทั้งหมดเรียกว่า **MSEL** (Master Scenario Events List)\n- **Roles**: facilitator, participants, evaluator/observer ที่จดว่าเกิดอะไรขึ้น\n- **Hot wash**: สรุปทันทีหลังซ้อมจบ ขณะที่ทุกคนยังจำได้\n- **After-action report (AAR) / improvement plan (IP)**: รายการ gap แต่ละข้อมีเจ้าของและกำหนดเสร็จ\n\nCISA มี Tabletop Exercise Packages (CTEP) ให้ดาวน์โหลดเป็นต้นแบบได้\n\n**Metrics ที่ใช้บ่อย** (ต้องนิยามจุดเริ่มและจุดจบให้ชัดในองค์กร):\n- **Dwell time**: จาก initial compromise ถึงตอนตรวจพบ\n- **MTTD** (mean time to detect): ค่าเฉลี่ยเวลาที่ใช้ตรวจพบ\n- **MTTA** (acknowledge): จาก alert ถึงตอนมีคนรับเรื่อง\n- **MTTC / MTTR**: ถึงตอน contain / respond หรือ recover ตัว R มีหลายความหมาย จึงต้องเขียนนิยามไว้\nการกระจายของเวลามักเบ้ จึงควรดู median ควบคู่กับ mean และระวัง metric ที่ถูก \"เล่นเกม\" เช่น ปิด ticket เร็วแต่ reopen บ่อย\n\n## ตัวอย่าง\n\nTabletop ของบริษัท สยามโลจิสติกส์ จำกัด เป้าหมายคือทดสอบ escalation และการตัดสินใจตัดระบบ:\n\n1. Inject 1 (09:00): EDR แจ้ง `vssadmin delete shadows` บน file server สาขาลำพูน\n2. Inject 2 (09:20): ผู้ใช้หลายคนเปิดไฟล์ไม่ได้ IC ต้องตัดสินใจว่าจะตัดสาขาออกจาก WAN หรือไม่\n3. Inject 3 (10:00): leak site ของกลุ่ม ransomware โพสต์ตัวอย่างไฟล์ของบริษัท\n\nHot wash พบว่า (ก) ไม่มีใครรู้ว่าใครมีอำนาจตัด WAN (ข) หลัง inject 3 ทีมยังคุยแต่เรื่อง restore ไม่มีใครพูดถึงข้อมูลส่วนบุคคลหรือการแจ้ง PDPC AAR จึงมี action item สองข้อ คือกำหนด Accountable ใน RACI และเพิ่มขั้น \"ประเมินการรั่วไหลของข้อมูล\" ใน ransomware playbook ทั้งสองข้อมีเจ้าของและวันทดสอบซ้ำ\n\n## สมมติฐานและการตรวจสอบ\n\nการซ้อมแต่ละครั้งทดสอบสมมติฐานเกี่ยวกับโปรแกรม IR เช่น \"เรา isolate host ได้ใน 15 นาที\" ถ้าต้องการพิสูจน์ความสามารถทางเทคนิค tabletop ไม่พอ ต้องใช้ functional exercise ที่จับเวลาจริง ผู้ออกแบบควรใส่ inject ที่ *ขัด* กับสมมติฐานแรก (เช่น หลักฐานการขโมยข้อมูลใน incident ที่ดูเหมือนแค่เข้ารหัส) เพื่อดูว่าทีมทบทวนสมมติฐานหรือยึดติด (anchoring)\n\nMetrics เองก็ต้องตีความแบบมีสมมติฐาน ถ้า dwell time ลดลง อาจเป็นเพราะตรวจจับดีขึ้นจริง หรือเพราะ log retention สั้นลงจนหา initial access ที่เก่ากว่าไม่เจอ หลักฐานที่แยกสองกรณีนี้ได้คือดูว่าเวลาเริ่มของแต่ละ incident ถูกกำหนดจากหลักฐานจริงหรือจาก \"log เก่าสุดที่มี\"\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เขียนสถานการณ์ก่อนกำหนด objectives จึงวัดผลอะไรไม่ได้\n- ใช้ tabletop แล้วสรุปว่าความสามารถทางเทคนิคใช้ได้\n- จด gap ไว้ใน AAR แต่ไม่มีเจ้าของ ไม่มีกำหนดเสร็จ และไม่ทดสอบซ้ำ\n- ใช้ MTTR โดยไม่นิยาม R หรือดูแค่ค่าเฉลี่ยที่ถูกดึงด้วย incident ใหญ่ไม่กี่ครั้ง\n- ทำให้การซ้อมเป็นการจับผิดตัวบุคคล คนจึงไม่กล้าพูดถึงปัญหาจริง\n\n## ในงานจริง\n\nองค์กรส่วนใหญ่ทำ tabletop ระดับผู้บริหารปีละครั้งหรือมากกว่า และระดับเทคนิคบ่อยกว่านั้น โดยใช้ incident จริงล่าสุดหรือรายงาน threat intel เป็นฐานสถานการณ์ metrics ถูกรายงานเป็นแนวโน้มรายไตรมาสพร้อมนิยามกำกับ ข้อสรุปคือ ทุก gap ที่พบในการซ้อมต้องกลายเป็นงานที่มีเจ้าของ และถูกทดสอบซ้ำในการซ้อมครั้งถัดไป\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "เอกสารใดในโปรแกรม IR ที่ควรระบุว่า \"ใครมีอำนาจสั่งตัดระบบออกจากเครือข่ายระหว่าง incident\" และได้รับการอนุมัติจากผู้บริหารระดับสูง โดยแทบไม่ต้องแก้ไขบ่อย",
+   "explanation_md": "Answer: C. IR policy เป็นเอกสารที่ผู้บริหารอนุมัติเพื่อกำหนดขอบเขต นิยาม และอำนาจหน้าที่ เช่น อำนาจตัดระบบหรือยึดอุปกรณ์ จึงเปลี่ยนไม่บ่อย Playbook สำหรับ ransomware อาจอ้างถึงอำนาจนี้ แต่ไม่ใช่ที่มาของอำนาจ ส่วน runbook เป็นขั้นตอนเทคนิคล้วน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Runbook สำหรับการ isolate host ใน EDR",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Playbook สำหรับ ransomware",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "IR policy",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "รายงาน lessons learned ของ incident ล่าสุด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบายความแตกต่างระหว่าง playbook กับ runbook ได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: C. Playbook ครอบคลุม incident ประเภทหนึ่ง (เช่น phishing) โดยมี trigger, decision points, owners และหลักฐานที่ต้องเก็บ แล้วเรียกใช้ runbook สำหรับงานย่อย เช่น revoke session ความรุนแรงของ incident ไม่ใช่ตัวแบ่ง playbook กับ runbook และการทำให้เป็นอัตโนมัติใน SOAR ก็ไม่ได้เปลี่ยนชนิดของเอกสาร",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Playbook ใช้กับ incident ระดับวิกฤติเท่านั้น ส่วน runbook ใช้กับ incident ทั่วไปที่ SOC L1 ปิดเองได้ภายในกะ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Playbook คือ runbook ที่ถูกแปลงเป็น workflow อัตโนมัติใน SOAR แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Playbook กำหนดการตัดสินใจและเจ้าของงานของ incident ประเภทหนึ่ง ส่วน runbook คือขั้นตอนเทคนิคของงานเดียว",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Playbook เขียนสำหรับผู้บริหาร ส่วน runbook เขียนสำหรับ legal และ HR",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใด **ไม่ใช่** องค์ประกอบที่ playbook ที่ดีจำเป็นต้องมี",
+   "explanation_md": "Answer: C. Playbook ที่ดีต้องมี trigger, decision points, owners, หลักฐานที่ต้องเก็บ และเกณฑ์ escalate/exit รายชื่อ malware ทุกรุ่นเปลี่ยนเร็วและไม่ช่วยการตัดสินใจ ควรอยู่ใน threat intel หรือ detection rule ไม่ใช่ใน playbook ส่วนการเก็บหลักฐานก่อน containment เป็นสิ่งจำเป็นเพราะ containment บางอย่างทำลายหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Trigger ที่ระบุว่า alert หรือรายงานใดทำให้เริ่มใช้ playbook นี้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Decision points พร้อมเกณฑ์ในการตัดสินใจ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ชื่อรุ่นและเวอร์ชันของ malware ทุกตัวที่อาจเกี่ยวข้อง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "หลักฐานที่ต้องเก็บก่อนทำ containment",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "CISA Federal Government Cybersecurity Incident and Vulnerability Response Playbooks (2021) ใช้รูปแบบใดเป็นหลักเพื่อให้ทีมทำตามได้ภายใต้ความกดดัน",
+   "explanation_md": "Answer: D. Playbook ของ CISA จัดลำดับตามระยะ เช่น preparation, detection and analysis, containment, eradication and recovery และ post-incident activities และใช้ checklist กับ decision tree ช่วยตัดสินใจ เอกสารนี้ไม่ใช่ชุดคำสั่งเทคนิคแบบ runbook และไม่ใช่ฐานข้อมูล IOC",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ชุดคำสั่ง PowerShell สำหรับ isolate เครื่องแต่ละรุ่น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "รายการ IOC ของกลุ่ม APT แยกตามประเทศ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตารางค่าปรับตามกฎหมายของแต่ละรัฐ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "แบ่งตามระยะของ incident response พร้อม checklist และ decision tree",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม SOC ของบริษัท สยามโลจิสติกส์ จำกัด ใช้ phishing playbook ซึ่งมี decision point \"ผู้ใช้ส่งรหัสผ่านหรือไม่\" ขณะนี้ proxy log แสดงว่าเครื่องของผู้ใช้ส่ง HTTP POST ไปยัง `login.example-portal.example` (โดเมน phishing) ไม่กี่วินาทีหลังคลิก และผู้ใช้ทำงานผ่าน proxy ขององค์กรตลอดเวลา ขั้นต่อไปตาม playbook ที่ถูกต้องคืออะไร",
+   "explanation_md": "Answer: B. POST ไปยังโดเมน phishing จากผู้ใช้ที่ผ่าน proxy ตลอดเวลาเป็นหลักฐานที่ตอบ decision point ได้แล้ว จึงต้องเข้า branch การจัดการ credential ที่อาจรั่ว การรอคำยืนยันจากผู้ใช้ทำให้ attacker มีเวลาใช้รหัสผ่าน และผู้ใช้ก็มักจำไม่ได้หรือไม่กล้ายอมรับ ส่วนการ reimage ไม่ตอบปัญหา credential และไม่มีหลักฐานว่ามี malware",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รอให้ผู้ใช้ยืนยันทางโทรศัพท์ก่อนว่ากรอกรหัสผ่านจริงหรือไม่ แล้วจึงตัดสินใจ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Reset password, revoke sessions แล้วตรวจ sign-in log, MFA method และ inbox rule",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ปิดเคสเป็น true positive ที่ควบคุมได้แล้ว เพราะ email gateway ลบอีเมลออกจาก mailbox แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reimage เครื่องของผู้ใช้ทันทีเพราะเชื่อได้ว่ามี malware",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks",
+    "phishing-analysis"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR พบว่า storage bucket บน cloud ที่เก็บเอกสารลูกค้าถูกตั้งเป็น public มาไม่ทราบระยะเวลา องค์กรยังไม่มี playbook สำหรับเหตุประเภทนี้ แต่มี IR plan ที่กำหนดกระบวนการทั่วไป บทบาท และ escalation path ไว้แล้ว ทีมควรทำอย่างไร",
+   "explanation_md": "Answer: D. IR plan มีไว้สำหรับกรณีที่ไม่มี playbook เฉพาะ จึงใช้กระบวนการ บทบาท และ escalation ทั่วไปได้ทันที และบันทึกการตัดสินใจไว้เป็นวัตถุดิบของ playbook ใหม่ การบังคับใช้ malware playbook ทำให้ทีมทำขั้นตอนที่ไม่เกี่ยว (เช่น isolate host) และอาจข้ามคำถามสำคัญอย่างใครเข้าถึงข้อมูลไปแล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "จัดเป็นเหตุการณ์ด้าน IT operations ทั่วไปเพราะไม่มี playbook รองรับ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ใช้ malware playbook ทุกขั้นตอนตามลำดับ เพราะเป็น playbook ที่ใกล้เคียงที่สุดที่องค์กรมีอยู่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "หยุดรอจนกว่าทีมจะเขียนและอนุมัติ playbook สำหรับ cloud storage เสร็จก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ดำเนินการตามกระบวนการทั่วไปใน IR plan บันทึกการตัดสินใจ แล้วนำไปเขียน playbook หลังปิดเคส",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อความด้านล่างคือร่าง playbook ที่ทีมส่งมาให้ตรวจ ข้อบกพร่องที่ร้ายแรงที่สุดคืออะไร\n\n```text\nPlaybook: Malware on endpoint\nTrigger : EDR alert severity >= High\nStep 1  : SOC L1 validates alert (check hash reputation)\nStep 2  : If malicious -> IT Desktop reimages host\nStep 3  : SOC L1 closes ticket with note \"reimaged\"\nOwner   : SOC Manager\n```",
+   "explanation_md": "Answer: D. Playbook นี้ไปจาก \"ยืนยันว่าเป็นอันตราย\" สู่ \"reimage\" ทันที ไม่มีขั้นเก็บ memory/triage image และไม่มี decision point ว่ามีเครื่องอื่นหรือบัญชีอื่นเกี่ยวข้องหรือไม่ หลักฐานจึงถูกทำลายและ incident อาจกลับมาอีก การตรวจ hash reputation เป็นขั้น validate ที่สมเหตุสมผลสำหรับ L1 จึงไม่ใช่ข้อบกพร่องหลัก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Owner เป็น SOC Manager ซึ่งควรเป็น CISO",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ใช้ hash reputation ซึ่งเป็นแหล่งข้อมูลภายนอกแทนการวิเคราะห์ malware เองในห้องแล็บ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Trigger ใช้เกณฑ์ severity High ซึ่งควรเป็น Critical เท่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reimage โดยไม่เก็บหลักฐานหรือ scoping ก่อน จึงตอบไม่ได้ว่าเข้ามาทางไหนและลามไปไหน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Playbook \"impossible travel\" มี decision point ระหว่างสองสมมติฐาน: H1 ผู้ใช้ login ผ่าน corporate VPN ที่ออก internet จากต่างประเทศ และ H2 attacker ใช้รหัสผ่านที่ขโมยมา Sign-in log แสดงการ login สำเร็จจากกรุงเทพฯ และจาก IP `198.51.100.24` ห่างกัน 20 นาที หลักฐานใดช่วยแยก H1 กับ H2 ได้ดีที่สุด",
+   "explanation_md": "Answer: A. หลักฐานที่ diagnostic คือหลักฐานที่เข้ากับสมมติฐานหนึ่งแต่ขัดกับอีกข้อ ถ้า IP นั้นเป็น egress ของ VPN องค์กร H1 อธิบายได้ทันที ถ้าไม่ใช่ H2 ก็มีน้ำหนักขึ้น จำนวนครั้งที่ login เข้ากับทั้งสองสมมติฐาน ส่วนตำแหน่งงานบอกผลกระทบ แต่ไม่บอกว่าใครเป็นคน login",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตรวจว่า `198.51.100.24` อยู่ในช่วง egress IP ของ VPN ขององค์กรหรือไม่",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "จำนวนครั้งที่ผู้ใช้คนนี้ login สำเร็จในวันนั้นทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "อายุของรหัสผ่านและวันที่ผู้ใช้เปลี่ยนรหัสผ่านครั้งล่าสุดก่อนเกิดเหตุการณ์นี้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ตำแหน่งงานของผู้ใช้และสิทธิ์ที่ผู้ใช้มีในระบบการเงิน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks",
+    "m365-entra-ir"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Playbook ข้อหนึ่งเขียนว่า \"ค้น Event ID 4688 ของ `invoice_viewer.exe` บนเครื่อง ถ้าไม่พบให้ปิดเป็น false positive\" เครื่องที่เกิดเหตุไม่ได้ติดตั้ง EDR และ GPO ไม่ได้เปิด Audit Process Creation analyst ค้นแล้วไม่พบ 4688 ข้อสรุปใดถูกต้องที่สุด",
+   "explanation_md": "Answer: B. การไม่พบ 4688 มีความหมายก็ต่อเมื่อเปิด process creation auditing ไว้ ในกรณีนี้แหล่งนั้นไม่ครอบคลุม สมมติฐาน \"ไฟล์ถูกรัน\" จึงยังไม่ถูกหักล้าง และต้องทดสอบด้วย artifact อื่น การสรุปว่าไม่ได้รันคือการตีความ absence of evidence ผิด ส่วนการสรุปว่ารันแล้วก็ไม่มีหลักฐานรองรับเช่นกัน playbook นี้จึงควรเพิ่มเงื่อนไขตรวจ coverage ก่อนตัดสิน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไฟล์ถูกรันแน่นอน เพราะ attacker ลบ 4688 ออกไปแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ยังสรุปไม่ได้ว่าไม่ถูกรัน ต้องหาหลักฐานจาก Prefetch หรือ Amcache",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ไฟล์ไม่ถูกรันแน่นอน ปิดเป็น false positive ตาม playbook ได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไฟล์ถูกรันแน่นอน เพราะเครื่องไม่มี EDR คอยตรวจจับและป้องกันการรันไฟล์อันตรายไว้เลย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks",
+    "evidence-pivoting",
+    "execution-artifacts"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Account compromise playbook กำหนดว่า \"disable บัญชีที่ถูกเจาะทันที\" ระหว่างสืบสวน ทีมพบว่า attacker ใช้บัญชี domain admin อย่างน้อยสามบัญชีและมี web shell บน server สองเครื่อง ยังไม่ทราบขอบเขตทั้งหมด ไม่พบการเข้ารหัสหรือการส่งข้อมูลออกที่กำลังเกิดขึ้น IR plan ให้อำนาจ incident commander (IC) อนุมัติการเบี่ยงจาก playbook ได้ ทางเลือกใดดีที่สุด",
+   "explanation_md": "Answer: A. เมื่อ attacker มีหลายบัญชีและหลายช่องทาง การปิดทีละบัญชีจะเตือน attacker ให้เปลี่ยนวิธี ขณะที่ยังเหลือช่องทางอื่นอยู่ และเนื่องจากผลกระทบไม่ได้กำลังขยาย การ scoping ก่อนแล้ว contain พร้อมกันจึงคุ้มกว่า playbook ไม่ใช่กฎตายตัว IC มีอำนาจเบี่ยงได้แต่ต้องบันทึกเหตุผล ส่วนการรอจนหา initial access ได้ครบ ทั้งที่รู้แล้วว่ามี web shell ก็ทำให้ความเสี่ยงค้างนานเกินจำเป็น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "IC อนุมัติเลื่อน disable ไว้ก่อนพร้อมบันทึกเหตุผล เร่ง scoping แล้ว contain ทุกบัญชีและ web shell พร้อมกัน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ไม่ทำอะไรกับบัญชีเลยจนกว่าจะหา initial access ได้ครบถ้วน แม้ต้องใช้เวลาหลายสัปดาห์และ attacker ยังมี web shell อยู่ก็ตาม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Disable บัญชีแรกที่พบทันทีตาม playbook แล้วไล่ disable บัญชีอื่นทีละบัญชีเมื่อเจอ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reset รหัสผ่าน domain admin ทุกบัญชีทันทีโดยไม่ต้องแจ้ง IC",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks",
+    "containment-strategies",
+    "incident-scoping"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Phishing playbook ปิดเคสหนึ่งด้วยข้อสรุป \"ไม่มีการส่งรหัสผ่าน\" เพราะ proxy log มีเพียง GET ไปยังโดเมน phishing ไม่มี POST ภายหลังพบว่าผู้ใช้คลิกลิงก์จากโน้ตบุ๊กที่บ้าน และ VPN ขององค์กรใช้ split tunnel ซึ่งส่ง traffic internet ทั่วไปออกตรงโดยไม่ผ่าน proxy การกระทำใดเหมาะสมที่สุดในตอนนี้",
+   "explanation_md": "Answer: A. การส่ง traffic ออกตรงทำให้ proxy log ไม่ครอบคลุม GET ที่เห็นอาจมาจากการคลิกครั้งอื่น การไม่พบ POST จึงหักล้างสมมติฐานไม่ได้ ต้องทดสอบด้วยแหล่งที่ครอบคลุมจริง คือ sign-in log ของ IdP ซึ่งบันทึกทุกการ login ไม่ว่าเครือข่ายใด split tunnel เพียงอธิบายว่าทำไม proxy ไม่เห็น ไม่ได้พิสูจน์ว่ามีการส่งรหัสผ่าน และการดึง proxy log เพิ่มก็ยังเป็นแหล่งที่มองไม่เห็นอยู่ดี",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เปิดเคสใหม่ แล้วตรวจ sign-in log ของ IdP ว่ามีการ login สำเร็จจาก IP ที่ไม่รู้จักหลังเวลาคลิกหรือไม่",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "เปลี่ยนข้อสรุปเป็น \"ส่งรหัสผ่านแล้ว\" ทันที เพราะ split tunnel พิสูจน์ได้ว่ามีการส่ง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "คงข้อสรุปเดิมไว้ เพราะ proxy log ไม่พบ POST ไปยังโดเมนนั้นเลยตลอดทั้งวัน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ขอ proxy log ย้อนหลังเพิ่มอีก 30 วันเพื่อหา POST ที่อาจตกหล่น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน ransomware incident ที่ผ่านมา playbook สั่งให้ \"ติดต่อเจ้าของระบบ ERP เพื่อขออนุมัติตัดเครือข่าย\" แต่ playbook ไม่ได้ระบุชื่อหรือตำแหน่งผู้อนุมัติ ทีมจึงเสียเวลาไปหลายชั่วโมงในการหาคนอนุมัติ ระหว่างนั้นการเข้ารหัสลามไปอีกสองสาขา ในการประชุม lessons learned การแก้ไขใดตรงจุดที่สุด",
+   "explanation_md": "Answer: B. ต้นเหตุคือไม่มีการกำหนดว่าใครเป็นผู้อนุมัติ (Accountable) และไม่มีการมอบอำนาจล่วงหน้า การแก้ที่ตรงจุดจึงเป็นการระบุตำแหน่ง ผู้สำรอง และเกณฑ์ที่ทำได้ทันที แล้วพิสูจน์ด้วยการซ้อม SOAR ส่งข้อความได้เร็วขึ้น แต่ถ้ายังไม่รู้ว่าใครมีอำนาจ ก็ยังติดอยู่ที่ปัญหาเดิม ส่วนการตำหนิคนไม่แก้ช่องโหว่ของกระบวนการ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพิ่มประโยค \"ให้ดำเนินการอย่างรวดเร็ว\" ไว้ในขั้นตอนนั้นของ playbook",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "กำหนดตำแหน่งผู้อนุมัติ ผู้สำรอง และอำนาจล่วงหน้าใน playbook แล้วทดสอบด้วย tabletop",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ตำหนิ analyst ที่ไม่ตัดเครือข่ายเองโดยไม่ต้องรออนุมัติ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "จัดซื้อ SOAR เพื่อส่งข้อความแจ้งเตือนหาผู้บริหารทุกคนพร้อมกันโดยอัตโนมัติเมื่อเกิด incident ระดับสูง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-plan-playbooks",
+    "lessons-learned"
+   ],
+   "primary_concept": "ir-plan-playbooks",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตาม NIST SP 800-61 Rev. 2 รูปแบบทีม (team model) ใดที่ให้คำแนะนำและประสานงานแก่ทีม IR อื่น ๆ โดยไม่มีอำนาจสั่งการเหนือทีมเหล่านั้น",
+   "explanation_md": "Answer: C. Coordinating team ให้คำแนะนำและประสานงานโดยไม่มีอำนาจเหนือทีมอื่น เช่น CSIRT ระดับกลุ่มบริษัทหรือระดับประเทศ Distributed team คือหลายทีมที่แต่ละทีมรับผิดชอบส่วนของตน (เช่น ตามสาขา) และลงมือเองในพื้นที่นั้น ส่วน fully outsourced เป็นรูปแบบกำลังคน ไม่ใช่รูปแบบโครงสร้างทีม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Central team",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Fully outsourced team",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Coordinating team",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Distributed team",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่าง incident ขนาดใหญ่ หน้าที่หลักของ scribe คืออะไร",
+   "explanation_md": "Answer: A. Scribe บันทึกว่าใครพบอะไร ใครตัดสินอะไร เมื่อไร และเพราะอะไร บันทึกนี้ใช้ทำรายงาน ส่งต่องานข้ามกะ และเป็นหลักฐานทางกฎหมาย การเก็บ image และ chain of custody เป็นงานของ forensic analyst ส่วนการสื่อสารภายนอกเป็นงานของ communications lead",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "บันทึก timeline ของการค้นพบ การตัดสินใจพร้อมเหตุผล และงานที่มอบหมาย",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ตัดสินใจว่าจะ contain ระบบใดก่อนหลังเมื่อ IC ไม่อยู่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ disk image และกรอกแบบฟอร์ม chain of custody ของหลักฐานทุกชิ้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เขียนแถลงการณ์ต่อสื่อและลูกค้าตามที่ legal อนุมัติ และตอบคำถามจากนักข่าว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน RACI matrix ของ IR plan งานแต่ละงานควรมีผู้ที่เป็น Accountable กี่คน",
+   "explanation_md": "Answer: A. Accountable คือผู้รับผิดชอบสุดท้ายและเป็นผู้อนุมัติ ถ้ามีสองคน ตอนเกิดเหตุมักรอกันเองหรือสั่งขัดกัน เรื่องผู้สำรองจัดการด้วย escalation path ที่ระบุผู้สำรองไว้ ไม่ใช่การมี Accountable สองคนพร้อมกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "หนึ่งคนพอดี",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "อย่างน้อยสองคน เพื่อให้มีผู้สำรองเมื่อคนหนึ่งติดต่อไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เท่ากับจำนวนทีมที่ Responsible",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่จำเป็นต้องมี ถ้ามี Responsible แล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หน้าที่หลักของ Incident Commander (IC) คืออะไร",
+   "explanation_md": "Answer: B. IC เป็นเจ้าของ incident และต้องมองภาพรวม ถ้าลงไปวิเคราะห์เองจะไม่มีใครประสานงาน IC ไม่จำเป็นต้องเป็น CEO อำนาจของ IC มาจากการมอบหมายใน IR plan ส่วนการตัดสินใจระดับธุรกิจบางเรื่องจะยกระดับไปผู้บริหารตาม escalation path",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นตัวแทนบริษัทประกันที่ควบคุมค่าใช้จ่ายของ incident",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ตั้งเป้าหมาย ตัดสินใจ มอบหมายงาน และคุมจังหวะการสื่อสาร โดยไม่ลงมือวิเคราะห์เอง",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นนักวิเคราะห์ที่เก่งที่สุดในทีม จึงรับงาน forensic ที่ยากที่สุดไว้เอง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นผู้บริหารสูงสุดขององค์กรที่ต้องลงนามอนุมัติทุกการตัดสินใจระหว่าง incident ด้วยตนเอง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Ransomware incident ระดับ Sev-1 ผ่านไปสองชั่วโมง SOC manager ซึ่งได้รับมอบหมายเป็น IC กำลังวิเคราะห์ memory dump ของ file server ด้วยตัวเอง ขณะที่ทีม network ถามซ้ำ ๆ ว่าจะตัด VPN หรือไม่ และผู้บริหารยังไม่ได้รับ update เลย การกระทำใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. อาการที่เห็นคือไม่มีใครทำหน้าที่สั่งการ คำถามค้างและผู้บริหารไม่รู้สถานการณ์ เพราะ IC ไปทำงานเทคนิค การแก้คือแยกบทบาท ให้ analyst รับงาน memory และให้ IC ตัดสินใจกับสื่อสาร การให้ IC วิเคราะห์ต่อดูมีเหตุผลแต่ทำให้ทุกการตัดสินใจรอคนคนเดียว ส่วนการให้ network ตัดสินเองก็ข้ามอำนาจที่กำหนดไว้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ส่งงานวิเคราะห์ memory ให้ analyst คนอื่น แล้ว IC กลับมาตัดสินเรื่อง VPN และกำหนดรอบ update",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ให้ IC วิเคราะห์ memory ต่อจนเสร็จ เพราะผลวิเคราะห์จะช่วยให้ตัดสินเรื่อง VPN ได้แม่นยำขึ้นมาก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รอให้ผู้บริหารโทรมาถามก่อนแล้วค่อยส่ง update",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ให้ทีม network ตัดสินใจเรื่อง VPN เองตามความเห็นของทีม",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "คืนวันศุกร์ บริษัทพบ ransomware ลามไปหลายร้อย server ทีม IR ภายในมีสองคน IR plan ระบุว่ามี IR retainer กับบริษัทภายนอก และให้ legal counsel เป็นผู้เรียกใช้ retainer ผ่าน hotline การกระทำใดเหมาะสมที่สุดเกี่ยวกับ retainer",
+   "explanation_md": "Answer: C. ขนาดของเหตุเกินกำลังทีมภายในชัดเจน และ retainer ถูกตกลงไว้ล่วงหน้าก็เพื่อใช้ทันทีโดยไม่ต้องขออนุมัติงบใหม่ การเรียกผ่าน legal ตามแผนยังรักษาเงื่อนไขทางกฎหมายที่ตกลงกันไว้ การรอถึงวันจันทร์ทำให้หลักฐาน volatile หายและเหตุลามต่อ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รอให้คณะกรรมการบริษัทประชุมอนุมัติงบประมาณก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ให้ทีมภายในพยายามจัดการเองให้เต็มที่ก่อนจนถึงเช้าวันจันทร์ ถ้าไม่ไหวจึงค่อยเรียก retainer",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ให้ legal counsel เรียกใช้ retainer ทันทีตามแผน พร้อมสรุปขอบเขตและเตรียมสิทธิ์เข้าถึง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "โทรหาเพื่อนที่รู้จักในบริษัท IR อีกแห่งแทน เพราะได้คนเร็วกว่า",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตี 2 บัญชี `adm-somchai` ของผู้ดูแลระบบ IT เข้าถึง file share ฝ่ายบุคคลจำนวนมาก มีสองสมมติฐาน H1 credential ของบัญชีถูกขโมย และ H2 เจ้าของบัญชีทำเอง (insider) escalation path ปกติต้องรายงานผ่านหัวหน้า IT ซึ่งเป็นผู้บังคับบัญชาของเจ้าของบัญชี การกระทำใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. เมื่อมีสมมติฐาน insider ต้องไม่เตือนผู้ต้องสงสัยและไม่ส่งเรื่องผ่านสายที่อาจรั่ว จึงต้องดึง HR และ legal เข้ามา ส่วนเครื่องต้นทางของ logon เป็นหลักฐานที่แยกสมมติฐานได้ ถ้ามาจากเครื่องที่ไม่รู้จัก H1 มีน้ำหนักขึ้น การถามเจ้าของบัญชีตรง ๆ อาจทำให้หลักฐานถูกทำลาย และการสรุป H2 จากสิทธิ์ของบัญชีก็ไม่ได้ทดสอบอะไรเลย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "สรุปว่าเป็น H2 เพราะผู้ดูแลระบบมีสิทธิ์และรู้ว่าข้อมูลอยู่ที่ไหน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "จำกัดข้อมูลแบบ need-to-know ดึง HR กับ legal และเทียบเครื่องต้นทางของ logon",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "โทรถามเจ้าของบัญชีตรง ๆ ว่าเข้าใช้ file share ตอนตี 2 หรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Escalate ผ่านหัวหน้า IT ตามปกติ เพราะ escalation path กำหนดไว้แล้วและทุกคนต้องทำตามขั้นตอนเดียวกัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Alert ระดับ High ค้างอยู่ 6 ชั่วโมงก่อนมีคนลงมือ ข้อเท็จจริงที่พบคือ SOC L1 acknowledge เวลา 02:10 และโทรหา on-call ตาม contact list สามครั้งแต่ไม่มีคนรับ contact list ไม่มีผู้สำรอง และหมายเลขนั้นเป็นของพนักงานที่ย้ายไปแผนกอื่นแล้ว สมมติฐานใดได้รับการสนับสนุนจากข้อเท็จจริงมากที่สุดเกี่ยวกับสาเหตุของความล่าช้า",
+   "explanation_md": "Answer: D. ข้อเท็จจริงชี้ตรงไปที่ contact list คือหมายเลขผิดคนและไม่มีผู้สำรอง ส่วน SOC L1 ทำตามขั้นตอนแล้ว (acknowledge และโทรตามรายชื่อ) สมมติฐานเรื่อง SIEM ล่าช้าหรือ alert ถูกลบขัดกับข้อเท็จจริงที่ว่า L1 เห็นและ acknowledge alert ตั้งแต่ 02:10",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Attacker ลบ alert ทิ้งจาก SIEM จึงไม่มีใครเห็น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "SIEM ส่ง alert ล่าช้าหลายชั่วโมงจากปัญหา ingestion",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "SOC L1 ละเลยหน้าที่ เพราะไม่ได้ลงมือ contain เอง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Escalation path ล้าสมัยและไม่มีผู้สำรอง จึงไม่มีผู้รับเรื่อง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "คุณเพิ่งได้รับมอบหมายเป็น IC ของ incident ระดับ Sev-1 ข้อใดเป็นลำดับงานที่เหมาะสมที่สุดใน 30 นาทีแรก",
+   "explanation_md": "Answer: C. สิ่งแรกที่ IC ต้องมีคือช่องทางที่ทีมใช้สื่อสารได้อย่างปลอดภัย จากนั้นแยกบทบาทเพื่อให้งานวิเคราะห์และการบันทึกเดินได้ แล้วจึงกำหนดเป้าหมายและจังหวะ update การลงมือ triage เองทำให้ไม่มีใครสั่งการ ส่วนการสื่อสารภายนอกก่อนรู้ข้อเท็จจริงเสี่ยงต่อการให้ข้อมูลผิด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ประชุมทุกคนในองค์กรเพื่ออธิบายสถานการณ์ → รอให้คนอาสารับงาน → กำหนดเป้าหมาย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ร่างแถลงการณ์ต่อสื่อ → แจ้งลูกค้า → เปิดช่องทางสั่งการเพื่อประสานงาน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เปิดช่องทางสั่งการที่ปลอดภัย → มอบหมาย technical lead และ scribe → กำหนดเป้าหมายแรกและเวลา update ครั้งถัดไป",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ลงมือ triage เครื่องแรกด้วยตัวเองให้เข้าใจปัญหาก่อน → มอบหมายบทบาทเมื่อเข้าใจปัญหาแล้ว → แจ้งผู้บริหารเมื่อมีข้อสรุป",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "กลุ่มบริษัทใช้โมเดล distributed CSIRT คือบริษัทลูก A และ B มีทีม IR ของตัวเอง ทั้งสองบริษัทพบ C2 beacon ไปยัง `203.0.113.77` จาก attacker กลุ่มเดียวกัน ทีม A บล็อก IP นั้นทันที ส่วนทีม B ตั้งใจเฝ้าดูต่อเพื่อหาเครื่องที่ติดเพิ่มก่อน contain พร้อมกัน ทั้งสองบริษัทใช้ AD forest เดียวกัน การกระทำใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: D. เมื่อ attacker เดียวกันอยู่ใน AD forest เดียวกัน การกระทำของทีมหนึ่งจะเตือน attacker ในอีกบริษัทด้วย จึงต้องมีผู้ตัดสินคนเดียวที่จัดจังหวะ containment ให้สอดคล้องกัน การปล่อยให้ต่างคนต่างทำเป็นจุดอ่อนที่รู้กันของโมเดล distributed ส่วนการบังคับให้ทุกทีมบล็อกทันทีหรือถอนการบล็อกฝ่ายเดียวก็ยังเป็นการตัดสินแยกกันโดยไม่มีภาพรวม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ให้ทีม B บล็อก IP ทันทีเหมือนทีม A เพราะการบล็อกเร็วที่สุดปลอดภัยกว่าเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ให้ทีม A ยกเลิกการบล็อกทันทีเพื่อให้ทีม B เฝ้าดูต่อ โดยไม่ต้องหารือร่วมกัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปล่อยให้แต่ละทีมทำตามแผนของตัวเอง เพราะโมเดล distributed ให้อิสระแก่ทุกทีมในการตัดสินใจภายในบริษัทของตน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ตั้ง IC คนเดียวสำหรับ incident นี้ที่มีอำนาจครอบคลุมทั้งสองบริษัท แล้วกำหนดแผนและเวลา containment ร่วมกัน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "csirt-roles",
+    "containment-strategies"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "MSSP ที่ดูแล SOC 24/7 ปิด alert \"Mimikatz-like LSASS access\" บน `SRV-PAY-01` เป็น false positive พร้อมหมายเหตุ \"เครื่อง test ตาม hostname\" สองสัปดาห์ต่อมาพบว่าเครื่องนี้คือ payment server จริงที่ถูกเจาะ สัญญากับ MSSP ไม่ได้ให้ asset inventory และไม่ได้ระบุว่าใครยืนยัน criticality ของเครื่องก่อนปิด alert สมมติฐานใดอธิบายต้นเหตุเชิงกระบวนการได้ดีที่สุด",
+   "explanation_md": "Answer: D. หมายเหตุการปิดเคสแสดงว่า MSSP เข้าใจ alert แต่ตัดสินจากบริบทของเครื่องที่ผิด และสัญญาก็ไม่ได้ให้ inventory หรือผู้ยืนยัน ข้อเท็จจริงจึงชี้ไปที่ช่องว่างใน RACI ระหว่างสององค์กร สมมติฐานเรื่องความรู้ของ analyst ไม่สอดคล้องกับหมายเหตุ ส่วนเรื่อง attacker เปลี่ยนชื่อเครื่องก็ไม่มีหลักฐานรองรับ เพราะ hostname `SRV-PAY-01` เป็นชื่อเดิมของ payment server เอง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Attacker ตั้งชื่อเครื่องใหม่ให้ดูเหมือนเครื่อง test เพื่อหลบการตรวจจับ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Detection rule สร้าง false positive มากเกินไปจนใช้งานไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Analyst ของ MSSP ขาดความรู้เรื่อง LSASS จึงไม่รู้ว่า alert นี้อันตราย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "RACI ระหว่างองค์กรกับ MSSP ไม่ได้กำหนดผู้ยืนยัน asset context ทำให้ MSSP เดาจากชื่อเครื่อง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "csirt-roles",
+    "alert-triage"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่าง incident ทีมรอเกือบสามชั่วโมงก่อนจะ isolate ฐานข้อมูลที่ถูกเจาะ ตัวอย่างจาก RACI ใน IR plan เป็นดังนี้ ข้อบกพร่องใดอธิบายความล่าช้าได้ดีที่สุด\n\n```text\nActivity                       | R            | A                     | C        | I\n-------------------------------+--------------+-----------------------+----------+------\nIsolate production DB server   | DBA team     | CIO; IT Ops Manager   | -        | CEO\nCollect memory from DB server  | Forensics    | Technical lead        | Legal    | IC\n```",
+   "explanation_md": "Answer: B. เมื่อ A มีสองคน แต่ละคนอาจรอให้อีกคนตัดสิน และเมื่อไม่มีเจ้าของธุรกิจใน C ก็ไม่มีใครบอกได้ว่าการ isolate กระทบธุรกิจแค่ไหน จึงเกิดการรอและถามวนไปมา ส่วนงานเก็บ memory ในแถวที่สองกำหนดบทบาทถูกต้องแล้ว และการให้ทีมนอก CSIRT อย่าง DBA เป็น Responsible ก็เป็นเรื่องปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "CEO ไม่ควรอยู่ในช่อง Informed เพราะทำให้ข้อมูล incident รั่วไหลออกนอกทีม IR และถึงคนที่ไม่จำเป็นต้องรู้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "งาน isolate มี Accountable สองคน และไม่มีเจ้าของธุรกิจอยู่ในช่อง Consulted",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "งานเก็บ memory ควรให้ legal เป็น Accountable แทน technical lead",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DBA team ไม่ควรเป็น Responsible เพราะ DBA ไม่ใช่สมาชิกของ CSIRT",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "csirt-roles"
+   ],
+   "primary_concept": "csirt-roles",
+   "difficulty": 3,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เหตุผลหลักที่ forensic readiness กำหนดให้ทุกระบบ sync เวลาด้วย NTP และบันทึกหรือแปลงเวลาเป็น UTC คืออะไร",
+   "explanation_md": "Answer: C. การสืบสวนต้องรวมเหตุการณ์จาก firewall, DC, endpoint และ cloud ไว้ใน timeline เดียว ถ้านาฬิกาคลาดหรือ time zone ไม่ตรงกัน ลำดับเหตุการณ์ก็กลับกันได้ NTP และ UTC ไม่ได้ป้องกันการลบ log ซึ่งต้องแก้ด้วยการส่ง log ไปเก็บที่ศูนย์กลาง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพื่อให้ log มีขนาดเล็กลงและเก็บได้นานขึ้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เพื่อให้ SIEM ตรวจจับ malware ได้เร็วขึ้นโดยอัตโนมัติ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เพื่อให้เรียงเหตุการณ์จากหลายแหล่งเป็น timeline เดียวได้ถูกลำดับ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เพื่อป้องกันไม่ให้ attacker แก้ไขหรือลบ log บนเครื่องที่ถูกเจาะได้ในภายหลัง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทำไม IR plan จึงควรกำหนดช่องทางสื่อสารแบบ out-of-band ไว้ล่วงหน้า",
+   "explanation_md": "Answer: D. ถ้า attacker มีสิทธิ์ใน mailbox หรือ chat ขององค์กร การคุยเรื่องแผน containment ผ่านช่องทางนั้นเท่ากับบอกแผนให้ attacker รู้ และใน ransomware ระบบเหล่านี้อาจใช้งานไม่ได้เลย ช่องทาง out-of-band และสำเนา offline ของรายชื่อติดต่อจึงต้องเตรียมไว้ก่อน ประเด็นหลักคือความเป็นอิสระจากระบบที่อาจถูกเจาะ ไม่ใช่ความเร็วในการส่งไฟล์",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพราะกฎหมายกำหนดให้ใช้แอปพลิเคชันของรัฐในการสื่อสาร incident",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เพราะช่องทาง out-of-band ส่งไฟล์หลักฐานขนาดใหญ่ได้เร็วกว่าระบบอีเมลขององค์กรมาก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เพราะช่วยลดจำนวนผู้เข้าร่วมประชุมให้เหลือเฉพาะผู้บริหาร",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เพราะอีเมล chat หรือ AD ขององค์กรอาจถูก attacker อ่าน หรือล่มระหว่างเหตุ",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "forensic-readiness"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรเปิด Audit Process Creation แล้ว Event ID 4688 ปรากฏ แต่ไม่มี command line ของ process ต้องเปิด policy ใดเพิ่ม",
+   "explanation_md": "Answer: D. 4688 จะบันทึก field `Process Command Line` ก็ต่อเมื่อเปิด policy \"Include command line in process creation events\" (Administrative Templates > System > Audit Process Creation) ด้วย PowerShell Transcription บันทึกเฉพาะ session ของ PowerShell ไม่ได้เพิ่ม command line ให้ 4688 ส่วน Audit Logon เกี่ยวกับ 4624/4625",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Audit Object Access",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Turn on PowerShell Transcription",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Audit Logon Events",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Include command line in process creation events",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "windows-event-logs"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เมื่อเปิด PowerShell Script Block Logging แล้ว เนื้อหาของ script block จะถูกบันทึกเป็น Event ID ใด และอยู่ใน log ใด",
+   "explanation_md": "Answer: A. Script Block Logging บันทึก Event ID 4104 ไว้ใน log `Microsoft-Windows-PowerShell/Operational` ไม่ใช่ Security log 4688 คือ process creation ของ Security log ซึ่งเห็นแค่ว่า powershell.exe ถูกรันพร้อม argument แต่ไม่เห็นเนื้อหา script ที่ถูกถอดรหัสแล้ว ส่วน Sysmon Event ID 1 ก็เป็น process creation เช่นกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Event ID 4104 ใน Microsoft-Windows-PowerShell/Operational",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Event ID 1 ใน Microsoft-Windows-Sysmon/Operational",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Event ID 4104 ใน Security log",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Event ID 4688 ใน Security log",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "powershell-lolbins"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "DHCP log ยืนยันว่า `WS-ACC-07` ใช้ IP `10.10.5.23` ในช่วงเวลานั้น จาก log สองบรรทัดด้านล่าง ข้อสรุปใดถูกต้อง\n\n```text\nfw01  2026-03-14 09:15:02 +0700  ALLOW TCP 10.10.5.23:51544 -> 203.0.113.50:443\nWS-ACC-07  Security  4688  2026-03-14T02:14:58.412Z  NewProcessName=C:\\Users\\Public\\upd.exe\n```",
+   "explanation_md": "Answer: A. 09:15:02 +0700 เท่ากับ 02:15:02 UTC ซึ่งช้ากว่า 4688 ที่ 02:14:58Z อยู่ราว 4 วินาที ลำดับนี้เข้ากับการที่ process เพิ่งรันแล้วเชื่อมต่อออก แต่ยังไม่พิสูจน์ว่า process นี้เป็นผู้เปิด connection (ต้องดูข้อมูลอย่าง Sysmon Event ID 3) การเห็นว่าห่าง 7 ชั่วโมงเกิดจากไม่ได้แปลง time zone ส่วน time zone ที่ต่างกันนั้นแปลงเทียบกันได้ ถ้ารู้ offset ของแต่ละแหล่ง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "การเชื่อมต่อออกเกิดหลัง upd.exe เริ่มทำงานราว 4 วินาที ซึ่งเข้ากับสมมติฐานว่า upd.exe เป็นผู้เชื่อมต่อ",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "สองเหตุการณ์ห่างกันประมาณ 7 ชั่วโมง จึงไม่น่าจะเกี่ยวข้องกัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Log สองแหล่งนี้ใช้ time zone ต่างกัน จึงนำมาเทียบลำดับกันไม่ได้เลยไม่ว่ากรณีใด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การเชื่อมต่อออกเกิดก่อน upd.exe จะเริ่มทำงาน แปลว่าไฟล์ถูกดาวน์โหลดเข้ามาผ่านการเชื่อมต่อนี้ก่อนแล้วจึงถูกรันในภายหลัง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "super-timeline"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมตั้งสมมติฐานว่า attacker เข้ามาผ่าน VPN ด้วยรหัสผ่านที่ขโมยมา VPN appliance เก็บ log ไว้ 30 วัน แต่กิจกรรมผิดปกติครั้งแรกที่พบบน server เกิดเมื่อ 45 วันก่อน ค้น VPN log แล้วไม่พบอะไรผิดปกติ ข้อสรุปใดถูกต้องที่สุด",
+   "explanation_md": "Answer: C. Log ที่เก็บ 30 วันไม่มีข้อมูลของ 45 วันก่อน การไม่พบอะไรจึงไม่ได้หักล้างสมมติฐาน ต้องใช้แหล่งที่ยังครอบคลุมช่วงนั้น การเพิ่ม retention ตอนนี้ช่วยได้เฉพาะเหตุในอนาคต ไม่ได้ดึงข้อมูลที่หายไปแล้วกลับมา ส่วนการสรุปว่ามีคนลบ log ก็ไม่มีหลักฐาน เพราะ log หายไปตามรอบ retention ปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ให้เพิ่ม retention ของ VPN เป็น 90 วันแล้วค้นใหม่อีกครั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สมมติฐานถูกหักล้างแล้ว เพราะ VPN log ไม่มีอะไรผิดปกติเลย",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "VPN log ทดสอบไม่ได้เพราะไม่ครอบคลุมช่วงนั้น ต้องใช้แหล่งอื่น เช่น MFA log หรือ 4624 จากช่วง IP ของ VPN",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "สมมติฐานได้รับการยืนยันแล้ว เพราะ attacker ต้องลบ log VPN ไปเพื่อซ่อนร่องรอยการเข้าถึงของตัวเองในช่วงเวลานั้นทั้งหมด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "hypothesis-formulation"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Analyst hunt หา SHA-256 ของ loader ผ่าน EDR console แล้วได้ 0 hit และเขียนรายงานว่า \"ไม่พบ loader ในองค์กร\" รายงาน coverage ระบุว่ามีเครื่องติดตั้งและรายงานผล EDR ราว 70% และ server ใน segment legacy ทั้งหมดไม่มี EDR ข้อความใดถูกต้องที่สุดสำหรับรายงาน",
+   "explanation_md": "Answer: D. ผลที่ว่างใช้ได้เฉพาะในพื้นที่ที่เครื่องมือมองเห็น รายงานจึงต้องระบุขอบเขตความครอบคลุมและส่วนที่ยังไม่ได้ตรวจ แล้วหาวิธีอื่นสำหรับ segment legacy การสรุปว่าพบใน legacy แน่นอนเป็นการเดาโดยไม่มีหลักฐาน ส่วนผลใน 70% ที่ตรวจแล้วก็ยังมีคุณค่า ไม่ต้องทิ้ง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผล hunt ใช้ไม่ได้ทั้งหมด จนกว่าจะติดตั้ง EDR ครบทุกเครื่องในองค์กร",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "พบ loader แน่นอนใน segment legacy เพราะ attacker มักเลือกเครื่องที่ไม่มี EDR เป็นที่ซ่อนตัวระยะยาวเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ไม่พบ loader ในองค์กร เพราะ EDR ครอบคลุมเครื่องส่วนใหญ่แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่พบ loader ในเครื่องที่มี EDR ส่วนเครื่องที่ไม่มี EDR รวมถึง segment legacy ยังไม่ได้ตรวจ",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "hunting-techniques"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR พบหลักฐานว่า attacker ได้สิทธิ์ Global Administrator ใน Microsoft 365 tenant ขององค์กร และมี mailbox audit แสดงว่ามีการอ่านอีเมลของ CISO ทีมกำลังจะสร้างช่อง Teams ใหม่ชื่อ \"IR-war-room\" เพื่อประสานงาน การกระทำใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. Global Administrator ควบคุม tenant ได้ทั้งหมด รวมถึงอ่านหรือเพิ่มตัวเองเข้าช่อง private และ mailbox การจำกัดสมาชิกหรือเลี่ยงคำจึงไม่ได้ปกป้องอะไร ช่องทาง out-of-band ที่ไม่พึ่ง tenant ที่ถูกเจาะเป็นทางเดียวที่แผน containment จะไม่รั่วถึง attacker",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ใช้ Teams ต่อได้ แต่หลีกเลี่ยงการพิมพ์คำว่า incident หรือชื่อ attacker",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ย้ายไปใช้ช่องทาง out-of-band ที่เตรียมไว้ ซึ่งไม่พึ่ง tenant นี้",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ใช้อีเมลองค์กรต่อไปโดยเข้ารหัสไฟล์แนบทุกไฟล์ด้วยรหัสผ่าน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สร้างช่อง Teams แบบ private แล้วจำกัดสมาชิกเฉพาะทีม IR",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "incident-communication",
+    "m365-entra-ir"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลัง incident ล่าสุด ทีมพบว่า attacker ล้าง Security log ของ server หลายเครื่อง (Event ID 1102) และ log ที่เหลือก็ถูก overwrite ภายในไม่กี่วัน เพราะเก็บไว้เฉพาะบนเครื่อง EDR ครอบคลุมเกือบทุกเครื่องและ NTP ตั้งค่าถูกต้องแล้ว ถ้าทำได้เพียงหนึ่งโครงการในไตรมาสนี้ ควรเลือกข้อใด",
+   "explanation_md": "Answer: B. ช่องโหว่ที่พบโดยตรงคือ log อยู่บนเครื่องเท่านั้น จึงถูกล้างและ overwrite ได้ การส่งออกไปเก็บที่ศูนย์กลางแก้ได้ทั้งสองปัญหา เพราะ log ที่ส่งออกไปแล้วจะไม่หายไปพร้อมกับ 1102 บนเครื่อง ส่วน EDR และ NTP ใช้งานได้ดีอยู่แล้ว full packet capture มีต้นทุนสูงมากและไม่ได้แก้ปัญหา log ของ host",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ซื้อ threat intelligence feed เชิงพาณิชย์เพิ่มเพื่อให้ได้ IOC ใหม่ทุกวันและนำไปตั้ง alert ใน SIEM ได้ทันที",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ส่ง Windows event log ของ DC และ server เข้า SIEM หรือที่เก็บกลางพร้อม retention ที่ยาวพอ",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เปลี่ยน EDR ไปใช้ผลิตภัณฑ์อื่นที่มีคะแนนการทดสอบสูงกว่า",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ติดตั้ง full packet capture ทุก segment ของเครือข่าย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "windows-event-logs"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Analyst สรุปว่า \"ไม่มีการใช้ PowerShell บน `WS-HR-12` เพราะไม่มี Event ID 4104 ใน SIEM\" แต่ GPO ของ Script Block Logging ถูกผูกไว้เฉพาะ OU ของ server และ Sysmon บนเครื่องนั้นมี event ดังนี้\n\n```text\nEvent ID: 1\nImage: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\nCommandLine: powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBi...\nParentImage: C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE\n```\nข้อสรุปใดถูกต้องที่สุด",
+   "explanation_md": "Answer: C. Sysmon Event ID 1 ยืนยันว่า powershell.exe ถูกรันพร้อม `-enc` โดยมี WINWORD.EXE เป็น parent ส่วนการไม่มี 4104 อธิบายได้ด้วยข้อเท็จจริงว่า GPO ไม่ครอบคลุม OU ของ workstation จึงไม่ต้องสมมติว่ามีการลบ log เนื้อหาของ script ต้องถอดจาก argument ที่ encode ไว้หรือหาจากแหล่งอื่น การให้น้ำหนักกับ \"ความไม่สอดคล้อง\" มากกว่าหลักฐานที่มีอยู่จริง คือการตีความ absence of evidence ผิด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "PowerShell ถูกรัน และ 4104 หายไปเพราะ attacker ลบ log ทิ้ง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไม่มีการใช้ PowerShell เพราะถ้ารันจริง 4104 จะต้องถูกบันทึกเสมอบนทุกเครื่องของ Windows",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "PowerShell ถูกรันจาก Word จริง การไม่มี 4104 สะท้อนขอบเขตของ GPO ไม่ใช่การไม่ได้รัน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Sysmon event นี้น่าจะเป็น false positive เพราะไม่สอดคล้องกับ log ใน SIEM",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "powershell-lolbins",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`aws iam list-access-keys` แสดงว่า access key ที่น่าสงสัยมี `CreateDate` ประมาณ 4 เดือนก่อน ทีมจึงรันคำสั่งต่อไปนี้ ผลลัพธ์นี้บอกอะไร\n\n```text\n$ aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=CreateAccessKey\n{ \"Events\": [] }\n$ aws cloudtrail describe-trails\n{ \"trailList\": [] }\n```",
+   "explanation_md": "Answer: A. CloudTrail Event history เก็บ management events ไว้ 90 วันเสมอ และคำสั่ง describe-trails ที่ได้รายการว่างบอกว่าไม่มี trail ที่จะเก็บไว้นานกว่านั้น การสร้าง key เมื่อ 4 เดือนก่อนจึงอยู่นอกช่วงที่ดูได้ ผลว่างจึงไม่บอกว่าใครหรือวิธีใดสร้าง การสร้างผ่าน console ก็ถูกบันทึกเป็น event เช่นกัน และ Event history ไม่ใช่สิ่งที่ผู้ใช้ลบรายการทีละ event ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "บัญชีไม่มี trail และ Event history ย้อนหลังได้เพียง 90 วัน จึงไม่มีบันทึกว่าใครสร้าง key",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "CloudTrail ไม่บันทึก IAM event เพราะ IAM เป็น global service ที่ไม่มี region",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Key ไม่ได้ถูกสร้างผ่าน API แต่ถูกสร้างผ่าน console จึงไม่มี event ใน CloudTrail",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Attacker ลบ trail และลบ event CreateAccessKey ออกจาก Event history แล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "aws-cloud-ir"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 3,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่างสร้าง timeline ทีมพบว่านาฬิกาของ `DC02` ช้ากว่าแหล่งเวลาอ้างอิง (NTP) ประมาณ 6 นาที ส่วนเครื่องอื่นตรงเวลา `DC02` เป็นหนึ่งในเครื่องที่ถูกเก็บเป็นหลักฐาน และยังไม่มีใครบันทึกค่า offset ไว้ ทางเลือกใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. ถ้าแก้นาฬิกาก่อนบันทึก offset จะไม่มีหลักฐานว่าเวลาใน log เดิมคลาดไปเท่าไร และ timeline จะปรับได้แค่โดยการเดา การบันทึกค่าก่อนแล้วปรับใน timeline จึงรักษาทั้งความถูกต้องและความน่าเชื่อถือของหลักฐาน 6 นาทีเพียงพอจะกลับลำดับ logon กับการรันคำสั่ง ส่วนการตัด log ของ DC ทิ้งเสียหลักฐานสำคัญโดยไม่จำเป็น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่ต้องทำอะไร เพราะ 6 นาทีน้อยเกินกว่าจะกระทบ timeline",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "วัดและบันทึก offset ของ DC02 เทียบกับเวลาอ้างอิงก่อน แล้วปรับเวลาใน timeline จากค่าที่บันทึก จากนั้นจึงแก้ NTP",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "แก้ NTP บน DC02 ทันทีเพื่อให้เวลาตรงกับเครื่องอื่น แล้วสร้าง timeline ใหม่จาก log ของทุกเครื่องที่มีอยู่ในตอนนี้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ตัด log ของ DC02 ออกจาก timeline เพราะเวลาไม่น่าเชื่อถือ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "forensic-readiness",
+    "super-timeline",
+    "chain-of-custody"
+   ],
+   "primary_concept": "forensic-readiness",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตามการแบ่งประเภทการซ้อมของ HSEEP ข้อใดถูกต้องเกี่ยวกับ tabletop exercise",
+   "explanation_md": "Answer: B. HSEEP แบ่งการซ้อมเป็น discussion-based (เช่น tabletop) และ operations-based (เช่น drill, functional และ full-scale) tabletop ทดสอบการตัดสินใจ บทบาท และการสื่อสาร แต่ไม่ได้ทดสอบความสามารถทางเทคนิคจริง การลงมือ isolate เครื่องและจับเวลาเป็นลักษณะของ functional exercise",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นการซ้อมแบบ full-scale ที่หลายหน่วยงานทำงานจริงพร้อมกัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นการซ้อมแบบ discussion-based ที่ผู้เข้าร่วมคุยกันตามสถานการณ์โดยไม่แตะระบบจริง",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นการทดสอบเจาะระบบ (penetration test) ที่ทีมภายนอกโจมตีระบบจริง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นการซ้อมแบบ operations-based ที่ทีมลงมือ isolate เครื่องจริงและจับเวลาทุกขั้นตอน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน tabletop exercise คำว่า \"inject\" หมายถึงอะไร",
+   "explanation_md": "Answer: D. Inject คือข้อมูลใหม่ เช่น \"ลูกค้าได้รับอีเมลเรียกค่าไถ่\" ที่ผู้คุมใส่ตามลำดับใน MSEL เพื่อขับเคลื่อนสถานการณ์ การสรุปทันทีหลังซ้อมเรียกว่า hot wash ไม่ใช่ inject และ tabletop ก็ไม่ได้รัน malware จริง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Malware ตัวอย่างที่ถูกรันในเครือข่ายทดสอบระหว่างการซ้อม",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "คะแนนที่ evaluator ให้กับผู้เข้าร่วมแต่ละคนหลังจบการซ้อม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รายงานสรุปที่ทำทันทีหลังจบการซ้อมขณะที่ทุกคนยังจำรายละเอียดของสถานการณ์ได้ดี",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อมูลหรือเหตุการณ์ใหม่ที่ผู้คุมใส่ระหว่างซ้อมเพื่อให้ต้องตัดสินใจ",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Dwell time หมายถึงช่วงเวลาใด",
+   "explanation_md": "Answer: B. Dwell time วัดว่า attacker อยู่ในระบบโดยไม่ถูกพบนานแค่ไหน คือนับจาก initial compromise ถึงการตรวจพบ ช่วงจาก alert ถึง acknowledge คือ MTTA ส่วนช่วงหลังการตรวจพบเป็นตัวชี้วัดด้านการตอบสนองและการกู้คืน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตั้งแต่ alert เกิดขึ้นจนถึงตอนที่ analyst acknowledge",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ตั้งแต่ initial compromise จนถึงตอนที่องค์กรตรวจพบ",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ตั้งแต่ containment จนถึงตอนที่ทำ eradication เสร็จ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ตั้งแต่ตรวจพบจนถึงตอนที่ระบบกลับมาทำงานปกติ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบายความแตกต่างระหว่าง hot wash กับ after-action report (AAR) ได้ถูกต้อง",
+   "explanation_md": "Answer: A. Hot wash เกิดทันทีหลังซ้อมเพื่อเก็บข้อสังเกตขณะที่ทุกคนยังจำได้ แล้วนำไปเขียน AAR ที่เป็นทางการ พร้อม improvement plan ที่มีเจ้าของและกำหนดเสร็จ การอธิบายกติกาก่อนเริ่มคือ briefing ซึ่งไม่ใช่ hot wash",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Hot wash คือการสรุปปากเปล่าทันทีหลังซ้อม ส่วน AAR คือรายงานทางการพร้อม improvement plan",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ทั้งสองคือสิ่งเดียวกัน ต่างกันเพียงชื่อที่แต่ละองค์กรใช้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Hot wash คือรายงานเป็นทางการถึงผู้บริหาร ส่วน AAR คือการคุยกันหลังซ้อม",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Hot wash ทำก่อนเริ่มซ้อม เพื่ออธิบายกติกาและบทบาทให้ผู้เข้าร่วมทุกคนเข้าใจตรงกันก่อนเริ่ม inject แรก",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "CISO ขอให้คุณจัด tabletop exercise ครั้งแรกของบริษัทภายในหนึ่งเดือน ขั้นแรกที่เหมาะสมที่สุดคืออะไร",
+   "explanation_md": "Answer: D. Objectives กำหนดว่าจะเขียนสถานการณ์และ inject อะไร เชิญใคร และวัดผลอย่างไร ถ้าไม่มี objectives การซ้อมจะเป็นแค่เรื่องเล่าที่สรุปอะไรไม่ได้ สถานการณ์ที่ซับซ้อนเกินไปมักทำให้การซ้อมครั้งแรกหลุดจากเป้าหมาย ส่วน cyber range ไม่จำเป็นสำหรับ tabletop ซึ่งเป็นการซ้อมแบบ discussion-based",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เชิญพนักงานทุกคนในบริษัทเข้าร่วม เพื่อให้ทุกคนได้เรียนรู้พร้อมกัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ซื้อแพลตฟอร์ม cyber range เพื่อจำลองการโจมตีจริง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เขียนสถานการณ์ APT ที่ซับซ้อนที่สุดเท่าที่ทำได้ เพื่อให้ท้าทายทีมงานทุกคนอย่างเต็มที่",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "กำหนด objectives ที่วัดผลได้และขอบเขตของการซ้อม ร่วมกับผู้สนับสนุนการซ้อม",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมนิยาม dwell time ว่า \"จาก initial access ถึง first alert\" จาก timeline ของ incident ด้านล่าง dwell time เท่ากับเท่าไร\n\n```text\ninitial_access (from forensics): 2026-05-02 08:40 UTC\nfirst_alert_fired:               2026-05-09 13:10 UTC\nalert_acknowledged:              2026-05-09 13:55 UTC\nhost_isolated:                   2026-05-09 15:25 UTC\n```",
+   "explanation_md": "Answer: B. ตามนิยามของทีม dwell time นับจาก 08:40 วันที่ 2 ถึง 13:10 วันที่ 9 ได้ 7 วัน 4 ชั่วโมง 30 นาที ค่า 45 นาทีคือเวลาจาก alert ถึง acknowledge ค่า 2 ชั่วโมง 15 นาทีคือเวลาจาก alert ถึง isolate และค่า 7 วัน 6 ชั่วโมง 45 นาทีวัดไปถึงตอน isolate ซึ่งไม่ตรงกับนิยามที่ทีมกำหนด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "2 ชั่วโมง 15 นาที",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "7 วัน 4 ชั่วโมง 30 นาที",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "7 วัน 6 ชั่วโมง 45 นาที",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "45 นาที",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลังผู้บริหารตั้ง KPI ให้ SOC \"ลด MTTR\" ค่า MTTR ลดลงจากราว 9 ชั่วโมงเหลือ 2 ชั่วโมงภายในไตรมาสเดียว โดยไม่มีการเปลี่ยนเครื่องมือหรือคน แต่อัตรา ticket ที่ถูกเปิดใหม่ (reopen) เพิ่มขึ้นหลายเท่า สมมติฐานใดได้รับการสนับสนุนมากที่สุด และควรทดสอบอย่างไร",
+   "explanation_md": "Answer: D. MTTR ที่ลดลงมากโดยไม่มีอะไรเปลี่ยน ประกอบกับอัตรา reopen ที่พุ่งขึ้น เข้ากับการเล่นเกมกับ metric มากกว่าการทำงานดีขึ้นจริง การสุ่มตรวจ ticket ที่ปิดแล้วเป็นหลักฐานที่แยกสองกรณีนี้ได้ ส่วนการดู MTTR ไตรมาสถัดไปไม่ได้ทดสอบอะไร เพราะตัวเลขจะต่ำต่อไปไม่ว่าสมมติฐานใดจะถูก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "SOC มีประสิทธิภาพสูงขึ้นจริง ทดสอบได้ด้วยการดูค่า MTTR ไตรมาสถัดไปว่ายังต่ำอยู่หรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Attacker ลดการโจมตีลงในไตรมาสนี้ ทดสอบได้ด้วยการดูจำนวน alert",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "SIEM ส่ง alert ซ้ำมากขึ้น ทดสอบได้ด้วยการปรับ correlation rule ทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Analyst ปิด ticket เร็วขึ้นโดยงานยังไม่เสร็จ ทดสอบได้ด้วยการสุ่มตรวจคุณภาพ ticket ที่ปิดแล้ว",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน ransomware tabletop inject แรกคือ ransom note และทีมตัดสินใจ restore จาก backup ต่อมา inject ที่สามแจ้งว่า leak site โพสต์ตัวอย่างไฟล์ข้อมูลลูกค้าของบริษัท แต่ทีมยังคุยเรื่องลำดับการ restore ต่อไปจนจบการซ้อม โดยไม่มีใครพูดถึงการรั่วไหลของข้อมูลหรือการแจ้ง PDPC ข้อสังเกตนี้ชี้ถึงปัญหาใดมากที่สุด",
+   "explanation_md": "Answer: C. Inject ที่สามเป็นหลักฐานใหม่ที่ขัดกับสมมติฐานว่าเป็นการเข้ารหัสเพียงอย่างเดียว แต่ทีมไม่ได้ปรับแผน ซึ่งเป็นลักษณะของ anchoring การแก้คือเพิ่มขั้นทบทวนสมมติฐานและขั้นประเมินการรั่วไหลของข้อมูลไว้ใน playbook การซ้อมแบบ tabletop ไม่ได้ทดสอบการ restore จริง จึงสรุปเรื่องความสามารถของ backup จากข้อสังเกตนี้ไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ทีมขาดทักษะเทคนิคด้าน memory forensics ที่จำเป็นในการวิเคราะห์ ransomware",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Inject ที่สามไม่สมจริง เพราะกลุ่ม ransomware ไม่เคยโพสต์ข้อมูลบน leak site",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ทีมยึดติดกับสมมติฐานแรกว่าเป็นแค่การเข้ารหัส (anchoring) และไม่มีจุดทบทวนสมมติฐาน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ระบบ backup ของบริษัทไม่สามารถ restore ได้จริงภายในเวลาที่ธุรกิจกำหนดไว้ใน business continuity plan",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises",
+    "cognitive-bias-ir"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Hot wash หลัง tabletop พบว่าไม่มีผู้เข้าร่วมคนใดรู้ว่าใครมีอำนาจอนุมัติให้ตัด internet link ของสำนักงานใหญ่ การจัดการกับข้อค้นพบนี้แบบใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. Gap จะถูกแก้ก็ต่อเมื่อมีเจ้าของ มีกำหนดเสร็จ และถูกพิสูจน์ซ้ำในการซ้อม การจดไว้ใน AAR อย่างเดียวมักจบที่การไม่มีใครทำ การตัด link อัตโนมัติโดยไม่มีผู้อนุมัติก็ข้ามปัญหาเรื่องอำนาจ ซึ่งยังต้องตัดสินว่าใครรับผิดชอบผลกระทบทางธุรกิจ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตั้งเป็น action item ที่มีเจ้าของและกำหนดเสร็จ ปรับ RACI แล้วทดสอบซ้ำในการซ้อมครั้งถัดไป",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "บันทึกไว้ใน AAR เพื่อให้ผู้บริหารรับทราบ โดยไม่ต้องกำหนดผู้รับผิดชอบ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ส่งอีเมลเตือนทุกคนให้ไปอ่าน IR plan ฉบับเต็มอีกครั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "จัดซื้อเครื่องมือ SOAR เพื่อให้ระบบตัด internet link ได้อัตโนมัติทันทีโดยไม่ต้องรอใครอนุมัติเลย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises",
+    "lessons-learned"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้บริหารต้องการรู้สองเรื่อง (1) SOC isolate endpoint ผ่าน EDR ได้ภายใน 15 นาทีจริงหรือไม่ และ (2) restore ระบบ ERP จาก backup ได้ตาม RTO หรือไม่ โดยต้องไม่กระทบระบบ production ที่ให้บริการลูกค้าอยู่ ควรจัดการซ้อมแบบใด",
+   "explanation_md": "Answer: C. คำถามทั้งสองข้อเป็นเรื่องความสามารถทางเทคนิคที่ต้องจับเวลาจริง tabletop ให้ได้แค่ \"ค่าประมาณ\" ซึ่งเป็นสมมติฐานที่ยังไม่ถูกทดสอบ functional exercise บนเครื่องทดสอบและสภาพแวดล้อมแยกจึงวัดได้จริงโดยไม่กระทบ production ส่วน full-scale บนระบบจริงขัดกับเงื่อนไขที่ห้ามกระทบลูกค้า",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Full-scale exercise ที่ isolate เครื่อง production จริงและ restore ERP ทับระบบจริง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ส่งแบบสอบถามให้ analyst และผู้ดูแลระบบประเมินความพร้อมของตัวเอง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Functional exercise ที่ลงมือทำจริงและจับเวลาบนเครื่องทดสอบและสภาพแวดล้อม restore แยก",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Tabletop exercise ที่ให้ SOC และทีม ERP อธิบายขั้นตอนพร้อมประมาณเวลาที่ใช้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises",
+    "containment-strategies"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Median dwell time ในรายงานประจำปีของบริษัทลดลงจาก 30 วันเหลือ 5 วัน ในปีเดียวกันบริษัทลด retention ของ log ใน SIEM จาก 180 วันเหลือ 14 วัน เพื่อประหยัดค่าใช้จ่าย และรายงาน incident หลายฉบับระบุเวลา initial access ว่าเป็น \"เหตุการณ์ที่เก่าที่สุดที่พบใน log\" การตีความใดสมเหตุสมผลที่สุด",
+   "explanation_md": "Answer: C. เมื่อ initial access ถูกกำหนดจาก \"log เก่าที่สุดที่มี\" และ log ย้อนหลังได้แค่ 14 วัน dwell time จะถูกตัดให้สั้นลงโดยอัตโนมัติ ไม่ว่าการตรวจจับจะดีขึ้นหรือไม่ ข้อดีของ median เรื่องค่าผิดปกติไม่ช่วยอะไรเมื่อข้อมูลทุกเคสเอนไปทางเดียวกัน การเปลี่ยนเป็น mean ก็ไม่ได้แก้ปัญหาการวัดที่ถูกตัด หลักฐานที่ใช้ตัดสินคือดูว่าเวลาเริ่มของแต่ละเคสมาจากหลักฐานจริงหรือจากขอบของ retention",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ควรเปลี่ยนไปรายงานเป็น mean แทน median แล้วตัวเลขจะถูกต้องเอง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Attacker ในปีนี้มีฝีมือต่ำกว่าปีก่อน จึงถูกตรวจพบเร็วกว่าเดิม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตัวเลขน่าจะลดลงเพราะการวัดถูกตัดด้วย retention ต้องตรวจว่า initial access แต่ละเคสมีหลักฐานจริง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "การตรวจจับดีขึ้นจริงอย่างชัดเจน เพราะ median ทนต่อค่าผิดปกติได้ดีกว่า mean มาก จึงเชื่อถือตัวเลขนี้ได้ทันที",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises",
+    "hypothesis-formulation"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "AAR จาก ransomware tabletop มี gap สี่ข้อ ทีมมีเวลาแก้ได้เพียงข้อเดียวก่อนการซ้อมครั้งถัดไปในสองสัปดาห์ ควรแก้ข้อใดก่อน",
+   "explanation_md": "Answer: A. Contact list ที่ล้าสมัยทำให้ทุก incident ระดับสูงล่าช้าตั้งแต่ต้น ผลกระทบจึงสูงที่สุด และแก้ได้เร็วภายในกรอบเวลาที่มี SOAR อาจมีประโยชน์ แต่ทำไม่ทันในสองสัปดาห์และไม่ได้แก้ต้นเหตุของการ escalate ที่ล่าช้า ส่วนเรื่อง template และการอบรมเครื่องมือที่ไม่ได้ใช้ในการซ้อมมีผลต่อผลลัพธ์น้อยกว่ามาก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Contact list ของ on-call ล้าสมัย ทำให้ escalate Sev-1 ช้าไปหลายชั่วโมง แก้ได้ในหนึ่งวัน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Analyst ใหม่สองคนยังไม่ได้อบรมการใช้งานเครื่องมือ timeline ซึ่งไม่ได้ใช้ในการซ้อมครั้งนี้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Template รายงาน incident ไม่สวยงามและยังไม่มีโลโก้บริษัท",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ทีมต้องการ SOAR เพื่อลดงานซ้ำ ซึ่งต้องใช้งบประมาณและเวลาติดตั้งราวหกเดือน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "tabletop-exercises",
+    "lessons-learned"
+   ],
+   "primary_concept": "tabletop-exercises",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  }
+ ]
+}

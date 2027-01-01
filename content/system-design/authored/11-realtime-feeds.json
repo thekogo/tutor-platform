@@ -1,0 +1,1216 @@
+{
+ "lessons": [
+  {
+   "concept": "realtime-transport",
+   "body_md": "# Realtime delivery: WebSockets, SSE, long polling and connection scaling\n\nChat messages, live scores, collaborative cursors and \"new post\" badges all need the server to push data to clients as soon as it exists. HTTP was designed for the client to ask, so realtime delivery uses techniques that keep a channel open.\n\n## Key ideas\n\n**Options, from simplest to most capable.**\n- *Short polling*: the client asks every N seconds. Simple. It wastes requests when nothing changed, and latency is up to N seconds.\n- *Long polling*: the client asks, and the server holds the request open until there is data or a timeout (~30 s), then the client immediately asks again. Near-realtime over plain HTTP. Each message costs a new request, and a message can arrive between polls (the server must buffer it).\n- *Server-Sent Events (SSE)*: one long-lived HTTP response over which the server streams events (`text/event-stream`). **Server → client only**, automatic reconnect with `Last-Event-ID`, works through most proxies, and is simple to implement. Good for feeds, notifications, live dashboards, and streaming LLM tokens.\n- *WebSocket*: an HTTP upgrade into a full-duplex, message-based connection. **Bidirectional** with low per-message overhead. Good for chat, games, collaborative editing. You implement reconnects, heartbeats and message acknowledgements yourself.\n- *WebRTC* for peer-to-peer audio, video and data with very low latency (with a server for signalling and relays when direct connections fail).\n\n**Scaling stateful connections.** Each open connection lives on one server (\"connection gateway\"). A modern server can hold on the order of 100,000s of mostly idle connections. Memory per connection and file descriptor limits are the constraints, more than CPU.\n- The load balancer must support long-lived connections (L4, or L7 with WebSocket support) and spread **new** connections evenly. Existing connections do not rebalance on their own.\n- **Routing**: when user B should receive a message, which gateway holds B's connection? Keep a **presence/routing registry** (user → gateway, often in Redis, with TTLs refreshed by heartbeats). Publish the message to that gateway, or use a **pub/sub backbone** (Redis Pub/Sub, NATS, Kafka) where gateways subscribe to the channels or users they host.\n- **Deploys and failures** drop connections. Clients must reconnect with backoff and jitter (to avoid a reconnect storm), and **resume** from the last received message ID so nothing is missed. The source of truth is the message store, not the socket.\n- **Heartbeats** (ping/pong every 20-30 s) detect dead connections and keep NATs and proxies from closing idle ones.\n\n**Unread counts and \"new\" indicators.** Per-user counters (Redis `INCR` on delivery, reset when read), or a per-conversation \"last read message ID\" compared with the latest message ID. The latter is cheaper and self-correcting. Push a small \"you have new items\" event instead of the full data, and let the client fetch.\n\n## Example\n\nA chat service with 10 million concurrent users: 100 gateway servers × 100,000 WebSocket connections each. On connect, a gateway writes `presence:{user} → gw-37` with a 60 s TTL, refreshed by heartbeats. When Alice sends to Bob, the chat service stores the message first, looks up Bob's gateway, and publishes to `gw-37`'s channel, which writes the message to Bob's socket. If Bob is offline, a push notification goes out instead. On reconnect, Bob's client asks for messages after the last ID it saw.\n\n## Tradeoffs\n\n| | Long polling | SSE | WebSocket |\n|---|---|---|---|\n| Direction | server → client (per request) | server → client | both ways |\n| Infrastructure | plain HTTP | plain HTTP | upgrade support needed |\n| Reconnect / resume | built into the pattern | built in (Last-Event-ID) | DIY |\n| Overhead per message | high | low | lowest |\n\n## Common mistakes\n\n- Treating the socket as the delivery guarantee (store first, then push, and resume on reconnect).\n- No heartbeats, so dead connections pile up.\n- All clients reconnecting at the same instant after a deploy.\n- Using WebSockets where SSE would do (one-way updates), which adds complexity for nothing.\n\n## In an interview\n\n\"WebSocket gateways holding connections, a Redis presence registry (user → gateway), and pub/sub between services and gateways; messages stored before delivery; clients resume from their last ID.\" One-liner: *SSE for one-way push, WebSocket for two-way; connections are stateful, so you need a routing registry, heartbeats and resumable delivery.*\n"
+  },
+  {
+   "concept": "social-graph-modeling",
+   "body_md": "# Social graph modeling: follows, reactions and hashtags\n\nA social product's data is mostly relationships: who follows whom, who reacted to what, which posts carry which tags. Modeling them well decides whether \"show my followers\" and \"count the likes\" stay fast at hundreds of millions of users.\n\n## Key ideas\n\n**Follows are edges.** Store each follow as a row `(follower_id, followee_id, created_at)`. Two queries matter:\n- \"Who do I follow?\" → index (or partition) by `follower_id`.\n- \"Who follows me?\" → index (or partition) by `followee_id`.\nAt scale, keep **two tables (or two copies of each edge)**, one partitioned by each side, so both queries are single-partition reads. Twitter's FlockDB was built around exactly this: adjacency lists stored in both directions, sharded, optimised for huge fan-out lists and set operations (intersections like \"people you both follow\"), not for deep graph traversals.\n\n**Counts are separate from edges.** Follower counts shown on profiles come from a counter maintained when edges are added or removed (asynchronously, with periodic reconciliation), not from `COUNT(*)` over millions of edges.\n\n**Celebrities break naive assumptions.** A user with 100 million followers has an edge list that is far bigger than average. Paginate with cursors, never load it whole, and treat high-follower accounts specially in fan-out (see feed generation).\n\n**Reactions.** Store `(post_id, user_id, reaction_type)` with a unique constraint on `(post_id, user_id)` (one reaction per user per post), partitioned by `post_id`. Aggregate counts per type (`like: 1,204, love: 87`) in a counter structure updated asynchronously. To show \"you reacted ♥\" quickly, check the user's own reaction (a point lookup), not the whole list.\n\n**Hashtags.** Extract hashtags at write time (parse, normalise case and Unicode), and write `(tag, post_id, created_at)` rows partitioned by tag (with time buckets for popular tags), so \"latest posts with #tag\" is a range read. Trending tags come from streaming counts over time windows (count-min sketch / top-k).\n\n**Graph database or not?** Most social features are **one hop** (followers, followees, mutuals) and are well served by sharded edge tables plus caches. Graph databases help with multi-hop, variable-depth queries (friend-of-friend recommendations, fraud rings), often run offline or in a separate system.\n\n**Privacy and blocks.** Blocks and mutes are edges too, and they must be checked on reads (feeds, search, mentions). Keep them in a fast lookup structure, such as a per-user cached set.\n\n## Example\n\nTables for 500 million users:\n```\nfollowing(follower_id, followee_id, created_at)  -- partitioned by follower_id\nfollowers(followee_id, follower_id, created_at)  -- partitioned by followee_id\nuser_stats(user_id, followers_count, following_count)\nreactions(post_id, user_id, type, created_at)    -- partitioned by post_id, unique (post_id, user_id)\ntag_posts(tag, bucket_day, created_at, post_id)  -- partitioned by (tag, bucket_day)\n```\nA follow writes both edge tables (in a transaction if they share a database, or via an event with retries if not) and emits an event that increments both users' counters.\n\n## Tradeoffs\n\nStoring both directions doubles edge storage and write work, and buys single-partition reads both ways. Denormalised counters are fast to read and briefly stale. Time-bucketed hashtag partitions bound partition size, and reads may span several buckets.\n\n## Common mistakes\n\n- One edge table indexed by only one side, so the other query scatters across all shards.\n- `COUNT(*)` for follower counts on every profile view.\n- Loading a celebrity's full follower list into memory.\n- Allowing duplicate reactions (no unique constraint).\n\n## In an interview\n\n\"Follows as edges stored in both directions, each partitioned by its lookup key; counters maintained asynchronously; reactions unique per (post, user); hashtags indexed by (tag, time bucket).\" One-liner: *edges in both directions, counts separate from edges, and plan for celebrities.*\n"
+  },
+  {
+   "concept": "feed-generation",
+   "body_md": "# Feed generation: push, pull and hybrid\n\nA home feed shows recent posts from the accounts a user follows, often ranked. It is read far more often than posts are written, and a few accounts have enormous followings. The design question: when do you assemble each user's feed?\n\n## Key ideas\n\n**Pull (fan-out on read).** On each feed request: get the user's followees, fetch each followee's recent posts, merge by time (or score), and return the top N.\n- Writes are cheap (store the post once).\n- Reads are expensive and repeated: a user following 1,000 accounts triggers 1,000 lookups (or a scatter-gather) on every refresh. Latency suffers, especially at p99.\n\n**Push (fan-out on write).** When someone posts, insert the post ID into each follower's **timeline**: a precomputed, capped list (for example, the latest 800 post IDs) in a cache like Redis.\n- Reads are cheap: fetch one list and hydrate the IDs into posts.\n- Writes are expensive: proportional to the follower count. A celebrity with 50 million followers turns one post into 50 million inserts, delaying their delivery and loading the system. Work is also wasted on inactive users who never read.\n\n**Hybrid (what large networks do).**\n- Push for ordinary accounts (most posts, small fan-out).\n- Pull for **high-follower accounts**: their posts are not fanned out. At read time, the user's precomputed timeline is merged with recent posts from the few celebrities they follow.\n- Skip or delay fan-out to **inactive** users, and rebuild their timeline on demand (pull) when they return.\n\n**Hydration and ranking.** Timelines store IDs only. Reading a feed means fetching post bodies, author info and counts (from caches, in batches), filtering (deleted posts, blocks, mutes), then optionally **ranking**: chronological, or a model scoring candidates by predicted engagement. Ranking happens at read time on a candidate set (for example, 500 candidates from the timeline plus celebrities plus recommendations).\n\n**Pagination.** Cursor-based (\"posts older than ID X\"). Time-ordered IDs (Snowflake) make this natural. Offset pagination breaks as new posts arrive.\n\n**Edge cases.** Deletes must disappear from timelines (filter at hydration, plus lazy cleanup). Unfollow: filter on read and clean up asynchronously. New users have an empty timeline, so seed it by pulling.\n\n## Example\n\nSizing: 300M daily active users, average 200 followers, 50M posts/day.\n- Pure push: 50M × 200 = 10 billion timeline inserts/day ≈ 115,000/s on average. That is manageable with a sharded Redis cluster, except for celebrity posts.\n- Timeline storage: 300M users × 800 IDs × 8 bytes ≈ 1.9 TB in memory (plus overhead), sharded.\n- Hybrid: accounts above ~100,000 followers are pulled at read time. A typical user follows a handful of them, so a read merges one cached timeline with about 5 small celebrity lists.\n\n## Tradeoffs\n\nPush: fast reads, expensive writes, staleness when fan-out lags, wasted work for inactive users. Pull: cheap writes, slow and costly reads. Hybrid: the best of both, at the cost of two code paths and a merge step.\n\n## Common mistakes\n\n- Pure push with celebrities.\n- Pure pull at large scale (a scatter-gather on every refresh).\n- Storing whole post bodies in every timeline (store IDs, hydrate on read).\n- Offset pagination for an ever-changing feed.\n\n## In an interview\n\n\"Hybrid: posts from normal users fanned out asynchronously into Redis timelines of post IDs; celebrity posts pulled and merged at read time; hydrate from caches; rank top candidates; cursor pagination.\" One-liner: *push for the many, pull for the few with huge followings, store IDs and hydrate on read.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "A live sports scoreboard pushes score updates from server to browsers; clients never send data back over the channel. Which transport is the simplest good fit?",
+   "explanation_md": "Answer: D. SSE streams one-way updates over plain HTTP, with automatic reconnects and resume via Last-Event-ID. WebSockets would work but add bidirectional machinery nobody needs. Polling every 30 s adds lag and wasted requests, and WebRTC is for peer-to-peer media.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "WebSocket",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Short polling every 30 seconds",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "WebRTC",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Server-Sent Events (SSE)",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does **long polling** work?",
+   "explanation_md": "Answer: B. Long polling gives near-realtime delivery over ordinary HTTP by parking requests until there is something to send. A request every second is short polling, and an upgraded bidirectional connection is a WebSocket.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The server opens a connection to the client whenever it has data",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The server holds each request until data arrives; the client re-asks",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The client and server exchange messages over one bidirectional upgraded connection",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The client sends a request every second, whether or not new data exists on the server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do WebSocket systems send periodic **heartbeats** (ping/pong)?",
+   "explanation_md": "Answer: C. A connection can die silently, and middleboxes drop idle connections. Regular pings detect failures and keep the path open. They do not encrypt or rebalance anything.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To measure the user's typing speed",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To rebalance connections across servers every few seconds, so that load stays even",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "To detect dead connections and stop idle ones being closed by NATs or proxies",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "To encrypt the connection",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In a chat system with many WebSocket gateway servers, what is the **presence/routing registry** for?",
+   "explanation_md": "Answer: D. Connections are pinned to specific gateways, so to deliver a message to user B the system must know B's gateway. A registry (often Redis, with TTLs refreshed by heartbeats) answers that.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Storing the full message history for every conversation",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Authenticating users on login",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Balancing CPU load across the database replicas that store the chat messages",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Recording which gateway holds each user's connection",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A chat service deploys new gateway servers, dropping 2 million connections at once. All clients reconnect immediately, and the login service and gateways are overwhelmed for 10 minutes. What should the client do?",
+   "explanation_md": "Answer: A. A synchronized reconnect storm is a thundering herd. Backoff with jitter spreads the reconnects over time. Draining gateways gradually during deploys also helps. Faster retries or duplicate connections amplify the spike.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Reconnect with exponential backoff and random jitter",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Open two connections at once so that one survives",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Never reconnect automatically; ask the user to reload the page",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reconnect immediately, but retry every 100 ms until it succeeds",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport",
+    "retries-idempotency"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user's phone loses connectivity for 20 seconds while two messages are sent to them. When the WebSocket reconnects, those messages never appear. The server pushed them to the old (dead) socket. What design fixes this?",
+   "explanation_md": "Answer: B. The socket is a delivery hint, not the source of truth. With messages persisted first and a resume-from-ID protocol, nothing sent during a disconnect is lost. SSE also disconnects; it just has a built-in resume header.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Increase the heartbeat interval to 5 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store messages durably first; on reconnect, the client fetches all after its last-seen ID",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Send each message three times over the socket to make sure at least one copy arrives",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Use SSE instead, because SSE never disconnects",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service must hold 6 million concurrent WebSocket connections. Each gateway server comfortably holds 150,000 connections, and you want to add 30% on top of the minimum gateway count as headroom for failures and deploys. About how many gateways are needed?",
+   "explanation_md": "Answer: C. 6M ÷ 150k = 40 servers at full capacity, and adding 30% on top gives 40 × 1.3 = 52. Forty leaves no room to absorb a failed server's reconnecting clients. (Targeting 70% utilisation instead would give 40 ÷ 0.7 ≈ 57, a slightly stricter rule.)",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 6",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 40",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 52",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 400",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A messaging app needs to show an unread count per conversation that stays correct across devices. Which approach is simplest and self-correcting?",
+   "explanation_md": "Answer: B. A read pointer is updated idempotently from any device, and the unread count is derived from it, so counts cannot drift. Increment/decrement counters drift with lost or duplicated events, client-only counts disagree across devices, and nightly batches are stale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Recompute unread counts for all users nightly in a batch job",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store a \"last read message ID\" per user per conversation; unread = messages after it",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Increment a counter on every message and decrement it each time the user opens a notification",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Count unread messages on the client only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Gateway servers must deliver a message to whichever gateway holds the recipient's connection. Which inter-server design is common?",
+   "explanation_md": "Answer: D. Pub/sub, or a registry lookup plus a targeted publish, sends each message only to the gateway that needs it. All-to-all broadcast and constant polling waste resources, and a single gateway caps scale and is a single point of failure.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Store messages in a database that all gateways poll every 100 ms for new messages",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Route all users to a single gateway server",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each gateway opens a direct connection to every other gateway and broadcasts every message to all",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A pub/sub backbone (e.g. Redis or NATS) where each gateway subscribes to its users' channels",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "WebSocket gateways sit behind a load balancer. After scaling from 20 to 40 gateways during the evening peak, the 20 new ones are nearly idle while the old ones stay overloaded. Why?",
+   "explanation_md": "Answer: C. Unlike short HTTP requests, persistent connections do not move when capacity is added. Rebalancing needs the overloaded servers to gracefully close a fraction of connections (clients reconnect with jitter), or capacity has to be added ahead of the peak.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The load balancer only supports 20 backends at a time, so the extra ones are ignored",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The new gateways failed their health checks",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Existing long-lived connections stay put; only new connections reach the new servers",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "WebSockets always reconnect to the server they first used",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport",
+    "load-balancing"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A collaborative whiteboard sends cursor positions 20 times per second per user, plus shape edits that must not be lost. Which transport design fits best?",
+   "explanation_md": "Answer: A. Bidirectional, frequent, low-latency traffic suits WebSocket, and treating cursors as ephemeral while edits are acknowledged and stored matches each data type's needs. SSE cannot carry client-to-server traffic, and polling cannot give 20 Hz cursor updates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "One WebSocket: best-effort cursors, acknowledged and stored edits",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Long polling for cursors and SSE for edits",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "SSE for both, because whiteboards are mostly server-to-client traffic",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Short polling every 2 seconds for everything",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport",
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A presence registry stores `user → gateway` in Redis with no expiry. After gateway crashes, many users appear \"online\" forever, and messages are routed to dead gateways. What is the fix?",
+   "explanation_md": "Answer: A. A crashed gateway cannot clean up after itself, so liveness must be self-expiring: heartbeats refresh a TTL, and missing heartbeats make the entry vanish. Logout-only cleanup misses crashes, and broadcasting everything does not scale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Give entries a short TTL that heartbeats refresh",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Delete presence entries only when users log out explicitly from the app",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Store presence in a relational database instead of Redis",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Never store presence; broadcast every message to all gateways",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "realtime-transport"
+   ],
+   "primary_concept": "realtime-transport",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "At scale, how should follow edges be stored so that both \"who do I follow?\" and \"who follows me?\" are fast?",
+   "explanation_md": "Answer: D. Each lookup direction needs its own partition key to be a single-partition read. One partitioning makes the other direction a scatter-gather, and arrays in user records hit size limits for popular users.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A followers array inside each user record",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A graph database for everything, including simple follower lists of every user",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "One table partitioned by follower_id, scanning all partitions for \"who follows me?\"",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Store each edge twice, partitioned once by follower and once by followee",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 1,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should a profile's follower count be served?",
+   "explanation_md": "Answer: D. Counting millions of edges on every view is far too expensive. A separately maintained counter (often updated asynchronously) gives instant reads, and periodic reconciliation corrects any drift.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "COUNT(*) over the followers table on every profile view",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "By scanning the user's full follower list into memory and measuring its length on each request",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It cannot be shown at scale",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "From a counter updated when follows change, reconciled periodically",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How do you ensure a user can react to a post at most once?",
+   "explanation_md": "Answer: A. A unique key enforces the rule atomically, even under concurrent requests from several devices. Client checks and rate limits can be bypassed, and a bare counter cannot know who already reacted.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A unique constraint on (post_id, user_id) in the reactions table",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Store reactions only as a counter",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Rate-limit reactions to one per second per user, which makes duplicate reactions unlikely",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Check in the client whether the button was already pressed",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which social query most justifies a graph database (or an offline graph job) over sharded edge tables?",
+   "explanation_md": "Answer: C. Multi-hop traversal with aggregation (friends of friends ranked by mutuals) is where graph systems shine. One-hop lists, counts and edge-existence checks are point lookups or range reads on edge tables.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Showing the list of accounts a user follows",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Checking whether user A follows user B, which is one of the most frequent queries on the site",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Suggesting friends-of-friends who share at least three mutual connections",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Counting a user's followers",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling",
+    "nosql-choice"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A profile page loads a celebrity's full follower list (80 million IDs) to render \"followers\". The request times out and the server runs out of memory. What should change?",
+   "explanation_md": "Answer: A. Huge adjacency lists must be read in pages (cursor = last follower ID or time), so each request does bounded work. Caching or compressing the whole list just moves the memory problem around.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Paginate the list with a cursor, fetching a small page at a time",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Compress the follower list before loading it into memory, so that it fits on the heap",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Increase the request timeout to 5 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Cache the full 80 million-entry list in each app server's memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You must support \"latest posts with #worldcup\", and some tags receive millions of posts per day. How should the tag index be partitioned?",
+   "explanation_md": "Answer: B. Time buckets cap the size of hot tags' partitions, and recent posts sit in the newest bucket. A single partition per tag grows without bound, and partitioning by post_id turns tag queries into scatter-gathers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "By the user who created the tag first, so that the creator's shard owns it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "By (tag, time bucket), sorted by time within each partition",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "By tag only, with all posts for a tag in one partition forever",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "By post_id, scanning all partitions for each tag query",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling",
+    "sharding"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A follow must update both edge tables (by follower and by followee), which live on different shards. What is a sound way to keep them consistent?",
+   "explanation_md": "Answer: C. Cross-shard writes cannot share a local transaction. An event (or outbox) with idempotent consumers gives eventual consistency, with no lost edges and no duplicates. Ignoring failures leaves the two directions inconsistent, and shard-wide locks kill throughput.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Write both in parallel, and ignore failures because follows are not important",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Lock both users' entire shards during each follow",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Write one, emit an event, and update the other with idempotent retries",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Use only one table and accept scatter queries for the other direction",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling",
+    "fanout-patterns"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "When rendering a post, the app must show whether **the current user** has liked it. What is the efficient query?",
+   "explanation_md": "Answer: B. With reactions keyed by (post_id, user_id), the check is one indexed lookup, often batched for a whole page of posts. Loading a viral post's millions of reactions is wasteful, and the counter does not tell you who liked the post.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Scan the user's entire reaction history to see whether this post appears in it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A point lookup for (post_id, current_user_id) in reactions",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Check the post's total like counter",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Load all reactions for the post and search them for the current user",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user blocks someone, but the blocked person's replies still appear in the user's feed and mentions for hours. Feeds are built from cached timelines. What was missed?",
+   "explanation_md": "Answer: B. Precomputed timelines contain items from before the block, so enforcing blocks at read time (a fast per-user block set) is required. Longer cache TTLs would keep the unwanted content around even longer.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The timeline cache TTL should be increased so that feeds are rebuilt less often",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Blocks must also be checked on read, when the feed is filtered",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Blocks are impossible to enforce in cached systems",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Blocks should be stored in the same table as follows",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "500 million users follow on average 300 accounts. Each edge is stored in both directions at about 24 bytes per copy (two IDs plus a timestamp). Roughly how much storage do the edges need, before replication?",
+   "explanation_md": "Answer: A. 5 × 10⁸ × 300 = 1.5 × 10¹¹ edges, × 2 directions × 24 B = 7.2 × 10¹² B ≈ 7 TB, which is large but manageable when sharded. 3.6 TB forgets the second direction.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 7 TB",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 700 TB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 70 GB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 3.6 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A \"mutual followers\" feature shows accounts that both you and the profile you are viewing follow. Follow lists average a few hundred, but some are millions. Which approach fits?",
+   "explanation_md": "Answer: C. A mutual-follow query is a set intersection of two adjacency lists, cheap when one list is small (iterate it and probe the other), with limits for huge lists. Precomputing all pairs is quadratic, and a full table scan is far too slow.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Scan the entire follows table for edges that point at the two users",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Run a graph traversal of depth 3 from both users and compare the results",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Intersect the two following lists, starting from the smaller one",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Precompute the mutuals for every pair of users nightly",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Follower counters are updated by consuming follow/unfollow events. After a consumer bug double-processed some events, many counts are inflated, and they never correct themselves. What design would make the counters self-healing?",
+   "explanation_md": "Answer: D. The edge tables are the source of truth and counters are derived. Idempotent consumers prevent double counting, and recomputing from edges, incrementally or periodically, repairs any drift that slips through.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Make counters read-only after account creation",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store the counters in a cache with a 1-hour TTL and no source of truth behind them",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Process each event three times to average out errors",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A periodic job recomputes counts from the edge tables and fixes drift",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "social-graph-modeling",
+    "counting-at-scale"
+   ],
+   "primary_concept": "social-graph-modeling",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the main cost of **pure fan-out on read** (pull) for home feeds?",
+   "explanation_md": "Answer: C. Pull keeps writes cheap but makes every refresh a scatter-gather over hundreds of followees, so reads are expensive and slow. Writing into every follower's timeline is push's cost.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each post must be written into every follower's timeline at posting time",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Timelines use too much cache memory, because every user keeps a long precomputed list",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each feed read must fetch and merge posts from every followee",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Followers never see new posts",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What do push-model timelines usually store?",
+   "explanation_md": "Answer: A. Storing IDs keeps per-user timelines small and lets edits, deletes and counts come from the canonical post store when hydrating. Copying full posts multiplies storage and makes edits impossible.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A capped list of post IDs, hydrated at read time",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The usernames of followed accounts",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Nothing; push models compute feeds on read",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Full copies of every post body, image and comment for each follower",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do hybrid feed designs **pull** posts from very high-follower accounts instead of pushing them?",
+   "explanation_md": "Answer: D. The fan-out cost grows with the follower count. Merging a few celebrity accounts' recent posts at read time is cheap per reader and avoids huge write bursts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Celebrities post far more often than other users, which overloads the push path",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Celebrity posts are less important than other posts, so they are shown later",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Their followers are mostly inactive, so nobody reads their posts",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Pushing one celebrity post means millions of writes, delaying delivery",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should an infinite-scrolling feed be paginated?",
+   "explanation_md": "Answer: B. Cursors stay stable when new posts arrive at the top. Time-ordered IDs make \"older than X\" a simple range read. OFFSET skips or repeats items as the feed shifts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "With page numbers and OFFSET",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "With a cursor, such as \"posts older than this ID\"",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "By reloading the whole feed for each page",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "By timestamp rounded to the hour, so that each page covers exactly one hour of posts",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation",
+    "indexing-btree"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A network has 50 million posts per day and an average of 200 followers per poster. With pure fan-out on write, roughly how many timeline inserts per second is that on average?",
+   "explanation_md": "Answer: D. 50M × 200 = 10¹⁰ inserts per day, ÷ 86,400 ≈ 115,000/s, which a sharded in-memory store can handle. The real problem is the skew from celebrity posts, not the average.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 580 per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 10 million per second",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 11,500 per second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 115,000 per second",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user who has been inactive for 6 months returns. With push timelines, the system stopped fanning out to inactive users. What should happen on their first feed request?",
+   "explanation_md": "Answer: D. Skipping fan-out to inactive users saves a lot of work, and a one-time pull rebuild on return restores a normal feed. Replaying months of writes is slow, and an empty feed is a bad experience.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Show the global trending feed permanently instead of a personal feed",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Show an empty feed until someone they follow posts again",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Replay six months of fan-out writes before showing anything",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Rebuild the timeline by pulling from followees, then resume push",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user deletes a post, but it keeps appearing in followers' feeds because timelines hold its ID. What is the standard handling?",
+   "explanation_md": "Answer: C. Hydration reads the canonical post, which is marked deleted, so the post is filtered out immediately, and background jobs remove stale IDs later. A synchronous rebuild for millions of followers would make deletes very slow.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Rebuild every follower's timeline synchronously before confirming the delete",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Prevent users from deleting posts after they have been fanned out",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Filter deleted posts out during hydration, and clean timelines up asynchronously",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Wait for the timeline cache to expire on its own",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where in a feed pipeline should an engagement-ranking model run?",
+   "explanation_md": "Answer: A. Ranking is personal (it depends on the reader) and changes with fresh signals, so it runs at read time on a bounded candidate set. Scoring at write time cannot personalise, and scoring every post per request is far too expensive.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "At read time, on a few hundred candidates",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Nowhere; ranking is impossible with push timelines",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "On every post in the system for every feed request",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "At write time, scoring each post once for all followers",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation",
+    "matching-recommendations"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "With pure push, when a celebrity with 40 million followers posts, normal users' posts are delayed by minutes for everyone. Why?",
+   "explanation_md": "Answer: A. One huge fan-out consumes the shared write capacity, and everything behind it waits. Hybrid pull for high-follower accounts, or at least separate priority queues, prevents this.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The 40-million-insert fan-out job floods the shared queue and workers",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Followers' timelines have reached their cap",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The post must be approved by every follower before anyone else's posts are fanned out",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The celebrity's post is too large to store",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation",
+    "fanout-patterns"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "300 million users each have a cached timeline of 800 post IDs at 8 bytes per ID. Ignoring data-structure overhead, roughly how much memory do the timelines take?",
+   "explanation_md": "Answer: B. 3 × 10⁸ × 800 × 8 B = 1.92 × 10¹² B ≈ 1.9 TB, so the timelines must be sharded over many cache nodes. Real overhead (Redis list encoding, replication) can double that. 240 GB forgets the 8 bytes per ID.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 190 TB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 1.9 TB",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 240 GB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 19 GB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Hybrid feed read path: the user's cached timeline holds IDs from normal accounts, and they follow 4 celebrities whose posts are not fanned out. What does the read path do?",
+   "explanation_md": "Answer: B. Hybrid means merging the precomputed part with a small pull at read time, then filtering (deletes, blocks) and hydrating IDs into posts. Writing celebrity posts in at read time is pointless, and ignoring the cache turns the read into full pull.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Return only the cached timeline; celebrity posts are shown in a separate tab",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Fetch the timeline and the 4 celebrities' recent posts, merge by time/score, filter, hydrate",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Query every account the user follows, ignoring the cached timeline",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Fan out the 4 celebrities' posts into the timeline at read time, then return the timeline",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where should the cut-off between \"push\" and \"pull\" accounts be set in a hybrid feed?",
+   "explanation_md": "Answer: C. The threshold is an economic trade-off between write amplification and per-read merge work, and it should be measured on your own traffic. Fixed numbers or extremes ignore that, and \"add servers\" does not fix the burst latency.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Pull for everyone with more than 10 followers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Push for everyone, and add more servers whenever a celebrity posts",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Where fan-out write cost exceeds the per-read merge cost",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "At exactly 1,000 followers for every product, since that is the industry standard",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "feed-generation"
+   ],
+   "primary_concept": "feed-generation",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  }
+ ]
+}

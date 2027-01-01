@@ -1,0 +1,1225 @@
+{
+ "lessons": [
+  {
+   "concept": "network-evidence",
+   "body_md": "# Network evidence sources\n\nหลักฐานเครือข่าย (network evidence) มีหลายระดับ แต่ละแหล่งตอบคำถามได้ไม่เท่ากัน responder ที่ดีต้องรู้ก่อนว่า \"คำถามนี้ แหล่งไหนตอบได้ และแหล่งไหนตอบไม่ได้\" แทนที่จะเปิดทุกอย่างแล้วหวังว่าจะเจอ\n\n## แนวคิดหลัก\n\n**1. Full packet capture (PCAP)** เก็บทุกไบต์ของแพ็กเก็ต รวม payload จึงสร้างเซสชันใหม่ได้ (reconstruct session), ดึงไฟล์ที่ส่งผ่าน HTTP แบบไม่เข้ารหัสได้ และเห็นคำสั่งที่ส่งผ่านโปรโตคอล cleartext ข้อเสียคือใช้พื้นที่มาก องค์กรส่วนใหญ่จึงเก็บแบบ rolling buffer ได้ไม่กี่วัน และเห็นเฉพาะ traffic ที่ผ่านจุดติดตั้ง sensor (เช่น SPAN port หรือ network TAP)\n\n**2. NetFlow / IPFIX** เป็น flow record: ต่อหนึ่ง flow จะมี src/dst IP, src/dst port, protocol, จำนวน bytes และ packets, เวลาเริ่มและจบ และ TCP flags แต่ **ไม่มี payload** ไม่มีชื่อโดเมน ไม่มี URL ข้อดีคือเล็กมาก เก็บได้นานเป็นเดือน เหมาะกับคำถามแบบ \"host นี้คุยกับ IP นั้นไหม ส่งข้อมูลออกไปเท่าไร เมื่อไร\" ข้อควรระวังคือ **sampling** (เช่น เก็บ 1 ใน N แพ็กเก็ต) ทำให้ flow เล็ก ๆ อาจหายไปทั้งหมด และ flow ยาว ๆ อาจถูกตัดเป็นหลาย record ตาม active timeout\n\n**3. Zeek** วิเคราะห์ traffic แล้วสร้าง log แยกตามโปรโตคอล: `conn.log` (ทุก connection), `dns.log`, `http.log`, `ssl.log`, `files.log`, `x509.log` เป็นต้น Zeek ไม่ใช่ IDS แบบ signature และไม่ได้เก็บแพ็กเก็ตเต็ม แต่ให้ metadata ที่ละเอียดกว่า NetFlow มาก (เช่น query DNS, HTTP method/URI/User-Agent, SNI ของ TLS) โดยใช้พื้นที่น้อยกว่า PCAP หลายเท่า\n\n**4. Proxy log** ให้ URL เต็ม, HTTP method, status code, User-Agent และบ่อยครั้งมีชื่อผู้ใช้ (ถ้า proxy บังคับ authentication) แต่เห็นเฉพาะ traffic ที่วิ่งผ่าน proxy โปรแกรมที่ต่อออกตรงโดยไม่ผ่าน proxy จะไม่ปรากฏเลย\n\n**5. DNS log** จาก internal resolver บอกว่า client IP ไหน query ชื่ออะไร เมื่อไร ได้คำตอบอะไร ถ้าดูแค่ firewall ที่ขอบเครือข่าย จะเห็นแค่ resolver เป็นผู้ query ออกไป ไม่รู้ว่าเครื่องต้นทางคือใคร\n\n**6. Firewall log** บอกว่า connection ถูก allow หรือ deny พร้อม 5-tuple และบางรุ่นมี bytes แต่ไม่บอกว่าโปรเซสไหนหรือผู้ใช้คนไหนเป็นผู้เปิด connection\n\n**ข้อจำกัดของ TLS:** ถ้าไม่มี session key จะเห็นแค่ IP, port, ขนาด, จังหวะเวลา และข้อมูลใน handshake เช่น SNI ใน ClientHello (ยกเว้นเมื่อใช้ Encrypted Client Hello) ใน TLS 1.2 ยังเห็น certificate ของ server แต่ใน **TLS 1.3 certificate ถูกเข้ารหัส** การมี private key ของ server ไม่ช่วยถอดรหัสเมื่อใช้ key exchange แบบ (EC)DHE เพราะมี forward secrecy ต้องได้ session key ณ เวลานั้น เช่นจาก key log (`SSLKEYLOGFILE`) หรือจาก TLS inspection proxy\n\n## ตัวอย่าง\n\nบริษัท สยามโลจิสติกส์ จำกัด พบ alert ว่าโดเมน `files.example.net` อยู่ใน threat intel คำถามคือ \"เครื่องไหน query และส่งข้อมูลไปเท่าไร\"\n\n| คำถาม | แหล่งที่ตอบได้ | ทำไม |\n|---|---|---|\n| เครื่องไหน query โดเมนนี้ | DNS log ของ resolver ภายใน หรือ Zeek `dns.log` ที่วาง sensor หน้า resolver | firewall ขอบเครือข่ายเห็นแค่ resolver `10.10.0.53` |\n| ส่งข้อมูลออกเท่าไร ย้อนหลัง 30 วัน | NetFlow (เก็บ 90 วัน) | PCAP เก็บแค่ 72 ชั่วโมง |\n| URL และ User-Agent | proxy log หรือ Zeek `http.log` (ถ้าเป็น HTTP) | NetFlow ไม่มีข้อมูล layer 7 |\n| เนื้อหาที่ส่ง | PCAP ภายใน 72 ชั่วโมง และต้องไม่เข้ารหัส | ถ้าเป็น HTTPS ต้องมี key หรือหลักฐานจาก endpoint |\n\nผลคือทีมเริ่มจาก DNS log หาเครื่องต้นทาง `10.20.5.14` แล้วใช้ NetFlow หาปริมาณ bytes ขาออก และรีบ export PCAP ช่วงล่าสุดก่อน buffer ถูกเขียนทับ\n\n## สมมติฐานและการตรวจสอบ\n\nก่อนทดสอบสมมติฐาน ให้ถามว่า \"ถ้าสมมติฐานนี้จริง หลักฐานควรปรากฏที่แหล่งไหน และแหล่งนั้นครอบคลุมจุดนั้นหรือไม่\"\n\n- สมมติฐาน \"host A ส่งข้อมูลออกไป IP X เมื่อเดือนที่แล้ว\" ทดสอบด้วย NetFlow หรือ Zeek `conn.log` ย้อนหลังได้ แต่ PCAP ที่เก็บ 3 วันช่วยไม่ได้\n- สมมติฐาน \"มี lateral movement ระหว่างเครื่องใน VLAN เดียวกัน\" sensor ที่ขอบอินเทอร์เน็ตมองไม่เห็นเลย การไม่พบใน log ของ sensor นั้นจึงไม่หักล้างสมมติฐาน ต้องไปดู endpoint log หรือ sensor ภายใน\n- **การไม่มีหลักฐาน (absence of evidence)** มีความหมายก็ต่อเมื่อแหล่งนั้นครอบคลุมเส้นทางและช่วงเวลา และไม่ได้ sample ทิ้ง flow เล็ก ๆ\n- เมื่อแหล่งสองแหล่งขัดกัน (proxy เห็นน้อย แต่ NetFlow เห็นมาก) ความขัดแย้งนั้นเองคือหลักฐาน มักแปลว่ามี traffic ที่ไม่ผ่าน proxy\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ค้นชื่อโดเมนใน NetFlow ซึ่งไม่มีชื่อโดเมนอยู่เลย\n- สรุปว่า \"ไม่มี connection\" เพราะไม่พบใน NetFlow ที่ sample ไว้ หรือใน sensor ที่ไม่ได้อยู่บนเส้นทางนั้น\n- คิดว่ามี private key ของ server แล้วจะถอดรหัส TLS ที่ใช้ ECDHE ได้\n- ปล่อยให้ PCAP แบบ rolling buffer ถูกเขียนทับ ระหว่างที่ยังวิเคราะห์ log อื่นอยู่\n- เชื่อว่า firewall log บอกได้ว่าโปรเซสหรือผู้ใช้คนไหนเปิด connection\n\n## ในงานจริง\n\nresponder ควรมี \"แผนที่หลักฐานเครือข่าย\" ตั้งแต่ช่วง forensic readiness: sensor อยู่ตรงไหน เห็น traffic ส่วนไหน (north-south หรือ east-west) แต่ละแหล่งเก็บนานเท่าไร และ clock sync กันหรือไม่ เครื่องมือที่ใช้บ่อยคือ Wireshark/tshark สำหรับ PCAP, Zeek สำหรับ metadata, collector ของ NetFlow/IPFIX และ SIEM สำหรับ proxy/DNS/firewall log แล้วเชื่อมกับหลักฐาน endpoint เช่น Sysmon Event ID 3 (network connection) เพื่อรู้ว่าโปรเซสไหนเป็นผู้ต่อออก\n\n**สรุปหนึ่งบรรทัด:** เลือกแหล่งหลักฐานจากคำถาม และตรวจ coverage กับ retention ก่อนตีความว่า \"ไม่พบ\"\n"
+  },
+  {
+   "concept": "pcap-zeek-analysis",
+   "body_md": "# PCAP and Zeek analysis\n\nการวิเคราะห์ PCAP ที่มีขนาดหลายสิบ GB ด้วยการเลื่อนดูทีละแพ็กเก็ตไม่ได้ผล วิธีที่ใช้ได้จริงคือ \"สรุปก่อน แล้วค่อยเจาะ\" (summarize, then drill down): ใช้ Zeek หรือสถิติของ tshark หาบทสนทนาที่น่าสนใจ แล้วจึงเปิดเซสชันนั้นใน Wireshark\n\n## แนวคิดหลัก\n\n**Wireshark display filter** (ต่างจาก capture filter แบบ BPF เช่น `host 10.0.0.5 and port 53`) ที่ใช้บ่อย:\n\n```\nip.addr == 10.20.5.14\ntcp.port == 445\nhttp.request.method == \"POST\"\ndns.qry.name contains \"example\"\ndns.flags.response == 0\ntls.handshake.type == 1\ntls.handshake.extensions_server_name == \"cdn.example.com\"\ntcp.flags.syn == 1 && tcp.flags.ack == 0\ntcp.stream eq 12\n```\n\n**tshark** คือ Wireshark แบบ command line เหมาะกับไฟล์ใหญ่และงานที่ต้องทำซ้ำ:\n\n```\ntshark -r case.pcap -Y 'http.request' -T fields -e frame.time -e ip.src -e http.host -e http.request.uri\ntshark -r case.pcap -q -z conv,tcp\ntshark -r case.pcap -q -z follow,tcp,ascii,12\ntshark -r case.pcap --export-objects http,./objects\n```\n\n`-r` อ่านไฟล์, `-Y` ใส่ display filter, `-T fields -e` เลือก field, `-q -z` แสดงสถิติ และ `--export-objects` ดึงไฟล์ที่ส่งผ่าน HTTP ออกมา\n\n**Zeek** ประมวลผล PCAP ด้วย `zeek -r case.pcap` (ใส่ `-C` เพื่อไม่สนใจ checksum ที่ผิดจาก offloading) แล้วได้ log หลายไฟล์ ใช้ `zeek-cut` เลือกคอลัมน์ log หลักที่ต้องรู้:\n\n- `conn.log`: `ts`, `uid`, `id.orig_h`, `id.orig_p`, `id.resp_h`, `id.resp_p`, `proto`, `service`, `duration`, `orig_bytes`, `resp_bytes`, `conn_state`, `history` ค่า `conn_state` ที่พบบ่อย: `S0` (เห็น SYN แต่ไม่มีการตอบ), `REJ` (ถูกปฏิเสธ), `SF` (เปิดและปิดตามปกติ), `S1` (เปิดแล้วยังไม่ปิด), `RSTO`/`RSTR` (ฝั่ง originator หรือ responder ส่ง RST)\n- `dns.log`: `query`, `qtype_name`, `rcode_name`, `answers`, `TTLs`\n- `http.log`: `method`, `host`, `uri`, `user_agent`, `status_code`, `request_body_len`, `response_body_len`\n- `ssl.log`: `version`, `cipher`, `server_name` (SNI), `established`\n\nfield **`uid`** คือกุญแจเชื่อม log: connection เดียวกันจะมี `uid` เดียวกันใน `conn.log`, `http.log`, `ssl.log`\n\n**JA3 / JA4** เป็น fingerprint ของ TLS client จาก ClientHello JA3 นำ TLS version, cipher suites, extensions, elliptic curves และ point formats มาต่อกันแล้วทำ MD5 ส่วน JA3S ทำแบบเดียวกันกับ ServerHello ปัญหาคือเบราว์เซอร์ตระกูล Chrome สุ่มลำดับ extension ทำให้ JA3 ของ client เดิมเปลี่ยนไปเรื่อย ๆ JA4 แก้โดย **เรียงลำดับ cipher และ extension ก่อน hash** และมีส่วนที่อ่านได้ เช่น `t13d1516h2_...` (TCP, TLS 1.3, มี SNI แบบโดเมน, จำนวน cipher, จำนวน extension, ALPN) ใน Zeek ค่าทั้งสองมาจาก package เสริม ไม่ได้อยู่ใน `ssl.log` โดยค่าเริ่มต้น สิ่งสำคัญคือ fingerprint บอก **ไลบรารีหรือโปรแกรม TLS** ไม่ได้บอกผู้ใช้ และโปรแกรมปกติหลายตัวอาจมีค่าเดียวกัน\n\n## ตัวอย่าง\n\nทีมได้ PCAP 30 GB จากเหตุการณ์ที่ `10.20.5.14` สงสัยว่าถูกฝัง dropper:\n\n```\n$ zeek -C -r case.pcap\n$ zeek-cut -d ts uid id.orig_h id.resp_h id.resp_p method host uri < http.log | grep 10.20.5.14\n2026-11-03T09:12:44+0700  CpX3a91kQe2  10.20.5.14  198.51.100.12  80  GET  198.51.100.12  /a/upd.bin\n```\n\nhost ที่เป็น IP ตรง ๆ และไฟล์ `.bin` น่าสนใจ ทีมนำ `uid` ไปค้นใน `conn.log` เห็น `resp_bytes` ใหญ่และ `conn_state` เป็น `SF` จากนั้นใช้ `tshark --export-objects http,./objects` ดึงไฟล์ออกมา คำนวณ SHA-256 บันทึกลง case notes แล้วส่งต่อให้ทีม malware triage\n\n## สมมติฐานและการตรวจสอบ\n\n- `conn_state` ช่วยแยก \"พยายามเชื่อมต่อ\" ออกจาก \"เชื่อมต่อสำเร็จ\": `S0`/`REJ` จำนวนมากไปหลาย IP ที่ port เดียวกันบ่งชี้การ scan ไม่ได้พิสูจน์ว่าเข้าได้สำเร็จ\n- ความสัมพันธ์ระหว่าง `dns.log` กับ `conn.log`: ถ้า connection ไป IP หนึ่งโดยไม่มี DNS query นำหน้า อาจเป็น IP ที่ฝังในโค้ด แต่ก็อาจเป็น DNS cache ที่ query ก่อนช่วง capture, resolver อื่น หรือ DNS-over-HTTPS จึงต้องตัดคำอธิบายอื่นก่อน\n- JA3/JA4 ตรงกับ intel เป็นหลักฐานที่ต้อง corroborate กับปลายทาง SNI จังหวะเวลา และโปรเซสบน endpoint ไม่ใช่หลักฐานชี้ขาดด้วยตัวเอง\n- Blind spot: เนื้อหาใน TLS ดูไม่ได้หากไม่มี key, sensor ทิ้งแพ็กเก็ต (`missed_bytes` ใน `conn.log` สูง) ทำให้ log ไม่ครบ\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ใช้ display filter ใน capture filter หรือกลับกัน (สอง syntax นี้ไม่เหมือนกัน)\n- กรอง `dns.qry.name` แล้วลืมว่า response ก็มี field นี้ จึงเห็น IP ของ resolver ปนในผลลัพธ์\n- ตีความ JA3 ที่ตรงกับ intel ว่าเป็นหลักฐานการติดมัลแวร์แน่นอน\n- เปิด PCAP หลายสิบ GB ใน Wireshark GUI โดยไม่สรุปก่อน\n- ดึงไฟล์จาก PCAP แล้วไม่ hash และไม่บันทึกที่มา ทำให้ chain of custody ขาด\n\n## ในงานจริง\n\nลำดับงานที่ใช้บ่อย: hash PCAP ต้นฉบับ แล้วทำงานบนสำเนา → รัน Zeek → หา outlier จาก `conn.log` (ปลายทางที่พบน้อย, bytes ขาออกสูง, connection ยาวผิดปกติ) → pivot ด้วย `uid` ไป `dns.log`/`http.log`/`ssl.log` → เปิดเฉพาะ `tcp.stream` ที่สนใจใน Wireshark → export object แล้ว hash เครื่องมือ: Wireshark, tshark, Zeek, `zeek-cut` และ SIEM ที่ ingest log ของ Zeek\n\n**สรุปหนึ่งบรรทัด:** สรุปด้วย Zeek, เชื่อม log ด้วย `uid`, เจาะด้วย Wireshark และอย่าให้ fingerprint ตัดสินแทนหลักฐานอื่น\n"
+  },
+  {
+   "concept": "c2-exfil-detection",
+   "body_md": "# Detecting C2 and data exfiltration\n\nCommand and control (C2) คือช่องทางที่ผู้โจมตีใช้สั่งงานเครื่องที่ถูกเจาะ ส่วนการขโมยข้อมูลออก (data exfiltration) คือการส่งข้อมูลออกนอกองค์กร ทั้งสองอย่างทิ้งร่องรอยในเครือข่าย แม้ traffic จะเข้ารหัส เพราะ \"รูปแบบ\" ของการสื่อสาร (จังหวะ ขนาด ทิศทาง ปลายทาง) ยังมองเห็นได้\n\n## แนวคิดหลัก\n\n**1. Beaconing** malware มักติดต่อ C2 เป็นระยะ (\"check-in\") เช่น ทุก 60 วินาที โดยมักใส่ **jitter** (สุ่มคลาดเคลื่อน) เพื่อไม่ให้สม่ำเสมอเกินไป ลักษณะที่วัดได้: ช่วงห่างระหว่าง connection ที่กระจายตัวแคบ, ขนาดข้อมูลแต่ละครั้งใกล้เคียงกัน, เกิดต่อเนื่องหลายชั่วโมงหรือหลายวัน รวมทั้งช่วงที่ไม่มีผู้ใช้ เครื่องมืออย่าง RITA วิเคราะห์ Zeek log เพื่อให้คะแนน beacon จากการกระจายของช่วงเวลาและขนาด\n\n**2. แยก C2 ออกจาก benign telemetry** ซอฟต์แวร์ปกติก็ beacon: EDR agent, antivirus update, NTP, การ sync ของ cloud storage ตัวช่วยแยก:\n- **prevalence**: ปลายทางที่เกือบทุกเครื่องติดต่อ มักเป็นซอฟต์แวร์ที่ติดตั้งทั้งองค์กร ปลายทางที่มีเพียง 1-2 เครื่องน่าสนใจกว่า\n- ความเป็นเจ้าของปลายทาง อายุโดเมน และ reputation\n- User-Agent และ JA3/JA4 ที่ไม่ตรงกับโปรแกรมที่ควรอยู่บนเครื่องนั้น\n- **process attribution** บน endpoint เช่น Sysmon Event ID 3 (network connection) และ 22 (DNS query) บอกว่าโปรเซสไหนเป็นผู้ต่อ\n\n**3. DNS tunneling** ซ่อนข้อมูลใน label ของชื่อโดเมน (เช่น `4a6f686e...q.t.example.org`) และรับคำสั่งกลับใน record ประเภท TXT, NULL หรือ CNAME สัญญาณ: label ยาวและ entropy สูง, subdomain ไม่ซ้ำจำนวนมากภายใต้โดเมนเดียว, query ปริมาณสูงไปโดเมนเดียว, สัดส่วน TXT/NULL ผิดปกติ (label ยาวได้ไม่เกิน 63 octets จึงต้องแบ่งข้อมูลเป็นหลาย query)\n\n**4. Domain fronting** ใช้ CDN: ชื่อใน DNS และ SNI เป็นโดเมนที่อนุญาต (front) แต่ HTTP `Host` header ที่อยู่ในส่วนเข้ารหัสชี้ไปยัง backend ของผู้โจมตีบน CDN เดียวกัน การ block ด้วย DNS หรือ SNI จึงไม่เห็น ต้องใช้ TLS inspection เทียบ SNI กับ `Host` ผู้ให้บริการ CDN รายใหญ่หลายรายปิดกั้นเทคนิคนี้แล้ว แต่ยังควรรู้จักรูปแบบหลักฐาน\n\n**5. Port และโปรโตคอลผิดปกติ** เช่น traffic ที่ไม่ใช่ TLS บน port 443, SSH ออกไปปลายทางที่ไม่รู้จัก, connection ที่ยาวผิดปกติ (`duration` สูงใน `conn.log`)\n\n**6. Exfiltration volume and timing** ดูทิศทางของ bytes: ใน `conn.log` ถ้า `orig_bytes` สูงกว่า `resp_bytes` มากและฝั่ง originator เป็นเครื่องภายใน แปลว่าเป็นการ upload ตัวชี้วัดที่ใช้บ่อยคือ producer-consumer ratio (PCR) = (bytes ขาออก − bytes ขาเข้า) / (bytes รวม) ค่าใกล้ +1 คือส่งออกเป็นหลัก ให้เทียบกับ baseline ของเครื่องนั้น และดูเวลา (นอกเวลางาน) กับปลายทาง (cloud storage ที่องค์กรไม่ได้ใช้)\n\n## ตัวอย่าง\n\n`conn.log` ของ `10.20.5.14` (ตัดคอลัมน์):\n\n```\nts                        id.resp_h      id.resp_p  duration  orig_bytes  resp_bytes  conn_state\n2026-11-03T01:00:04+0700  203.0.113.60   443        0.41      312         148         SF\n2026-11-03T01:01:02+0700  203.0.113.60   443        0.39      309         148         SF\n2026-11-03T01:02:07+0700  203.0.113.60   443        0.44      315         148         SF\n```\n\nช่วงห่างประมาณ 58-65 วินาที ขนาดเกือบคงที่ เกิดต่อเนื่องทั้งคืน และไม่มีเครื่องอื่นในองค์กรติดต่อ `203.0.113.60` เลย การตีความ: สอดคล้องกับ beacon ของ C2 แต่ยังต้องหาโปรเซสบน endpoint ทีมดึง Sysmon Event ID 3 ของเครื่องนั้น พบว่าเป็น `rundll32.exe` ที่ไม่ควรสื่อสารออกอินเทอร์เน็ต จึงยกระดับความมั่นใจ\n\n## สมมติฐานและการตรวจสอบ\n\nใช้ ACH: สำหรับ \"38 GB ออกจาก file server ตอนตีสอง\" สมมติฐานคือ exfiltration หรือ backup ปกติ ปริมาณมากและนอกเวลางานเข้ากับ **ทั้งสอง** สมมติฐาน จึงไม่ diagnostic หลักฐานที่ diagnostic คือ ปลายทางเป็นของผู้ให้บริการ backup ที่องค์กรใช้หรือไม่ และ job log ของซอฟต์แวร์ backup มีรายการตรงเวลาหรือไม่\n\nBlind spots: C2 ที่ใช้ jitter สูงหรือ sleep ยาวจะไม่ดูเป็นคาบชัด, C2 ผ่านบริการ cloud ที่องค์กรใช้อยู่ (เช่น storage หรือ chat) ผสมกับ traffic ปกติ และ exfil แบบช้า ๆ (low and slow) อาจไม่เกิน threshold รายวัน การไม่เห็นคาบที่สม่ำเสมอจึงไม่ได้พิสูจน์ว่าไม่มี C2\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ทิ้งสมมติฐาน C2 เพราะช่วงเวลาไม่ตรงทุกครั้ง ทั้งที่ jitter ถูกตั้งใจใส่\n- ไล่ beacon ทุกตัวโดยไม่ดู prevalence จนจมอยู่กับ telemetry ของซอฟต์แวร์ปกติ\n- ใช้ปริมาณข้อมูลหรือเวลานอกงานเป็นหลักฐานชี้ขาด ทั้งที่ backup ก็มีลักษณะเดียวกัน\n- block โดเมนที่เห็นใน SNI แล้วคิดว่าตัด C2 ได้ ทั้งที่อาจเป็น domain fronting\n- เฝ้าดูต่อเพื่อเก็บข้อมูลเพิ่ม ขณะข้อมูลอ่อนไหวกำลังรั่วออกไป\n\n## ในงานจริง\n\nทำ hunt จาก Zeek `conn.log`/`dns.log` หรือ NetFlow: จัดกลุ่มตามคู่ (src, dst), คำนวณการกระจายของช่วงเวลาและขนาด, กรองปลายทางที่ prevalence สูงและเป็นที่รู้จักออก แล้ว pivot ไป endpoint เพื่อหาโปรเซส สำหรับ DNS tunneling ให้นับ unique subdomain ต่อโดเมนแม่และความยาว query เครื่องมือ: Zeek, RITA, SIEM, Sysmon/EDR และ TLS inspection proxy เมื่อยืนยันแล้วให้ประสานกับการ containment ใน egress\n\n**สรุปหนึ่งบรรทัด:** ดูรูปแบบ (จังหวะ ขนาด ทิศทาง prevalence) ไม่ใช่ดูแค่ปลายทาง แล้วยืนยันด้วยโปรเซสบน endpoint ทุกครั้ง\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "ข้อใดอธิบายสิ่งที่ NetFlow / IPFIX record เก็บได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: B. NetFlow/IPFIX เป็น flow metadata: 5-tuple, ปริมาณ bytes/packets, เวลาและ TCP flags ไม่มี payload จึงเก็บได้นาน ชื่อโดเมนและ URL เป็นข้อมูล layer 7 ที่ต้องดูจาก DNS/proxy log หรือ Zeek ส่วนชื่อโปรเซสและผู้ใช้ต้องมาจาก endpoint เช่น Sysmon",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ชื่อโดเมนและ URL ที่ client เรียก พร้อม IP ของปลายทางที่ resolve ได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "5-tuple, จำนวน bytes/packets และเวลาของ flow แต่ไม่มี payload",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ชื่อโปรเซสและผู้ใช้บนเครื่องต้นทางที่เป็นผู้เปิด connection นั้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สำเนาแพ็กเก็ตทั้งหมดแบบบีบอัด รวม payload",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมมี PCAP ของการเชื่อมต่อ TLS 1.3 แต่ไม่มี session key ข้อมูลใดที่ยัง **มองเห็นได้** จาก capture นี้",
+   "explanation_md": "Answer: B. เมื่อไม่มี key จะเห็นได้แค่ metadata และข้อมูลใน ClientHello เช่น SNI (ยกเว้นใช้ Encrypted Client Hello) ใน TLS 1.3 certificate ของ server ถูกเข้ารหัสแล้ว ต่างจาก TLS 1.2 ที่ส่ง certificate แบบ plaintext ส่วน URL, header และ body อยู่ในส่วนที่เข้ารหัสทั้งหมด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "URL path และ HTTP header ทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "SNI (ถ้าไม่ใช้ ECH), IP, port, ขนาดและจังหวะเวลาของแพ็กเก็ต",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เนื้อหาไฟล์ที่ upload ถ้าใช้ Wireshark Export Objects แบบ HTTP",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "certificate ของ server แบบ plaintext เหมือนกับใน handshake ของ TLS 1.2",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เมื่อเทียบกับ NetFlow แล้ว proxy log ของ web proxy ที่บังคับ authentication ให้ข้อมูลอะไรเพิ่มขึ้นมา",
+   "explanation_md": "Answer: C. proxy log ให้ข้อมูล layer 7 (URL, method, status, User-Agent) และชื่อผู้ใช้เมื่อ proxy บังคับ authentication ซึ่ง NetFlow ไม่มี แต่ proxy เห็นเฉพาะ traffic ที่วิ่งผ่านตัวมัน โปรแกรมที่ต่อออกตรงและ traffic ภายใน VLAN จะไม่ปรากฏ และไม่เห็น payload ของ HTTPS ถ้าไม่ได้ทำ TLS inspection",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อมูลทุก connection ขาออก รวมถึงโปรแกรมที่ต่อออกตรงโดยไม่ผ่าน proxy",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "payload ของ HTTPS แม้ไม่ได้ทำ TLS inspection",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "URL เต็ม, method, status code, User-Agent และชื่อผู้ใช้",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "การเชื่อมต่อ east-west ระหว่างเครื่องภายใน VLAN เดียวกันทั้งหมด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบายสิ่งที่ Zeek ผลิตออกมาเมื่อวิเคราะห์ traffic ได้ถูกต้อง",
+   "explanation_md": "Answer: B. Zeek เป็น network security monitor ที่แปลง traffic เป็น metadata log ตามโปรโตคอล (`conn.log`, `dns.log`, `http.log`, `ssl.log` ฯลฯ) ใช้พื้นที่น้อยกว่า PCAP มาก มันไม่ใช่ IDS แบบ signature เป็นหลัก ไม่ได้เก็บแพ็กเก็ตเต็ม และไม่ได้ทำงาน inline เพื่อ block",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "rule ที่ block traffic แบบ inline ที่ firewall ขององค์กรโดยอัตโนมัติ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "log ที่มีโครงสร้างแยกตามโปรโตคอล เช่น conn, dns, http และ ssl",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "alert จากการจับคู่ signature แบบเดียวกับ Snort เท่านั้น ไม่มี log อื่น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สำเนา PCAP เต็มของทุกเซสชัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Threat intel แจ้งว่าโดเมน `files.example.net` เป็นอันตราย firewall log ที่ขอบเครือข่ายแสดงว่ามีเพียง `10.10.0.53` (DNS resolver ภายใน) ที่ query โดเมนนี้ออกไป เครื่อง client ทุกเครื่องใช้ resolver นี้ ทีมต้องการรู้ว่าเครื่อง client ใดเป็นต้นทาง ขั้นตอนถัดไปที่ดีที่สุดคืออะไร",
+   "explanation_md": "Answer: D. firewall ที่ขอบเครือข่ายเห็นแค่ resolver เป็นผู้ query ออกไป เครื่อง client ตัวจริงจะปรากฏใน query log ของ resolver หรือ sensor ที่อยู่หน้า resolver การสรุปว่า resolver ถูกเจาะคือการตีความผิดว่าผู้ส่งต่อ query เป็นต้นเหตุ และ NetFlow ไม่มีชื่อโดเมนให้ค้น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ค้นชื่อ `files.example.net` ใน NetFlow ย้อนหลังเพื่อหาเครื่องต้นทาง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สรุปว่า resolver `10.10.0.53` ถูกเจาะ แล้ว isolate เครื่องนั้นทันที",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "block โดเมนที่ firewall แล้วปิดเคส",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ดึง query log ของ resolver ภายใน เพื่อหา client IP ต้นทาง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "network-evidence",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สมมติฐาน: \"`10.20.5.14` ส่งข้อมูลออกไปยัง `203.0.113.50` ผ่าน HTTPS เมื่อวันที่ 3 พ.ย.\" วันนี้คือ 20 พ.ย. องค์กรเก็บ NetFlow 90 วัน, PCAP แบบ rolling buffer 72 ชั่วโมง, มี Zeek log 30 วัน และ subnet นี้ไม่ผ่าน proxy หลักฐานใดทดสอบสมมติฐานนี้ได้ดีที่สุด",
+   "explanation_md": "Answer: D. NetFlow และ `conn.log` ยังครอบคลุมวันที่ 3 พ.ย. และบอกปริมาณ bytes ขาออกกับเวลาได้ ซึ่งตรงกับสิ่งที่สมมติฐานทำนาย PCAP ถูกเขียนทับไปแล้วเพราะเก็บแค่ 72 ชั่วโมง ส่วน `http.log` ไม่มีรายการของ HTTPS เพราะเนื้อหา HTTP อยู่ในส่วนที่เข้ารหัส",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รายการ URL ใน Zeek `http.log` ของวันนั้นที่ host ตรงกับ IP ปลายทาง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "PCAP ของวันที่ 3 พ.ย. เพื่อเปิดดูเนื้อหาที่ถูกส่งออกไปใน Wireshark",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ถอดรหัส TLS ย้อนหลังด้วย private key ของ server ปลายทางเมื่อได้ตัวมาแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "flow ขาออกวันที่ 3 พ.ย. ใน NetFlow หรือ Zeek `conn.log` ของคู่ IP นี้ พร้อม bytes",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "network-evidence",
+    "hypothesis-formulation"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "firewall log หนึ่งบรรทัด:\n\n```\n2026-11-03T02:14:09+07:00 fw01 action=allow proto=tcp src=10.20.5.14 sport=51544 dst=198.51.100.7 dport=443 sent_bytes=48213377 rcvd_bytes=91204 duration=611\n```\n\nข้อสรุปใด **ไม่สามารถ** ยืนยันได้จาก log นี้เพียงลำพัง",
+   "explanation_md": "Answer: A. firewall log ให้ 5-tuple, ทิศทางและปริมาณ bytes, ระยะเวลาและ action แต่ไม่บอกเนื้อหาข้อมูล โปรเซส หรือผู้ใช้ การระบุว่าเป็นไฟล์ลูกค้าและใครเป็นผู้ส่งต้องใช้หลักฐานจาก endpoint หรือ DLP/proxy ประกอบ ส่วนอัตราส่วน bytes ขาออกต่อขาเข้าคำนวณได้จาก log นี้โดยตรง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อมูลที่ส่งออกไปคือไฟล์ลูกค้า และผู้ใช้ที่ login อยู่เป็นผู้ส่ง",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "`10.20.5.14` ส่งข้อมูลออกไปมากกว่าที่ได้รับกลับมาหลายร้อยเท่า",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปลายทางคือ `198.51.100.7` port 443",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "connection นี้ถูก firewall อนุญาตและเปิดอยู่ประมาณสิบนาที",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เหตุการณ์ยังดำเนินอยู่ sensor PCAP เก็บแบบ rolling buffer 48 ชั่วโมง, Zeek log เก็บ 30 วัน และ NetFlow เก็บ 90 วัน ทีมต้องรักษาหลักฐานเครือข่ายของช่วงที่เกี่ยวข้อง ควรเรียงลำดับการ preserve อย่างไร",
+   "explanation_md": "Answer: C. หลักการเดียวกับ order of volatility: เก็บสิ่งที่จะหายเร็วที่สุดก่อน PCAP จะถูกเขียนทับภายใน 48 ชั่วโมงจึงต้องมาก่อน ตามด้วย Zeek (30 วัน) และ NetFlow (90 วัน) การรอวิเคราะห์ Zeek ให้เสร็จก่อนเสี่ยงต่อการเสีย PCAP ช่วงสำคัญไป",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "export NetFlow ก่อนเพราะครอบคลุมนานที่สุด แล้ว Zeek log แล้วจึง PCAP",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "export ทุกแหล่งพร้อมกันหลังจาก containment เสร็จและสถานการณ์สงบแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "export PCAP ช่วงที่เกี่ยวข้องก่อน แล้ว Zeek log แล้วจึง NetFlow",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "วิเคราะห์ Zeek log ให้เสร็จก่อน แล้วค่อยตัดสินว่าต้อง export PCAP หรือไม่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence",
+    "order-of-volatility"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมดูแล web server ภายในที่ใช้ TLS 1.2 แบบ ECDHE และมี private key ของ server ผู้วิเคราะห์โหลด private key เข้า Wireshark เพื่อถอดรหัส PCAP ที่จับไว้เมื่อวาน แต่ถอดไม่ได้ สาเหตุคืออะไร",
+   "explanation_md": "Answer: D. เมื่อใช้ key exchange แบบ (EC)DHE session key ถูกสร้างจากค่าชั่วคราวที่ไม่ถูกส่งหรือเก็บไว้ private key ของ server จึงไม่พอที่จะถอดรหัสย้อนหลัง ต้องมี key log (เช่น `SSLKEYLOGFILE`) หรือ TLS inspection ณ เวลานั้น JA3 เป็นแค่ fingerprint ของ ClientHello ไม่เกี่ยวกับการถอดรหัส",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "TLS 1.2 เข้ารหัส handshake ทั้งหมด Wireshark จึงหา cipher suite ไม่เจอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "private key ต้องแปลงเป็น JA3 hash ก่อนจึงจะนำไปใช้กับ PCAP ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Wireshark ถอดรหัส TLS ได้เฉพาะเมื่อเปิด capture แบบ live ขณะเกิดเหตุเท่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ECDHE มี forward secrecy ต้องใช้ session key ไม่ใช่ private key",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "network-evidence"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้วิเคราะห์ค้น NetFlow ที่ router ขอบเครือข่ายแล้วไม่พบ flow ใดจาก `10.20.5.14` ไปยัง C2 `203.0.113.80` ตลอด 7 วัน จึงสรุปว่า \"เครื่องนี้ไม่เคยติดต่อ C2\" ข้อมูลเพิ่มเติม: router ตั้ง sampled NetFlow 1 ใน 1000 แพ็กเก็ต และ beacon ของมัลแวร์ตัวนี้มีขนาดเพียงไม่กี่แพ็กเก็ตต่อครั้ง ข้อประเมินใดถูกต้องที่สุด",
+   "explanation_md": "Answer: A. absence of evidence มีความหมายเฉพาะเมื่อแหล่งหลักฐานครอบคลุมพฤติกรรมนั้น sampled NetFlow 1:1000 กับ beacon ไม่กี่แพ็กเก็ตมีโอกาสสูงที่จะไม่ถูกบันทึก จึงต้องตรวจ Zeek `conn.log`, DNS log หรือ Sysmon Event ID 3 ก่อนสรุป การบอกว่าการไม่พบพิสูจน์ว่ามัลแวร์ใช้ DNS ก็เป็นการกระโดดไปข้อสรุปจากการไม่มีหลักฐานเช่นกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อสรุปยังอ่อน เพราะ sampling อาจไม่บันทึก flow เล็ก ๆ เลย ต้องตรวจแหล่งอื่น",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ข้อสรุปถูกต้อง เพราะถ้ามี C2 ก็ต้องเห็นอย่างน้อยหนึ่ง flow ในเจ็ดวัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ข้อสรุปผิด และ NetFlow ที่ว่างเปล่านี้พิสูจน์ว่ามัลแวร์เปลี่ยนไปใช้ DNS",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อสรุปถูกต้อง เพราะ NetFlow บันทึกทุก connection ที่ผ่าน router เสมอ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence",
+    "hypothesis-formulation"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เวลา 22:00-23:00 proxy log แสดงว่าผู้ใช้ของ `10.20.5.14` upload ไปยัง `share.example.com` รวม 2 MB ส่วน firewall log ช่วงเวลาเดียวกันแสดง connection ตรงจาก `10.20.5.14` (ไม่ผ่าน IP ของ proxy) ไป `198.51.100.20:443` ส่งออก 4 GB นโยบาย egress อนุญาต port 443 ออกตรงสำหรับ subnet นี้ สมมติฐานใดได้รับการสนับสนุนดีที่สุด",
+   "explanation_md": "Answer: A. ความขัดแย้งระหว่างสองแหล่งคือหลักฐาน: connection 4 GB ไม่ได้วิ่งผ่าน proxy และนโยบายเปิดให้ออกตรงได้ จึงเข้ากับสมมติฐานว่ามีโปรเซสอื่นต่อออกตรง ขั้นต่อไปคือหาโปรเซสด้วย Sysmon Event ID 3 การยึด proxy log เป็นความจริงทั้งหมดคือการมองข้ามว่า proxy เห็นเฉพาะ traffic ที่ผ่านมัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "มีโปรเซสต่อออกตรงโดยเลี่ยง proxy และส่งข้อมูลที่ proxy มองไม่เห็น",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "firewall นับ bytes ซ้ำจาก retransmission ตัวเลข 4 GB จึงคลาดเคลื่อนไปมาก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผู้ใช้ upload ผ่านเบราว์เซอร์ แต่ proxy ตัด log",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "มีข้อมูลออกไปเพียง 2 MB เพราะ proxy log เป็นแหล่งที่น่าเชื่อถือที่สุดเรื่อง web",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรมี Zeek sensor ติดตั้งเฉพาะที่ uplink ไปอินเทอร์เน็ต ทีมสงสัยว่า `10.1.1.5` ใช้ SMB เชื่อมต่อไป `10.1.1.9` ซึ่งอยู่ใน VLAN เดียวกัน ค้น `conn.log` แล้วไม่พบ connection ใดระหว่างสองเครื่อง ขั้นตอนที่ดีที่สุดคืออะไร",
+   "explanation_md": "Answer: C. traffic ระหว่างเครื่องใน VLAN เดียวกัน (east-west) ไม่ผ่าน uplink sensor จึงมองไม่เห็นเลย การไม่พบใน `conn.log` นี้จึงไม่หักล้างสมมติฐาน หลักฐานที่ครอบคลุมคือ log บนเครื่องปลายทาง เช่น 4624 logon type 3 หรือ Sysmon Event ID 3 ส่วน proxy ไม่ได้รับ SMB และการรอ traffic ใหม่ไม่ช่วยทดสอบสิ่งที่เกิดไปแล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ขยาย retention ของ Zeek ที่ uplink แล้วรอดูว่าจะมี connection ใหม่เกิดขึ้นหรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สรุปว่าไม่มี lateral movement เพราะ Zeek ไม่พบ connection SMB ระหว่างสองเครื่อง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตรวจ log บน `10.1.1.9` เช่น 4624 logon type 3 และ Sysmon Event ID 3",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ค้น proxy log หา SMB จาก `10.1.1.5` เพราะ proxy เห็นทุก protocol ขององค์กร",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "network-evidence",
+    "lateral-movement"
+   ],
+   "primary_concept": "network-evidence",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Wireshark display filter ใดแสดงเฉพาะ HTTP request ที่ใช้ method POST",
+   "explanation_md": "Answer: C. field ที่ถูกต้องคือ `http.request.method` และเทียบกับ string `\"POST\"` ส่วน `http.request.uri contains \"POST\"` ค้นคำในชื่อ path ไม่ใช่ method ส่วน `tcp port 80 and POST` เป็นรูปแบบคล้าย BPF capture filter ซึ่งเป็นคนละ syntax กับ display filter และไม่มีคำว่า POST ให้ใช้ `http.response.code` เป็นตัวเลข status ไม่ใช่ method",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "`tcp port 80 and POST`",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "`http.request.uri contains \"POST\"`",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "`http.request.method == \"POST\"`",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "`http.response.code == \"POST\"`",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน Zeek `conn.log` ค่า `conn_state` = `S0` หมายถึงอะไร",
+   "explanation_md": "Answer: C. `S0` คือเห็น connection attempt แต่ไม่มี reply ส่วน `SF` คือเปิดและปิดตามปกติ, `REJ` คือถูกปฏิเสธ และ `S1` คือเปิดแล้วแต่ยังไม่ปิด การแยกค่าเหล่านี้ช่วยแยก \"พยายาม\" ออกจาก \"สำเร็จ\"",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปลายทางปฏิเสธความพยายามเชื่อมต่อด้วยการตอบกลับเป็น RST",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "connection เปิดสำเร็จแล้วแต่ยังไม่เห็นการปิดก่อนจบ capture",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เห็นความพยายามเชื่อมต่อ (SYN) แต่ไม่เห็นการตอบกลับจากปลายทางเลย",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "connection เปิดและปิดตามปกติครบทั้งสองฝั่งโดยไม่มีข้อผิดพลาดใด ๆ เลย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "field `uid` ใน Zeek log มีประโยชน์อย่างไรต่อการสืบสวน",
+   "explanation_md": "Answer: D. `uid` เป็นรหัสเฉพาะของแต่ละ connection ที่ Zeek ใส่ในทุก log ที่เกี่ยวข้อง จึงใช้ pivot จากบรรทัดใน `http.log` ไปหา `duration` และ bytes ใน `conn.log` ได้ มันไม่ได้ระบุผู้ใช้หรือเครื่อง และไม่ใช่ file hash",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ระบุตัวผู้ใช้ที่ login อยู่บนเครื่องต้นทางของ connection นั้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น hash ของไฟล์ที่ส่งใน connection ใช้ค้นใน threat intel ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รหัสประจำเครื่องที่คงที่แม้เปลี่ยน IP",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เชื่อม connection เดียวกันข้าม log หลายชนิดของ Zeek",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "JA3 fingerprint สร้างจากข้อมูลส่วนใด",
+   "explanation_md": "Answer: B. JA3 นำ TLS version, cipher suites, extensions, elliptic curves และ point formats จาก ClientHello มาต่อกันแล้วทำ MD5 จึงเป็น fingerprint ของ TLS client stack การ hash certificate ของ server เป็นอีกเรื่องหนึ่ง และ JA3 ไม่รวม SNI หรือ IP",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อมูล hardware และ MAC address ของอุปกรณ์ที่เป็นผู้เชื่อมต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "field ใน TLS ClientHello เช่น version, ciphers, extensions, curves",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ชื่อ SNI ของปลายทางรวมกับ IP และ port ของ client แล้วนำไป hash",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "certificate ของ server ที่ส่งมาใน handshake แล้วนำไปทำ SHA-256",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้วิเคราะห์รันคำสั่ง:\n\n```\ntshark -r case.pcap -Y 'dns.qry.name contains \"update-example\"' -T fields -e frame.time -e ip.src -e dns.qry.name\n```\n\nผลลัพธ์มีบรรทัดที่ `ip.src` เป็น `10.10.0.53` (DNS resolver) ปนอยู่ครึ่งหนึ่ง สาเหตุและวิธีแก้คืออะไร",
+   "explanation_md": "Answer: A. DNS response คัดลอกส่วน question มาด้วย จึงมี `dns.qry.name` ตรงกับ filter และ `ip.src` ของ response คือ resolver การเพิ่ม `dns.flags.response == 0` ทำให้เหลือเฉพาะ query การสรุปว่า resolver ติดมัลแวร์คือการตีความ artifact ผิด และ `-f` เป็น capture filter สำหรับการจับแบบ live ไม่ใช่การกรองไฟล์",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "response ก็มี `dns.qry.name` ต้องเพิ่ม `dns.flags.response == 0`",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ต้องใช้ `-f` แทน `-Y` เพราะ `-Y` ใช้ได้กับ field ของ HTTP เท่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "resolver เป็นผู้ query โดเมนเอง จึงเป็นเครื่องที่ติดมัลแวร์ด้วย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "`-Y` จับ traffic แบบ live ทำให้ได้แพ็กเก็ตของ resolver ปนเข้ามา",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อมูลจาก `conn.log` (ตัดคอลัมน์):\n\n```\nts                        id.orig_h   id.resp_h   id.resp_p  orig_bytes  resp_bytes  conn_state\n2026-11-03T02:14:01+0700  10.20.5.14  10.20.7.1   445        0           0           S0\n2026-11-03T02:14:01+0700  10.20.5.14  10.20.7.2   445        0           0           REJ\n2026-11-03T02:14:01+0700  10.20.5.14  10.20.7.3   445        0           0           S0\n2026-11-03T02:14:02+0700  10.20.5.14  10.20.7.4   445        0           0           S0\n2026-11-03T02:14:02+0700  10.20.5.14  10.20.7.5   445        0           0           REJ\n```\n\n(มีรูปแบบเดียวกันอีก 250 บรรทัดไปยัง `10.20.7.0/24`) ข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. `S0` และ `REJ` คือความพยายามที่ไม่มีการตอบหรือถูกปฏิเสธ และไม่มี bytes ไปยังหลายร้อย IP ใน 1-2 วินาที เป็นรูปแบบของการ scan จาก `10.20.5.14` (ซึ่งเป็น `id.orig_h` คือฝั่งเริ่ม) การสรุปว่าเข้าถึงได้สำเร็จต้องเห็น `SF` และ bytes จริง bytes ที่เป็นศูนย์ไม่ได้ทำให้พฤติกรรมนี้ปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องใน `10.20.7.0/24` กำลังต่อกลับมา",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นการ scan port 445 ทั้ง subnet ยังไม่เห็นการเชื่อมต่อที่สำเร็จ",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น traffic SMB ปกติ เพราะ bytes เป็นศูนย์ จึงไม่มีข้อมูลรั่วออกไป",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "`10.20.5.14` เข้าถึง SMB share ของทุกเครื่องใน subnet ได้สำเร็จแล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis",
+    "lateral-movement"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมได้ PCAP ขนาด 40 GB ครอบคลุม 2 วัน และต้องหาว่า `10.20.5.14` คุยกับปลายทางภายนอกใดบ้างที่ผิดปกติ ขั้นตอนแรกที่มีประสิทธิภาพที่สุดคืออะไร",
+   "explanation_md": "Answer: D. วิธีที่ได้ผลคือสรุปก่อนแล้วเจาะ: Zeek แปลง 40 GB เป็น log ที่ค้นและจัดกลุ่มได้ทันที แล้วจึงเปิดเฉพาะ `tcp.stream` ที่น่าสนใจใน Wireshark การไล่ดูทีละแพ็กเก็ตใน GUI ช้าเกินไปสำหรับไฟล์ขนาดนี้ และการทิ้ง HTTPS ทำให้เสีย metadata อย่าง SNI ขนาด และจังหวะเวลา",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตัด PCAP ทิ้งให้เหลือแค่ port 80 เพราะ HTTPS อ่านเนื้อหาไม่ได้อยู่แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Export Objects ทุกไฟล์ออกมาก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เปิดไฟล์ทั้งหมดใน Wireshark GUI แล้วไล่ดูทีละแพ็กเก็ตตามลำดับเวลา",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "รัน Zeek กับสำเนา PCAP แล้วสรุปปลายทางจาก `conn.log` ก่อน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "JA3 hash ของ traffic จาก `10.20.5.14` ไป `203.0.113.9:443` ตรงกับค่าที่ threat intel ระบุว่าเป็นของมัลแวร์ตระกูลหนึ่ง การตีความใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. JA3 บอกว่า client ใช้ TLS library และการตั้งค่าแบบใด โปรแกรมปกติที่ใช้ library เดียวกันอาจได้ค่าเดียวกัน จึงเป็นข้อบ่งชี้ที่ต้องยืนยันด้วยหลักฐานอื่น การ reimage ทันทีทั้งที่ยังไม่ยืนยันเสี่ยงทั้งทำลายหลักฐานและตัดสินผิด JA3 มาจาก ClientHello ไม่ขึ้นกับ certificate ของ server และไม่ได้ระบุตัวบุคคล",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นข้อบ่งชี้ที่ต้อง corroborate กับ SNI จังหวะเวลา และโปรเซสบนเครื่อง",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "แสดงว่าผู้ใช้ของเครื่องนั้นเป็นคนเดียวกับผู้ที่ควบคุมมัลแวร์ตัวนั้น",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นหลักฐานชี้ขาดว่าเครื่องติดมัลแวร์ตระกูลนั้น ให้ reimage ได้ทันที",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่มีความหมาย เพราะ JA3 เปลี่ยนทุกครั้งที่ปลายทางเปลี่ยน certificate",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis",
+    "iocs-pyramid-of-pain"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บรรทัดจาก Zeek `http.log` (ตัดคอลัมน์):\n\n```\nts                        uid          id.orig_h   id.resp_h      method  host           uri          user_agent   request_body_len  response_body_len  status_code\n2026-11-03T03:02:51+0700  CkL9bq2wWz1  10.20.5.14  203.0.113.30   POST    203.0.113.30   /submit.php  Mozilla/4.0  52340             0                  200\n```\n\nข้อใดอธิบายสิ่งที่บรรทัดนี้แสดงได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: B. `request_body_len` คือขนาด body ที่ client ส่งไป ส่วน `response_body_len` เป็นศูนย์ไม่ได้แปลว่าถูกปฏิเสธ เพราะ `status_code` คือ 200 ทิศทางของข้อมูลจึงเป็นการ upload ไม่ใช่ download ส่วนเนื้อหาต้องดูจาก PCAP หรือ `files.log` โดย pivot ด้วย `uid`",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "server ปฏิเสธ request เพราะ response body ว่างเปล่าเป็นศูนย์ไบต์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "client upload body ราว 52 KB ไปยัง host ที่อ้างด้วย IP ตรง และได้ 200",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "บรรทัดนี้พิสูจน์ว่าข้อมูลที่ส่งไปเป็นไฟล์ลับของบริษัทอย่างแน่นอน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "client ดาวน์โหลดไฟล์ขนาด 52 KB จาก server แล้วบันทึกลงดิสก์สำเร็จ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน 1 ชั่วโมง `10.20.5.22` มี TLS connection ไปหลายปลายทาง ผู้วิเคราะห์พบ JA3 hash ต่างกันกว่า 40 ค่า แต่ JA4 ของ connection ทั้งหมดเป็นค่าเดียวกัน `t13d1516h2_...` และเครื่องนี้ติดตั้ง Chrome สมมติฐานใดได้รับการสนับสนุนดีที่สุด",
+   "explanation_md": "Answer: D. Chrome สุ่มลำดับ TLS extension ใน ClientHello JA3 ซึ่ง hash ตามลำดับที่ปรากฏจึงเปลี่ยนไปเรื่อย ๆ ส่วน JA4 เรียงลำดับ cipher และ extension ก่อน hash จึงคงที่ หลักฐานนี้เข้ากับ client ตัวเดียวดีที่สุด สมมติฐานว่ามีมัลแวร์ 40 ตัวไม่อธิบายว่าทำไม JA4 จึงเหมือนกันทุก connection",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "มีโปรแกรม TLS ต่างกันกว่า 40 ตัวบนเครื่อง ซึ่งบ่งชี้ว่ามีมัลแวร์หลายตัวทำงานอยู่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ผู้โจมตีตั้งใจปลอม JA4 ให้คงที่ เพื่อซ่อนการใช้เครื่องมือ C2 หลายตัวพร้อมกัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Zeek คำนวณ JA3 ผิดเพราะ checksum เสีย จึงควรทิ้งข้อมูล TLS ของเครื่องนี้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "client ตัวเดียว (Chrome) สุ่มลำดับ extension JA3 จึงเปลี่ยนแต่ JA4 คงที่",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Zeek log ช่วง 10:00-10:05:\n\n```\ndns.log  10:00:01  10.1.2.3  query=update.example.net  answers=203.0.113.77\nconn.log 10:00:01  10.1.2.3 -> 203.0.113.77:443  conn_state=SF\nconn.log 10:00:03  10.1.2.8 -> 203.0.113.77:443  conn_state=SF\n```\n\n`dns.log` ทั้งวันไม่มี query ใดจาก `10.1.2.8` ไปที่ `update.example.net` ผู้วิเคราะห์อยากสรุปว่า \"มัลแวร์บน `10.1.2.8` ใช้ IP ที่ฝังในโค้ด\" ข้อประเมินใดดีที่สุด",
+   "explanation_md": "Answer: C. การไม่มี DNS query นำหน้าเข้ากับหลายสมมติฐาน: IP ฝังในโค้ด, คำตอบที่ cache ไว้ก่อนช่วง log, การใช้ resolver ภายนอกหรือ DNS-over-HTTPS ที่ sensor ไม่เห็น จึงต้องตรวจ DNS log ย้อนหลังและ DNS cache/Sysmon Event ID 22 บนเครื่องก่อนสรุป การตัด `10.1.2.8` ออกเพราะไม่มี query ก็ผิด เพราะมันต่อไป IP เดียวกันจริง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "สรุปได้ทันที เพราะไม่มี DNS นำหน้า",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "`10.1.2.8` ไม่เกี่ยวข้อง เพราะไม่ได้ query โดเมนต้องสงสัยใน dns.log เลย",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยังสรุปไม่ได้ อาจมาจาก DNS cache, resolver อื่น หรือ DoH",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Zeek ทำงานผิดพลาด จึงควรตัด connection ของ `10.1.2.8` ออกจากการวิเคราะห์",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "PCAP แสดงว่า `10.20.5.14` ดาวน์โหลด `/a/upd.bin` ผ่าน HTTP จาก `198.51.100.12` แล้ว 2 นาทีต่อมาดาวน์โหลดไฟล์ขนาดใกล้เคียงกันผ่าน HTTPS จาก `cdn.example.org` ทีมไม่มี TLS key และต้องการตัวอย่างไฟล์ไปทำ malware triage ขั้นตอนใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. ไฟล์ที่ส่งผ่าน HTTP แบบ cleartext ดึงออกจาก PCAP ได้ด้วย Export Objects หรือ `tshark --export-objects` แล้วต้อง hash และบันทึกที่มา ส่วนไฟล์ใน HTTPS เข้ารหัส ทั้ง JA3 และ file carving ช่วยไม่ได้ จึงต้องเก็บจากดิสก์หรือหน่วยความจำของ endpoint การทำงานบนสำเนาของ PCAP ไม่ได้เปลี่ยนหลักฐานต้นฉบับ จึงไม่จำเป็นต้องรอ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Export Objects ไฟล์จาก HTTP แล้ว hash ส่วนไฟล์ HTTPS เก็บจาก endpoint",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ใช้ JA3 ของเซสชัน HTTPS เป็น key เพื่อถอดรหัสแล้วดึงไฟล์ทั้งสองออกจาก PCAP",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "carve ไฟล์จากแพ็กเก็ต HTTPS ด้วย foremost เพราะ header ของไฟล์ยังมองเห็นได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "รอจนได้ไฟล์ทั้งสองจาก endpoint แล้วค่อยแตะ PCAP เพื่อไม่ให้หลักฐานเปลี่ยน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "pcap-zeek-analysis",
+    "malware-triage",
+    "chain-of-custody"
+   ],
+   "primary_concept": "pcap-zeek-analysis",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ลักษณะใดของ traffic ที่บ่งชี้ C2 beaconing มากที่สุด",
+   "explanation_md": "Answer: C. beacon คือการ check-in อัตโนมัติ จึงมีจังหวะซ้ำ (แม้มี jitter) ขนาดคล้ายกันและเกิดต่อเนื่องแม้ไม่มีผู้ใช้ connection ใหญ่ครั้งเดียวเข้ากับ exfiltration หรือการ upload ปกติมากกว่า ส่วน query ไปโดเมนยอดนิยมจากหลายเครื่องเป็นพฤติกรรมปกติขององค์กร",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "connection เดียวที่ส่งข้อมูลปริมาณมากไปยังปลายทางใหม่ในช่วงเวลางาน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "แพ็กเก็ต ICMP echo request ไปยัง gateway ภายในจากเครื่องของผู้ดูแลระบบ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "connection ไปปลายทางเดิมเป็นระยะ ขนาดคล้ายกัน ต่อเนื่องนานหลายชั่วโมง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "การ query DNS ไปโดเมนยอดนิยมจำนวนมากจากหลายเครื่องในเวลาเดียวกัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สัญญาณใดใน DNS log ที่บ่งชี้ DNS tunneling มากที่สุด",
+   "explanation_md": "Answer: B. DNS tunneling เข้ารหัสข้อมูลไว้ใน label ทำให้ชื่อยาว สุ่ม และไม่ซ้ำ ภายใต้โดเมนแม่เดียวที่ผู้โจมตีคุม และมักใช้ TXT/NULL เพื่อรับข้อมูลกลับ TTL สั้นหรือ NXDOMAIN ไม่กี่ครั้งเป็นเรื่องปกติที่พบทั่วไป ไม่ได้บ่งชี้ tunneling",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "query A ไปโดเมนของบริษัทที่มี TTL สั้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "subdomain ยาว entropy สูง ไม่ซ้ำกันจำนวนมากใต้โดเมนเดียว และ TXT query สูง",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "query ประเภท PTR ไปยัง IP ภายในจาก server ที่ทำ reverse lookup ใน log",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "rcode `NXDOMAIN` เพียงไม่กี่ครั้งจากการพิมพ์ชื่อเว็บไซต์ผิดของผู้ใช้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Domain fronting คืออะไร",
+   "explanation_md": "Answer: B. domain fronting อาศัยการที่ CDN route ตาม `Host` header ภายใน TLS ขณะที่ DNS และ SNI เห็นเพียงโดเมนที่ดูปลอดภัย การ block ด้วย DNS หรือ SNI จึงไม่เห็นปลายทางจริง typosquatting, fast flux และ DNS tunneling เป็นเทคนิคอื่นที่มีหลักฐานต่างกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "การเปลี่ยน IP ของโดเมนอย่างรวดเร็วผ่านหลาย host เพื่อหลบการ block IP",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "DNS/SNI เป็นโดเมนที่อนุญาตบน CDN แต่ `Host` ภายใน TLS ชี้ backend อื่น",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "การจดโดเมนที่สะกดคล้ายโดเมนจริงเพื่อหลอกผู้ใช้ให้คลิกลิงก์ในอีเมล phishing",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การซ่อนข้อมูลใน label ของ DNS query เพื่อส่งออกผ่าน resolver ขององค์กร",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ขณะ hunt หา beacon คุณสมบัติใดของปลายทางที่ทำให้ beacon นั้นน่าสงสัย **มากขึ้น**",
+   "explanation_md": "Answer: B. prevalence ต่ำ (1-2 เครื่อง) และไม่มีเหตุผลทางธุรกิจทำให้ beacon น่าสงสัยกว่า ส่วนปลายทางที่เกือบทุกเครื่องติดต่อเป็นจังหวะเดียวกัน มักเป็นซอฟต์แวร์ที่ deploy ทั้งองค์กร เช่น EDR agent หรือ NTP ซึ่งเป็น benign telemetry",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องเกือบทั้งหมดในองค์กรติดต่อปลายทางนี้ด้วยช่วงเวลาที่เท่ากันทุกเครื่อง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "มีเพียงเครื่องเดียวที่ติดต่อปลายทางนี้ โดยไม่มีเหตุผลทางธุรกิจ",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ปลายทางเป็น NTP server ที่ตั้งค่าผ่าน group policy ให้ทุกเครื่องใช้งาน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ปลายทางเป็นโดเมนของผู้ผลิต EDR ที่ใช้อยู่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "hunting-techniques"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Zeek `dns.log` จาก `10.20.5.31` (ตัดคอลัมน์):\n\n```\nts                        id.orig_h   query                                                           qtype_name  rcode_name\n2026-11-03T02:10:01+0700  10.20.5.31  4a6f686e20446f652c3132332d34352d36373839.s1.t.example.org        TXT         NOERROR\n2026-11-03T02:10:01+0700  10.20.5.31  2c41636374202331303232332c42616c3a35.s2.t.example.org            TXT         NOERROR\n2026-11-03T02:10:02+0700  10.20.5.31  33303030302c436172643a343131312d2a2a2a2a.s3.t.example.org        TXT         NOERROR\n```\n\n(มีรูปแบบเดียวกันอีก 18,000 บรรทัดในคืนนั้น) การตีความและขั้นตอนถัดไปที่เหมาะสมที่สุดคืออะไร",
+   "explanation_md": "Answer: D. label ยาวเป็น hex ที่ไม่ซ้ำ เรียงลำดับ (s1, s2, s3) ใต้โดเมนแม่เดียว เป็น TXT และมีจำนวนมากตอนกลางคืน เข้ากับการ encode ข้อมูลส่งออกทาง DNS ขั้นต่อไปคือหาโปรเซสผู้ส่ง (เช่น Sysmon Event ID 22) และประเมินว่าข้อมูลใดรั่ว CDN ไม่สร้างชื่อที่มีลำดับแบบนี้ และ amplification อาศัยการปลอม IP ต้นทางกับ response ขนาดใหญ่ ไม่ใช่ query ที่มี label ยาว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็น DNS amplification ที่ `10.20.5.31` ถูกใช้โจมตีปลายทางภายนอกด้วย TXT",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น CDN ที่ใช้ subdomain แบบสุ่มเพื่อกระจายโหลด จึงไม่ต้องตรวจสอบเพิ่มเติม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "resolver ส่ง query ซ้ำ ควร restart DNS",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "น่าจะเป็น DNS tunneling ควรหาโปรเซสผู้ส่งและประเมินข้อมูลที่รั่ว",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "pcap-zeek-analysis"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Zeek `conn.log` ของ `10.20.5.14` (ตัดคอลัมน์ รูปแบบนี้เกิดต่อเนื่อง 14 ชั่วโมง ทั้งช่วงที่ไม่มีผู้ใช้ login):\n\n```\nts                        id.resp_h     id.resp_p  duration  orig_bytes  resp_bytes  conn_state\n2026-11-03T01:00:04+0700  203.0.113.60  443        0.41      312         148         SF\n2026-11-03T01:01:02+0700  203.0.113.60  443        0.39      309         148         SF\n2026-11-03T01:02:07+0700  203.0.113.60  443        0.44      315         148         SF\n```\n\nข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: C. ช่วงห่างราว 1 นาที ขนาดเกือบคงที่ และเกิดต่อเนื่องแม้ไม่มีผู้ใช้ เป็นรูปแบบของ beacon แต่ซอฟต์แวร์ปกติก็ทำแบบนี้ได้ จึงต้องหาโปรเซสด้วย Sysmon Event ID 3 หรือ EDR ปริมาณราว 300 bytes ต่อครั้งไม่ใช่ exfiltration ปริมาณมาก และ `SF` แสดงว่าเชื่อมต่อสำเร็จจริง ไม่ใช่ scan",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นการขโมยข้อมูลออกปริมาณมาก เพราะ orig_bytes สูงกว่า resp_bytes ทุกครั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นการ scan port 443 เพราะ connection แต่ละครั้งสั้นไม่ถึงหนึ่งวินาที",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นการสื่อสารอัตโนมัติเป็นคาบแบบ C2 beacon แต่ต้องหาโปรเซสก่อนสรุป",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ยืนยันได้แล้วว่าเป็น C2 จึงควร reimage เครื่องทันทีโดยไม่ต้องเก็บหลักฐาน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "การ hunt พบ connection ทุก 300 วินาทีไปยัง `telemetry.vendor-example.com` จาก 450 จาก 500 เครื่องในองค์กร โดเมนนี้เป็นของผู้ผลิต EDR ที่องค์กรติดตั้ง agent ไว้ สมมติฐานใดได้รับการสนับสนุนดีที่สุด และควรยืนยันอย่างไร",
+   "explanation_md": "Answer: C. prevalence สูง ปลายทางเป็นของผู้ผลิตซอฟต์แวร์ที่ติดตั้งอยู่ และจังหวะเท่ากันทุกเครื่อง เข้ากับ benign telemetry มากที่สุด แต่ยังควรยืนยันด้วยโปรเซสบน endpoint (เช่น path และ signature ของ agent) ก่อน whitelist เพราะผู้โจมตีอาจเลียนแบบชื่อโดเมน การ isolate 450 เครื่องจากหลักฐานนี้เป็นการตอบสนองเกินเหตุ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "beacon ไม่สำคัญ whitelist ได้ทันที",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น DNS tunneling เพราะมี query ไปยังโดเมนเดียวกันจากหลายเครื่องเป็นประจำ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น telemetry ของ EDR ยืนยันว่าโปรเซสผู้ต่อคือ agent ที่ลงนามถูกต้อง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น C2 ที่แพร่ไปทั่วองค์กรแล้ว ควร isolate ทั้ง 450 เครื่องพร้อมกันทันที",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เวลา 02:10 พบ file server `10.30.1.10` ส่งข้อมูลออกต่อเนื่องไป `198.51.100.88:443` (cloud storage ที่องค์กรไม่ได้ใช้) และยังส่งอยู่ server นี้เก็บฐานข้อมูลลูกค้า ทีมเก็บ PCAP และ memory image ของเครื่องแล้ว และไม่มีระบบอื่นพึ่งพาการเชื่อมต่อนี้ ขั้นตอนถัดไปที่ดีที่สุดคืออะไร",
+   "explanation_md": "Answer: D. ข้อมูลลูกค้ากำลังรั่วออกอยู่ หลักฐานสำคัญถูกเก็บแล้ว และไม่มีผลกระทบทางธุรกิจจากการตัด connection จึงควรหยุดความเสียหายทันที การเฝ้าดูต่อมีประโยชน์เฉพาะเมื่อความเสียหายยังจำกัด ไม่ใช่ขณะข้อมูลอ่อนไหวกำลังออกไป การ reimage ทำลายหลักฐานและไม่ได้หยุดผู้โจมตีที่อาจอยู่ที่เครื่องอื่น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "reimage file server ทันทีเพื่อลบมัลแวร์ออกก่อนที่จะระบุ scope ของเหตุการณ์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เฝ้าดูต่ออีก 24 ชั่วโมงเพื่อเก็บ IOC ให้ครบก่อนที่จะตัดสินใจ containment",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "reset รหัสผ่านผู้ดูแล server หนึ่งบัญชี",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "block egress ไปปลายทางนี้หรือ isolate server ทันที แล้วจึงสืบสวนต่อ",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "containment-strategies"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผลการ hunt beacon มีผู้ต้องสงสัย 4 รายการ ควรตรวจรายการใด **ก่อน**",
+   "explanation_md": "Answer: A. prevalence ต่ำ, โดเมนใหม่, จังหวะสม่ำเสมอและ fingerprint ที่ไม่เข้ากับโปรแกรมปกติ รวมกันแล้วมีความเสี่ยงสูงสุด รายการอื่นมีคำอธิบายทางธุรกิจที่ตรวจสอบได้ (update ตามนโยบาย, backup ตามตาราง, การใช้งานของผู้ใช้) จึงจัดลำดับรองลงไป",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องเดียวติดต่อโดเมนอายุ 3 วันทุก 60 วินาที ด้วย JA3 ที่แปลก",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "backup server ส่งข้อมูล 50 GB ไปผู้ให้บริการ backup ขององค์กรทุกคืนตามตาราง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เครื่องของผู้ใช้ดาวน์โหลด video จาก streaming ยอดนิยมปริมาณมากในเวลาพัก",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "300 เครื่องติดต่อ OS update ทุก 4 ชั่วโมง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "hunting-techniques"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`conn.log` แสดงว่า file server `10.30.1.10` ส่ง `orig_bytes` รวม 38 GB ไป `203.0.113.200:443` ระหว่าง 01:00-03:30 มีสองสมมติฐาน: (1) data exfiltration (2) backup ปกติ หลักฐานใด **diagnostic** ที่สุดในการแยกสองสมมติฐานนี้",
+   "explanation_md": "Answer: A. ใน ACH หลักฐานที่ diagnostic คือหลักฐานที่เข้ากับสมมติฐานหนึ่งแต่ขัดกับอีกสมมติฐาน ปริมาณมาก การทำงานนอกเวลา และการใช้ TLS เข้ากับทั้ง exfiltration และ backup จึงแยกไม่ได้ ส่วนความเป็นเจ้าของปลายทางกับ job log ของ backup จะสนับสนุนข้างหนึ่งและหักล้างอีกข้าง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปลายทางเป็นของผู้ให้บริการ backup ขององค์กร และมี job log ตรงเวลาหรือไม่",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ปริมาณข้อมูล 38 GB ซึ่งสูงกว่าการใช้งานของผู้ใช้ทั่วไปในองค์กรอย่างมาก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เวลา 01:00-03:30 ซึ่งเป็นช่วงนอกเวลาทำงานที่ไม่มีพนักงานอยู่ในสำนักงาน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "connection ใช้ TLS บน port 443 จึงมองไม่เห็นเนื้อหาข้อมูลที่ถูกส่งออกไป",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กร block โดเมน `c2.example.net` ไว้ที่ DNS และ SNI filter แล้ว แต่ TLS inspection proxy ยังบันทึก:\n\n```\n2026-11-04T10:15:22+07:00 src=10.20.5.14 sni=cdn-assets.example.com method=POST host=c2.example.net uri=/api/v2/poll status=200\n```\n\nDNS log ของเครื่องนี้มีเพียง query ไป `cdn-assets.example.com` ข้อสรุปใดดีที่สุด",
+   "explanation_md": "Answer: A. SNI และ DNS เห็นเพียงโดเมน front ที่ไม่ถูก block ขณะที่ `Host` header ภายใน TLS ระบุ `c2.example.net` จึง route ไปยัง backend ของผู้โจมตีบน CDN เดียวกัน นี่คือเหตุผลที่ DNS/SNI filter มองไม่เห็น DNS log ที่มีแค่ front domain ยืนยันว่า DNS filter ไม่ได้ล้มเหลว ส่วน virtual hosting ปกติ SNI กับ `Host` ควรตรงกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "domain fronting: SNI/DNS เป็น front domain แต่ `Host` ชี้ C2",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น DNS tunneling เพราะชื่อโดเมนใน SNI กับใน DNS log ไม่ตรงกับ host header",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น virtual hosting ตามปกติของ CDN ที่ `Host` กับ SNI ต่างกันได้ในทุกกรณี",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DNS filter ล้มเหลวและ resolve C2 ได้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "network-evidence"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 3,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`10.20.5.40` ติดต่อ `198.51.100.150:443` ตลอด 3 วัน ช่วงห่างกระจายระหว่าง 45-75 วินาทีแบบสุ่ม ขนาดแต่ละครั้งใกล้เคียงกัน ปลายทางไม่มีเครื่องอื่นติดต่อ ผู้วิเคราะห์ปิดเคสว่า \"ไม่ใช่ beacon เพราะช่วงเวลาไม่คงที่\" ข้อประเมินใดถูกต้องที่สุด",
+   "explanation_md": "Answer: D. C2 framework มักตั้ง jitter เพื่อไม่ให้ช่วงเวลาคงที่ การวิเคราะห์ beacon จึงดูการกระจายของช่วงเวลาและขนาด (เช่นแบบที่ RITA ทำ) ไม่ใช่ความเท่ากันพอดี เมื่อรวมกับขนาดที่ใกล้เคียงกัน prevalence ต่ำ และการเกิดต่อเนื่อง 3 วัน สมมติฐาน C2 ยังมีน้ำหนัก ต้องยืนยันด้วยโปรเซสบน endpoint แต่รูปแบบเครือข่ายอย่างเดียวยังไม่พิสูจน์ว่าเป็น C2",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ถูกต้อง เพราะ beacon ของ C2 ต้องมีช่วงเวลาที่เท่ากันทุกครั้งพอดีเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ถูกต้อง เพราะ connection ที่สุ่มเวลาแสดงว่ามีผู้ใช้เป็นคนเปิดใช้งานเอง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผิด และการกระจายของเวลานี้พิสูจน์ได้ทันทีว่าเป็น C2 ให้ isolate ทันที",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ปิดเคสเร็วไป C2 มักใส่ jitter ต้องดูการกระจายและหาโปรเซสก่อน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "c2-exfil-detection",
+    "cognitive-bias-ir"
+   ],
+   "primary_concept": "c2-exfil-detection",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  }
+ ]
+}

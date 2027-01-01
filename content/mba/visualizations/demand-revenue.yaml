@@ -1,0 +1,26 @@
+type: calculator
+title: "ลองปรับราคา: รายได้สูงสุดอยู่ที่ไหน"
+description: >-
+  รายได้รวมตามราคา เมื่ออุปสงค์คือ Q = 1,000 − 10P ปรับราคาแล้วดูปริมาณ รายได้ และความยืดหยุ่น ณ จุดนั้น
+config:
+  inputs:
+    - {id: p, kind: range, label: ราคา, min: 5, max: 95, step: 5, default: 30, unit: " บาท"}
+  values:
+    - {id: q, label: ปริมาณที่ขายได้, formula: 1000 - 10 * p, unit: " หน่วย"}
+    - {id: tr, label: รายได้รวม, formula: p * q, unit: " บาท"}
+    - {id: e, label: ความยืดหยุ่น, formula: -10 * p / q, digits: 2}
+  chart:
+    kind: line
+    x: {label: ราคา, unit: " บาท", min: 0, max: 100}
+    y: {label: รายได้รวม, unit: " บาท", min: 0, max: 30000}
+    series: [{label: รายได้รวม, formula: x * (1000 - 10 * x)}]
+    marks:
+      - {x: p, y: tr, label: ราคาที่เลือก}
+      - {x: 50, label: "|ε| = 1 ที่"}
+  messages:
+    - {when: p < 50, tone: info, text: "ความยืดหยุ่น {{e}} ขนาดน้อยกว่า 1 อุปสงค์ไม่ยืดหยุ่น ขึ้นราคาแล้วปริมาณลดน้อยกว่า รายได้จึงเพิ่ม"}
+    - {when: p > 50, tone: info, text: "ความยืดหยุ่น {{e}} ขนาดมากกว่า 1 อุปสงค์ยืดหยุ่น ต้องลดราคารายได้จึงเพิ่ม"}
+    - {tone: ok, text: "ความยืดหยุ่นเท่ากับ −1 พอดี รายได้สูงสุด {{tr}} แต่กำไรสูงสุดมักอยู่ที่ราคาสูงกว่านี้ เพราะยังไม่ได้หักต้นทุน"}
+cases:
+  - {with: {p: 50}, values: {q: 500, tr: 25000, e: -1}, tone: ok}
+  - {with: {p: 80}, values: {tr: 16000, e: -4}, tone: info}

@@ -1,0 +1,1609 @@
+{
+ "lessons": [
+  {
+   "concept": "order-of-volatility",
+   "body_md": "# Order of volatility\n\nหลักฐานดิจิทัลแต่ละชนิดมี \"อายุ\" ไม่เท่ากัน บางอย่างหายไปในเสี้ยววินาที บางอย่างอยู่ได้หลายปี ลำดับความผันผวน (order of volatility) คือหลักที่บอกว่าควรเก็บอะไรก่อน เพื่อไม่ให้หลักฐานที่หายง่ายสูญไประหว่างที่เรากำลังเก็บหลักฐานที่ทนทานกว่า\n\n## แนวคิดหลัก\n\n**RFC 3227** (Guidelines for Evidence Collection and Archiving, IETF, 2002) ให้ลำดับตัวอย่างสำหรับระบบทั่วไป จากผันผวนมากไปน้อย:\n\n1. registers และ cache\n2. routing table, ARP cache, process table, kernel statistics และ memory\n3. temporary file systems\n4. disk\n5. remote logging และ monitoring data ที่เกี่ยวกับระบบนั้น\n6. physical configuration และ network topology\n7. archival media (เช่น backup)\n\nในทางปฏิบัติ responder แปลงลำดับนี้เป็นภาษาที่ใช้งานได้: **memory (RAM) → สถานะเครือข่ายและ process ที่กำลังทำงาน → ไฟล์ชั่วคราว เช่น `/tmp`, `/dev/shm` หรือ tmpfs → disk → log ที่ส่งออกไปเก็บที่อื่น (SIEM, syslog server) → backup** registers และ CPU cache แทบไม่มีใครเก็บได้ในงาน IR จริง แต่การมีอยู่ในรายการช่วยย้ำว่า \"ยิ่งใกล้ CPU ยิ่งหายเร็ว\"\n\nRFC 3227 ยังให้หลักที่ควรจำคู่กัน:\n\n- อย่าปิดเครื่อง (shutdown) จนกว่าจะเก็บหลักฐานที่ต้องการเสร็จ เพราะหลักฐานใน memory จะหายทั้งหมด และ malware บางตัวอาจมีกลไกเปลี่ยนแปลงระบบเมื่อปิดเครื่อง\n- อย่าเชื่อโปรแกรมบนเครื่องที่ถูกบุกรุก ให้ใช้เครื่องมือจากสื่อที่เชื่อถือได้\n- หลีกเลี่ยงการรันโปรแกรมที่เปลี่ยน access time ของไฟล์จำนวนมาก\n\n**อะไรหายเมื่อทำอะไร**\n\n| การกระทำ | สิ่งที่หายหรือเปลี่ยน |\n|---|---|\n| reboot / shutdown | memory ทั้งหมด (process, injected code, encryption keys, network connections), tmpfs, process ที่ไม่มีไฟล์บน disk (fileless) |\n| network isolation | connection ที่กำลังเปิดถูกตัด, ARP cache และ DNS cache เปลี่ยน, C2 beacon หยุด (หยุดสังเกตพฤติกรรมไม่ได้) |\n| รอไปเรื่อย ๆ | log ถูกหมุนทับ (rollover), ไฟล์ที่ลบแล้วถูกเขียนทับใน unallocated space, retention ของ cloud log หมดอายุ |\n\n## ตัวอย่าง\n\nบริษัท สยามโลจิสติกส์ จำกัด ได้ alert ตอน 14:05 ว่าเครื่อง `FIN-WS07` (10.10.20.57) มี `powershell.exe` เชื่อมต่อไป `203.0.113.45:443` เป็นระยะ ผู้ใช้ยังไม่ได้ปิดเครื่อง และหัวหน้าฝ่าย IT อยากสั่ง reboot ทันที\n\nresponder ตัดสินใจตามลำดับนี้:\n\n1. **memory ก่อน** ใช้ EDR หรือเครื่องมือจาก USB ที่เชื่อถือได้ dump RAM ไปเก็บที่ปลายทางภายนอก เพราะถ้าเป็น PowerShell ที่โหลด payload ใน memory หลักฐานส่วนใหญ่จะอยู่ที่นี่เท่านั้น\n2. **สถานะเครือข่ายและ process** บันทึก connection ที่เปิดอยู่, process tree, command line, logged-on users\n3. **isolate ผ่าน EDR** หลังจากได้สองอย่างแรก เพื่อหยุดความเสียหาย\n4. **triage collection จาก disk** เช่น event logs, registry hives, prefetch แล้วค่อยตัดสินใจทำ full disk image\n5. **ขอ log จากภายนอก** เช่น proxy, firewall, DNS ก่อน retention หมด\n\nถ้ามีหลักฐานว่าเครื่องกำลังเข้ารหัสไฟล์อยู่ (ransomware) การตัดสินใจจะเปลี่ยน: การหยุดความเสียหายสำคัญกว่าลำดับความผันผวน และควร isolate ทันทีแม้ยังไม่ได้ dump memory ลำดับความผันผวนเป็นหลักตั้งต้น ไม่ใช่กฎที่ชนะทุกอย่าง\n\n## สมมติฐานและการตรวจสอบ\n\nลำดับความผันผวนกำหนดว่าสมมติฐานไหน \"ทดสอบได้อีกนานแค่ไหน\" ตัวอย่าง:\n\n- สมมติฐาน \"malware ทำงานแบบ fileless ใน memory\" ทดสอบได้จาก memory image เท่านั้น ถ้า reboot แล้ว การไม่พบไฟล์บน disk **ไม่ได้หักล้าง** สมมติฐานนี้\n- สมมติฐาน \"เครื่องนี้คุยกับ C2\" ยืนยันได้จาก connection table ขณะนั้น หรือจาก firewall/proxy log ภายหลัง ถ้าพลาด connection table ไปแล้ว ยังมี log ภายนอกเป็นทางสำรอง\n- สมมติฐาน \"ผู้โจมตีลบ log บนเครื่อง\" ตรวจได้จากสำเนา log ที่ forward ไป SIEM ซึ่งผู้โจมตีอาจแตะไม่ถึง\n\nจุดบอด: ถ้าไม่มี memory image การ \"ไม่พบ\" หลักฐาน in-memory ไม่ได้แปลว่าไม่มี ต้องรายงานว่าทดสอบไม่ได้ ไม่ใช่ว่าหักล้างแล้ว\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- reboot หรือ shutdown เครื่องเพื่อ \"หยุดการโจมตี\" ก่อนเก็บ memory ทำให้หลักฐาน fileless และ network connections หายถาวร\n- เก็บ full disk image เป็นอย่างแรกซึ่งใช้เวลาหลายชั่วโมง ระหว่างนั้นสถานะ memory เปลี่ยนไปเรื่อย ๆ\n- ลืมว่า log ภายนอกก็ \"ผันผวน\" ในแง่ retention เช่น firewall ที่เก็บ log ได้ไม่กี่วัน\n- ใช้คำสั่งบนเครื่องที่ถูกบุกรุกเองโดยไม่ระวัง ซึ่งอาจถูกแก้ไขให้ซ่อนผลลัพธ์\n- ยึดลำดับความผันผวนจนไม่ยอม isolate เครื่องที่กำลังทำความเสียหายรุนแรงอยู่\n\n## ในงานจริง\n\nทีม IR ที่เตรียมพร้อมจะเขียนลำดับนี้ไว้ใน playbook พร้อมเครื่องมือที่ใช้ในแต่ละขั้น เช่น EDR live response หรือ Velociraptor สำหรับ memory และ process, KAPE สำหรับ triage จาก disk และขั้นตอนขอ log จาก SIEM/cloud ก่อน retention หมด ข้อสรุป: **เก็บสิ่งที่หายเร็วที่สุดก่อน เว้นแต่ความเสียหายที่กำลังเกิดขึ้นสำคัญกว่า และบันทึกเหตุผลทุกครั้งที่เลือกต่างจากลำดับปกติ**\n"
+  },
+  {
+   "concept": "chain-of-custody",
+   "body_md": "# Chain of custody and evidence integrity\n\nหลักฐานดิจิทัลมีค่าก็ต่อเมื่อพิสูจน์ได้ว่า \"เป็นของจริงและไม่ถูกแก้ไขตั้งแต่เก็บมา\" ห่วงโซ่การครอบครองหลักฐาน (chain of custody) และการพิสูจน์ความถูกต้องสมบูรณ์ (integrity) คือสิ่งที่ทำให้ผลการสืบสวนถูกนำไปใช้ได้ ทั้งในการตัดสินใจภายในองค์กร การเคลมประกัน และการดำเนินคดี\n\n## แนวคิดหลัก\n\n**Chain of custody** คือบันทึกที่ต่อเนื่องว่าหลักฐานแต่ละชิ้น ถูกพบที่ไหน เมื่อไร โดยใคร ถูกเก็บอย่างไร ส่งต่อให้ใคร และถูกเก็บรักษาที่ไหน ทุกการส่งมอบต้องมีวันเวลา ผู้ส่ง ผู้รับ และเหตุผล ช่องว่างในบันทึกคือช่องให้ฝ่ายตรงข้ามโต้แย้งว่าหลักฐานอาจถูกแก้ไข\n\n**Hashing** ใช้พิสูจน์ integrity: คำนวณ hash (นิยมใช้ SHA-256 หรือคู่ MD5 + SHA-1 ตามเครื่องมือ) ตอนเก็บ แล้วคำนวณซ้ำทุกครั้งที่ต้องยืนยัน ถ้าค่าตรงกัน แปลว่าข้อมูลเหมือนกับตอนที่ hash ครั้งแรก สิ่งที่ hash **ไม่ได้** พิสูจน์คือข้อมูลนั้นถูกต้องหรือครบถ้วนตั้งแต่ก่อนเก็บ\n\n**Write blocking** คือการป้องกันไม่ให้เครื่องที่ใช้วิเคราะห์เขียนลงสื่อหลักฐาน การเสียบ disk เข้ากับ Windows ตรง ๆ อาจทำให้ระบบเขียน metadata ลงไป ใช้ hardware write blocker หรือ software write blocking ที่ทดสอบแล้ว\n\n**ทำงานบนสำเนาเสมอ** เก็บต้นฉบับ (หรือ master image) ไว้ แล้ววิเคราะห์บน working copy ที่ hash ตรงกับต้นฉบับ\n\n**ISO/IEC 27037** (แนวทางการระบุ เก็บรวบรวม ได้มา และรักษาหลักฐานดิจิทัล) แบ่งกระบวนการเป็นสี่ส่วน: **identification, collection, acquisition, preservation** และวางหลักให้หลักฐานมี **relevance, reliability, sufficiency** การทำงานต้อง **auditable** (มีบันทึกให้ตรวจสอบย้อนได้), **repeatable** (คนเดิม วิธีเดิม ได้ผลเดิม), **reproducible** (คนอื่นทำซ้ำได้ผลเดิม) และ **justifiable** (อธิบายได้ว่าทำไมเลือกวิธีนั้น) มาตรฐานนี้เรียกผู้ปฏิบัติด่านแรกว่า DEFR (Digital Evidence First Responder) และผู้เชี่ยวชาญว่า DES (Digital Evidence Specialist)\n\n## ตัวอย่าง\n\nแบบฟอร์ม chain of custody ของ laptop จากบริษัท สยามโลจิสติกส์ จำกัด:\n\n```text\nEvidence ID : SL-IR-2026-014-E03\nDescription : Laptop Dell Latitude, S/N XXXXXX, user: somchai.k\nCollected   : 2026-03-12 09:42 +07:00 by Analyst A (IR team), at Finance floor 3\nAcquisition : E01 image via write blocker, SHA-256 9f2c...e41a\nTransfer    : 2026-03-12 11:10 Analyst A -> Evidence custodian B (sealed bag #5531)\nStorage     : Evidence locker R2, access log enabled\nAccess      : 2026-03-13 08:30 custodian B -> Analyst C, working copy made, SHA-256 verified match\n```\n\nทุกบรรทัดตอบคำถามว่าใคร ทำอะไร เมื่อไร ที่ไหน และหลักฐานยังเหมือนเดิมหรือไม่ ถ้าวันหนึ่งคดีไปถึงศาล ผู้เชี่ยวชาญฝ่ายตรงข้ามจะเริ่มจากหาช่องว่างในตารางนี้\n\n## สมมติฐานและการตรวจสอบ\n\nchain of custody ไม่ได้สร้างสมมติฐานเรื่องผู้โจมตีโดยตรง แต่เป็นตัวตัดสินว่าข้อสรุปที่ได้ \"ยืนได้\" หรือไม่\n\n- ถ้า hash ของ working copy ไม่ตรงกับ hash ตอน acquire สมมติฐานที่ต้องพิจารณาคือ สำเนาเสียหาย, คำนวณ hash ผิดช่วงข้อมูล หรือมีคนแก้ไข ทางทดสอบคือ hash master image ซ้ำ และเทียบกับบันทึกของเครื่องมือ\n- ถ้ามีคนอ้างว่า \"ผู้ดูแลระบบเป็นคนสร้างไฟล์นี้หลังเกิดเหตุ\" หลักฐานที่หักล้างได้คือ hash และเวลา acquire ที่บันทึกไว้ก่อนผู้ดูแลระบบเข้าถึงเครื่อง\n- หลักฐานที่ได้จากการ live response เปลี่ยนสถานะเครื่องเสมอ สิ่งที่ทำได้คือบันทึกทุกคำสั่งที่รัน เพื่อแยกได้ว่าร่องรอยไหนเกิดจาก responder\n\nจุดบอด: hash ที่ตรงกันพิสูจน์แค่ว่าไม่มีการเปลี่ยนแปลงหลังเก็บ ไม่ได้พิสูจน์ว่าหลักฐานไม่ถูกผู้โจมตีแก้ไขก่อนเก็บ\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- วิเคราะห์บนต้นฉบับโดยตรง เช่น เปิด disk หลักฐานใน Windows Explorer\n- คำนวณ hash แต่ไม่บันทึกว่าใครคำนวณ เมื่อไร และด้วยเครื่องมืออะไร\n- ส่งหลักฐานผ่านคนกลางหลายคนโดยไม่ลงบันทึกการส่งมอบ\n- คิดว่าการเก็บหลักฐานเป็นเรื่องของคดีความเท่านั้น จึงทำแบบหละหลวมในเหตุการณ์ที่ \"คงไม่ไปถึงศาล\" แต่ภายหลังกลับต้องใช้\n- ไม่บันทึก timezone ทำให้ timeline คลาดเคลื่อน\n\n## ในงานจริง\n\nresponder ใช้แบบฟอร์ม chain of custody ที่เตรียมไว้ใน IR plan, ถุงซีลที่มีหมายเลข, ตู้หรือห้องเก็บหลักฐานที่มี access log และสำหรับหลักฐานดิจิทัลล้วน ใช้ที่เก็บที่จำกัดสิทธิ์และเปิด logging เครื่องมือ acquisition อย่าง FTK Imager, ewfacquire หรือ dc3dd จะสร้าง log พร้อม hash ให้แนบเข้าไปในบันทึก ข้อสรุป: **ถ้าไม่ได้บันทึก ก็เท่ากับไม่ได้ทำ และ hash ที่ไม่มีบันทึกประกอบก็พิสูจน์อะไรได้น้อยมาก**\n"
+  },
+  {
+   "concept": "live-response",
+   "body_md": "# Live response and triage collection\n\nการทำ full disk image ทุกเครื่องเป็นไปไม่ได้เมื่อเหตุการณ์กระทบหลายสิบหรือหลายร้อยเครื่อง และไม่ได้ให้ข้อมูลใน memory การตอบสนองขณะเครื่องทำงาน (live response) และการเก็บหลักฐานแบบคัดเลือก (triage collection) คือคำตอบ: เก็บ artifact ที่มีค่าที่สุดอย่างรวดเร็วจากเครื่องที่ยังทำงานอยู่\n\n## แนวคิดหลัก\n\n**Live response** คือการเก็บข้อมูลจากเครื่องที่ยังเปิดอยู่: memory, process list, network connections, logged-on users, services, scheduled tasks ข้อดีคือได้ข้อมูลผันผวนที่หายเมื่อปิดเครื่อง ข้อเสียคือทุกคำสั่งที่รันทิ้งร่องรอย (footprint) บนเครื่อง และถ้า rootkit ควบคุม OS อยู่ ผลลัพธ์จาก API ของ OS อาจถูกบิดเบือน\n\n**Triage collection** คือการเก็บเฉพาะ artifact ที่รู้ว่ามีค่าสูง แทนการ image ทั้ง disk เช่น `$MFT`, `$UsnJrnl:$J`, registry hives (`SYSTEM`, `SOFTWARE`, `SAM`, `NTUSER.DAT`, `UsrClass.dat`), event logs (`C:\\Windows\\System32\\winevt\\Logs\\*.evtx`), prefetch, Amcache, browser history ผลลัพธ์มักมีขนาดเล็กกว่า full image มาก และได้ภายในไม่กี่นาที\n\nเครื่องมือหลัก:\n\n- **KAPE** (Kroll Artifact Parser and Extractor): ใช้ **Targets** กำหนดว่าจะเก็บไฟล์อะไร และ **Modules** กำหนดว่าจะประมวลผลด้วยเครื่องมืออะไร เก็บไฟล์ที่ระบบล็อกอยู่ (เช่น registry hives) ด้วยการอ่านแบบ raw ได้ และส่งผลไป VHDX/ZIP หรือปลายทางภายนอก\n- **Velociraptor**: open source ใช้ภาษา VQL สั่ง **artifacts** บน client ที่ติดตั้งไว้ และสั่ง **hunt** ข้ามทั้ง fleet ได้พร้อมกัน ยังสร้าง offline collector สำหรับเครื่องที่ไม่มี agent ได้\n- **EDR** (เช่น Microsoft Defender for Endpoint, CrowdStrike Falcon): มี live response shell, เก็บไฟล์, และ network isolation ที่ยังคงช่องทางสื่อสารกับ EDR ไว้\n\nหลักลด footprint: รันเครื่องมือจากสื่อภายนอกหรือ agent ที่มีอยู่แล้ว, เขียนผลลัพธ์ไปยังปลายทางภายนอก (network share หรือ USB) ไม่ใช่ disk ของเครื่องหลักฐาน, บันทึกทุกคำสั่งพร้อมเวลา, เก็บ memory ก่อนรันเครื่องมืออื่นที่จะไปเปลี่ยน memory\n\n## ตัวอย่าง\n\nสยามโลจิสติกส์พบ webshell บน IIS server หนึ่งเครื่อง และสงสัยว่าผู้โจมตีใช้ credential ที่ได้ไป logon เครื่องอื่น responder ทำดังนี้:\n\n1. dump memory ของ IIS server ผ่าน EDR แล้วรัน KAPE target ชุด triage ไปเก็บที่ share ของทีม IR\n2. วิเคราะห์ triage พบไฟล์ `C:\\inetpub\\wwwroot\\aspnet_client\\x.aspx` และ event 4624 logon type 3 ไปยังเครื่องอื่นจากบัญชี `svc_backup`\n3. สร้าง Velociraptor hunt ทั้ง fleet หาไฟล์ `.aspx` ในโฟลเดอร์ `aspnet_client` และ logon ของ `svc_backup` ใน 14 วันที่ผ่านมา\n4. เครื่องที่ hunt พบผลจึงได้ triage collection เต็มชุด และเลือกบางเครื่องทำ full disk image\n\nนี่คือรูปแบบ \"กว้างก่อน ลึกทีหลัง\": ใช้ triage และ hunt หาขอบเขต แล้วลงทุน full image เฉพาะเครื่องที่สำคัญ\n\n## สมมติฐานและการตรวจสอบ\n\ntriage collection ทำให้ทดสอบสมมติฐานได้เร็วและกว้าง:\n\n- สมมติฐาน \"ผู้โจมตีเคลื่อนไปเครื่องอื่นด้วยบัญชีเดียวกัน\" ทดสอบด้วย hunt หา logon ของบัญชีนั้นทั้ง fleet ไม่ใช่ image ทีละเครื่อง\n- สมมติฐาน \"persistence อยู่ใน scheduled task\" ทดสอบด้วย artifact ที่เก็บ tasks จากทุกเครื่องแล้ว stack หาค่าที่พบน้อย\n\nจุดบอดสำคัญ: triage เก็บเฉพาะสิ่งที่ Target กำหนด ถ้าหลักฐานอยู่ที่อื่น (เช่น ไฟล์ใน unallocated space, slack space หรือโฟลเดอร์ที่ไม่ได้ระบุ) triage จะไม่เห็น การไม่พบใน triage จึงหมายถึง \"ไม่พบในสิ่งที่เก็บมา\" เท่านั้น และผลจาก live response บนเครื่องที่มี rootkit อาจไม่ครบ ควรเทียบกับ memory analysis หรือ network evidence\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เขียนผลลัพธ์ของ triage ลง `C:\\` ของเครื่องหลักฐาน ซึ่งอาจเขียนทับไฟล์ที่ถูกลบใน unallocated space\n- รัน antivirus scan เต็มเครื่องก่อนเก็บหลักฐาน ซึ่งเปลี่ยน access time และอาจลบ/quarantine ไฟล์ malware\n- logon เข้าเครื่องที่สงสัยด้วยบัญชี Domain Admin แบบ interactive (RDP) ทำให้ credential ถูกเก็บไว้ใน memory ให้ผู้โจมตีขโมยได้\n- ไม่บันทึกคำสั่งที่ responder รัน จึงแยกไม่ออกว่าร่องรอยไหนมาจากผู้โจมตี\n- สรุปว่า \"สะอาด\" จาก triage อย่างเดียว ทั้งที่ Target ไม่ครอบคลุมตำแหน่งที่ผู้โจมตีใช้\n\n## ในงานจริง\n\nทีม IR เตรียม KAPE target ชุดมาตรฐาน, Velociraptor server หรือ offline collector และสิทธิ์ live response ใน EDR ไว้ก่อนเกิดเหตุ (forensic readiness) ใช้บัญชีที่ออกแบบสำหรับงาน IR และวิธี remote ที่ไม่ทิ้ง credential ไว้บนเครื่อง ข้อสรุป: **triage ทั้ง fleet เพื่อหาขอบเขต แล้ว image เฉพาะเครื่องที่ต้องการคำตอบเชิงลึก**\n"
+  },
+  {
+   "concept": "disk-imaging",
+   "body_md": "# Disk imaging and cloud snapshots\n\nเมื่อคำถามต้องการคำตอบเชิงลึก เช่น ไฟล์ที่ถูกลบ, ข้อมูลใน unallocated space หรือหลักฐานที่ต้องใช้ในคดี การทำสำเนาทั้ง disk (disk imaging) ยังเป็นมาตรฐานที่ดีที่สุด ในระบบ cloud สิ่งที่เทียบเท่าคือ disk snapshot\n\n## แนวคิดหลัก\n\n**Physical vs. logical**\n\n- **Physical image** สำเนาทุก sector ของอุปกรณ์ รวม partition table, unallocated space, slack space ทำให้กู้ไฟล์ที่ลบได้\n- **Logical image** สำเนาเฉพาะไฟล์และโฟลเดอร์ที่มองเห็นผ่าน file system (หรือเฉพาะ volume เดียว) เร็วกว่าและเล็กกว่า แต่ไม่ได้ข้อมูลที่ลบแล้วหรือ unallocated space ใช้เมื่อ disk ใหญ่มาก, เป็น server ที่หยุดไม่ได้ หรือ volume ถูกเข้ารหัสและเปิดอยู่\n\n**Image formats**\n\n- **Raw (dd)**: สำเนา bit-for-bit ล้วน ไม่มี metadata ในตัวไฟล์ ไม่มีการบีบอัด เครื่องมือเกือบทุกตัวอ่านได้ ต้องเก็บ hash และข้อมูลคดีไว้ในไฟล์แยก\n- **E01 (Expert Witness Format / EnCase)**: เก็บ metadata ของคดี (ผู้ทำ, หมายเลขหลักฐาน, หมายเหตุ) และ hash ของข้อมูลที่ได้มาไว้ในไฟล์ มี CRC ต่อ chunk ช่วยตรวจจับความเสียหาย และรองรับการบีบอัด แบ่งไฟล์เป็นชิ้น (`.E01`, `.E02`, ...)\n- **AFF4**: format เปิดที่ออกแบบมารองรับ metadata และการบีบอัดเช่นกัน\n\n**เครื่องมือ**\n\n- **FTK Imager**: สร้าง image แบบ raw, E01 และแบบอื่น, ทำ logical image, verify hash หลังสร้าง และ capture memory ได้\n- **ewfacquire** (จาก libewf): สร้าง E01 บน Linux\n- **dc3dd**: dd ที่เพิ่มการคำนวณ hash ระหว่าง copy และเขียน log\n\n```bash\ndc3dd if=/dev/sdb of=/cases/SL-014/E03.dd hash=sha256 log=/cases/SL-014/E03.log\n```\n\n**Verification hash** คือการ hash ข้อมูลต้นทางระหว่าง acquire แล้ว hash image ที่ได้ ถ้าตรงกันจึงถือว่า image ถูกต้อง ต้องบันทึกทั้งสองค่าใน chain of custody\n\n**Encrypted disks (BitLocker)** physical image ของ volume ที่เข้ารหัสจะอ่านไม่ได้หากไม่มี key ก่อนปิดเครื่องที่ volume ปลดล็อกอยู่ ให้พิจารณาเก็บ memory และ logical image ของ volume ที่เปิดอยู่ และหา **recovery key** (recovery password 48 หลัก) จากที่องค์กรเก็บไว้ เช่น Active Directory, Entra ID หรือระบบจัดการ key บนเครื่องที่ยังเปิดดู protector ได้ด้วย `manage-bde -protectors -get C:`\n\n**Cloud disk snapshots** ใน AWS ใช้ EBS snapshot, ใน Azure ใช้ managed disk snapshot, ใน Google Cloud ใช้ persistent disk snapshot ขั้นตอนทั่วไป: snapshot volume ของ instance ที่สงสัย → share หรือ copy ไปบัญชี/subscription สำหรับ forensics ที่แยกออกมา → สร้าง volume ใหม่จาก snapshot → attach กับ forensic instance แบบ read-only แล้วค่อย hash และวิเคราะห์ ข้อควรรู้:\n\n- snapshot ได้เฉพาะ disk ไม่ได้ memory ต้องเก็บ memory แยกถ้าต้องการ\n- EBS snapshot ไม่รวม instance store volumes\n- snapshot ที่เข้ารหัสด้วย AWS managed key (`aws/ebs`) share ข้ามบัญชีไม่ได้ ต้อง copy โดยเข้ารหัสใหม่ด้วย customer managed key ที่ share ให้บัญชี forensics\n\n## ตัวอย่าง\n\nEC2 instance `i-0abc` ของสยามโลจิสติกส์มี cryptominer responder ทำตามลำดับ: เก็บ memory ผ่าน agent (เพราะ snapshot ไม่ได้ memory) → สร้าง EBS snapshot ของทุก volume พร้อม tag หมายเลขคดี → copy snapshot ด้วย customer managed key ไปบัญชี forensics → สร้าง volume และ attach กับ forensic instance → hash volume และลงบันทึก → จากนั้นจึง isolate instance ด้วย security group ที่ไม่อนุญาต traffic\n\n## สมมติฐานและการตรวจสอบ\n\n- สมมติฐาน \"ผู้โจมตีลบ tool หลังใช้งาน\" ทดสอบได้ด้วย physical image (carving, `$MFT` entries ที่ถูก mark ว่าลบ) logical image ทดสอบไม่ได้\n- สมมติฐาน \"ข้อมูลถูกเข้ารหัสโดย ransomware ไม่ใช่ BitLocker ขององค์กร\" ต้องเปรียบเทียบ image ที่ถอดรหัสด้วย recovery key แล้ว\n- จุดบอด: snapshot ของ cloud เป็น crash-consistent ข้อมูลที่ยังอยู่ใน cache หรือ memory ไม่ได้ลง disk จะไม่อยู่ใน snapshot และ image ที่ไม่มีบันทึก hash ทดสอบ integrity ภายหลังไม่ได้\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ปิดเครื่องที่ใช้ BitLocker ก่อนหา recovery key ทำให้ได้ image ที่อ่านไม่ออก\n- ทำ logical image แล้วคาดหวังจะกู้ไฟล์ที่ลบ\n- attach volume จาก snapshot เข้ากับ instance ที่ถูกบุกรุก หรือวิเคราะห์ในบัญชี production\n- terminate instance ก่อน snapshot ทำให้ volume ที่ตั้งค่า delete on termination หายไป\n- ไม่ verify hash หลัง acquire\n\n## ในงานจริง\n\nresponder ใช้ FTK Imager หรือ ewfacquire กับ write blocker สำหรับ disk จริง และ automation (เช่น script ที่สร้าง snapshot และ tag ตามคดี) สำหรับ cloud ข้อสรุป: **เลือก physical หรือ logical ตามคำถามที่ต้องตอบ, จัดการ key ก่อนปิดเครื่อง และ verify hash ทุกครั้ง**\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "ตามรายการตัวอย่างใน RFC 3227 ข้อใดเรียงจาก **ผันผวนมากที่สุดไปน้อยที่สุด** ได้ถูกต้อง",
+   "explanation_md": "Answer: D. RFC 3227 เรียงจาก registers/cache, routing table/ARP cache/process table/kernel statistics/memory, temporary file systems, disk, remote logging, physical configuration ไปจนถึง archival media ลำดับที่วาง temporary file systems ไว้หลัง disk ผิดเพราะ tmpfs มักอยู่ใน memory และหายเมื่อ reboot ส่วนการวาง disk ก่อน memory คือความผิดพลาดที่ทำให้สูญเสียหลักฐานใน RAM",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "temporary file systems → memory → archival media → disk",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "disk → memory → remote logging data → archival media",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "memory → disk → temporary file systems → remote logging data",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "memory → temporary file systems → disk → archival media",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เมื่อ reboot เครื่อง Windows ที่ถูกบุกรุก หลักฐานใดหาย **แน่นอน**",
+   "explanation_md": "Answer: B. process list, network connections และ code ที่ถูก inject อยู่ใน RAM ซึ่งหายทั้งหมดเมื่อ reboot ส่วน event log, prefetch และ registry hive ถูกเขียนลง disk แล้วจึงยังอยู่หลัง reboot แม้ event log อาจถูกหมุนทับในภายหลัง แต่การ reboot เองไม่ได้ลบมัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "registry hive SYSTEM ที่บันทึกการติดตั้ง service",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "process ที่ทำงานอยู่และ network connections ที่เปิดอยู่ใน memory",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Security event log ที่ถูกบันทึกลงไฟล์ .evtx บน disk ไปแล้วก่อนหน้านี้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "prefetch file ของโปรแกรมที่ถูกรันไปเมื่อวาน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "RFC 3227 แนะนำเรื่องใดเกี่ยวกับการปิดเครื่อง (shutdown) ระหว่างเก็บหลักฐาน",
+   "explanation_md": "Answer: A. RFC 3227 ระบุว่าไม่ควร shutdown จนกว่าจะเก็บหลักฐานเสร็จ เพราะหลักฐานใน memory จะหายไป และโปรแกรมของผู้โจมตีอาจทำงานบางอย่างตอนปิดเครื่อง การปิดเครื่องแบบปกติเพื่อ \"flush log\" ฟังดูรอบคอบ แต่ยังทำลายหลักฐานผันผวนทั้งหมดและเปิดโอกาสให้ shutdown script ของผู้โจมตีทำงาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "อย่าปิดเครื่องจนกว่าจะเก็บหลักฐานที่ต้องการเสร็จ",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ให้ปิดเครื่องทันทีเพื่อหยุดผู้โจมตีแล้วค่อยเก็บหลักฐานจาก disk",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ให้ปิดเครื่องแบบปกติผ่าน Start menu เพื่อให้ log ถูก flush ลง disk ครบ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ให้ถอดสายไฟก่อนเสมอเพราะ memory ไม่มีค่าทางหลักฐาน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บนเครื่อง Linux ที่ยังทำงานอยู่ responder ต้องเก็บหลักฐานสามอย่าง ควรเก็บอย่างใด **ก่อน**",
+   "explanation_md": "Answer: C. memory อยู่สูงสุดในลำดับความผันผวนในบรรดาสามอย่างนี้ จึงควรเก็บก่อน `/dev/shm` เป็น tmpfs ที่หายเมื่อ reboot จึงมาถัดไป ซึ่งเป็นตัวลวงที่น่าเลือกที่สุด แต่ RFC 3227 วาง temporary file systems ไว้หลัง memory ส่วน disk และ log บน server กลางทนทานกว่ามาก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไฟล์ใน `/dev/shm` ซึ่งเป็น tmpfs",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "full disk image ของ `/dev/sda`",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "memory ของเครื่อง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "สำเนา log ที่ส่งไป syslog server กลาง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 1,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "EDR แจ้งว่า `powershell.exe` บนเครื่อง `FIN-WS07` เชื่อมต่อ `203.0.113.45:443` ทุก 60 วินาที ไม่มีสัญญาณการเข้ารหัสไฟล์หรือการทำลายข้อมูล ผู้จัดการ IT ต้องการ reboot เครื่องทันที responder ควรทำอะไรเป็นอย่างแรก",
+   "explanation_md": "Answer: C. เมื่อยังไม่มีความเสียหายที่ลุกลามเร็ว ลำดับความผันผวนบอกให้เก็บ memory และ network/process state ก่อน เพราะ PowerShell beacon มักโหลด payload ใน memory การทำ full disk image ก่อนดูเหมือนรอบคอบ แต่ใช้เวลานานและสถานะ memory จะเปลี่ยนหรือหายไประหว่างนั้น การ reboot หรือปิดเครื่องทำลายหลักฐานใน RAM ทันที",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ถอดสาย LAN ทันทีแล้วปิดเครื่องเพื่อรอทีม forensics มาเก็บ disk",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "reboot ตามที่ขอแล้วทำ full disk image เพราะ disk เก็บหลักฐานถาวรครบ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ memory และสถานะ network/process แล้วจึง isolate ผ่าน EDR",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ทำ full disk image ก่อน แล้วค่อยเก็บ memory เมื่อ image เสร็จ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "file server ของสยามโลจิสติกส์กำลังมีไฟล์ถูกเปลี่ยนนามสกุลเป็น `.lockd` หลายร้อยไฟล์ต่อนาที และเพิ่มขึ้นเรื่อย ๆ responder ควรทำอะไรก่อน",
+   "explanation_md": "Answer: B. ลำดับความผันผวนเป็นหลักตั้งต้น แต่เมื่อความเสียหายกำลังลุกลามอย่างรวดเร็ว การหยุดความเสียหายสำคัญกว่า จึง isolate ก่อนและบันทึกว่าทำไมจึงเลือกต่างจากลำดับปกติ การยึดลำดับความผันผวนแล้ว dump memory ก่อนฟังดูถูกตามตำรา แต่ระหว่างนั้นไฟล์จะถูกเข้ารหัสเพิ่มอีกมาก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รอให้ ransomware ทำงานจบก่อน เพื่อเก็บ ransom note และ binary ได้ครบ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "isolate เครื่องทันทีแม้ยังไม่ได้ dump memory แล้วบันทึกเหตุผลไว้",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ทำ full disk image ก่อนเพื่อเก็บไฟล์ที่ยังไม่ถูกเข้ารหัสไว้เป็นหลักฐาน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "dump memory ทั้งหมดให้เสร็จก่อนตามลำดับความผันผวน แล้วจึง isolate",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สมมติฐานคือ \"ผู้โจมตีรัน payload แบบ fileless ผ่าน PowerShell บนเครื่อง HR-WS03\" แต่เครื่องถูก reboot ไปแล้วก่อน responder มาถึง และ full disk image ไม่พบไฟล์ payload ข้อสรุปใดถูกต้องที่สุด",
+   "explanation_md": "Answer: C. payload แบบ fileless อยู่ใน memory ซึ่งหายไปกับการ reboot การไม่พบไฟล์บน disk จึงไม่หักล้างสมมติฐาน (absence of evidence) แต่ก็ไม่ได้ยืนยันด้วย ทางที่ถูกคือหาหลักฐานที่ยังเหลือ เช่น PowerShell Script Block Logging (4104), Sysmon หรือ proxy log การสรุปว่าหักล้างแล้วเป็นความผิดพลาดที่พบบ่อยที่สุด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ควรปิดเคสเป็น false positive เพราะไม่มีหลักฐานเหลือให้ตรวจ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สมมติฐานถูกหักล้างแล้ว เพราะ full disk image ที่ทำอย่างถูกต้องไม่พบไฟล์ payload ใด ๆ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยังทดสอบไม่ได้จาก disk ต้องหาหลักฐานอื่น เช่น PowerShell log หรือ network log",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "สมมติฐานได้รับการยืนยัน เพราะการไม่พบไฟล์แปลว่าเป็น fileless แน่นอน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลังเก็บ memory และ triage จากเครื่องที่ถูกบุกรุกแล้ว ทีมรู้ว่า firewall เก็บ log ได้ 7 วัน, proxy เก็บ 30 วัน และ backup ของ file server เก็บ 1 ปี เหตุการณ์เริ่มเมื่อ 5 วันก่อน ควรขอหลักฐานใดก่อน",
+   "explanation_md": "Answer: A. log ภายนอกก็มีความผันผวนในแง่ retention firewall log จะเริ่มลบข้อมูลของวันแรกของเหตุการณ์ในอีกประมาณ 2 วัน จึงเร่งด่วนที่สุด proxy log ยังมีเวลาเหลือ ส่วน backup เป็น archival media ที่ทนทานที่สุด การเลือก full disk image ก่อนฟังดูสำคัญ แต่ disk ของเครื่องที่เก็บหลักฐานไว้แล้วไม่ได้หายไปใน 2 วันเหมือน firewall log",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "firewall log",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "proxy log",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "full disk image ของเครื่องที่ถูกบุกรุก",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "backup ของ file server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder ได้ผลลัพธ์นี้จากเครื่อง Windows ที่ยังทำงานอยู่ ก่อนจะ isolate\n\n```text\nProto  Local Address        Foreign Address        State        PID\nTCP    10.10.20.57:51544    203.0.113.45:443       ESTABLISHED  6120\nTCP    10.10.20.57:51602    198.51.100.23:8443     ESTABLISHED  6120\n```\n\nทำไมการบันทึกข้อมูลนี้ **ก่อน** network isolation จึงสำคัญ",
+   "explanation_md": "Answer: B. connection table เป็นข้อมูลผันผวนใน kernel memory เมื่อ isolate ผ่าน EDR หรือถอดสาย connection ที่ ESTABLISHED จะถูกตัด และข้อมูลว่า PID 6120 คุยกับปลายทางใดจะหายไป isolation ไม่ได้ลบ prefetch หรือ event log ซึ่งอยู่บน disk และ connection table ก็ไม่ได้เก็บอยู่ใน registry",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "isolation จะลบ prefetch ของ process PID 6120 ออกจาก disk",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "isolation จะตัด connection เหล่านี้ และ connection table จะไม่มีให้ดูอีก",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ข้อมูลนี้เก็บอยู่ใน registry และจะถูกเขียนทับเมื่อ isolate",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "isolation จะทำให้ Security event log ถูกล้างอัตโนมัติและเหลือเพียง event 1102",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "มีสองสมมติฐานเกี่ยวกับเครื่อง DB-02 ที่ยังทำงานอยู่: H1 \"ผู้โจมตีมี reverse shell ที่ยังทำงานอยู่ใน memory\" และ H2 \"ผู้โจมตีสร้าง scheduled task ให้รัน script ทุกคืน\" responder มีเวลาเก็บหลักฐานได้เพียงอย่างเดียวก่อนเครื่องถูก reboot ตามกำหนดใน 10 นาที ควรเก็บอะไร",
+   "explanation_md": "Answer: D. หลักฐานของ H2 (scheduled task, registry, event log) อยู่บน disk และยังอยู่หลัง reboot แต่หลักฐานของ H1 อยู่ใน memory และ connection table ซึ่งจะหายถาวร จึงต้องเก็บสิ่งที่ทดสอบได้แค่ตอนนี้ก่อน การเลือกตามสมมติฐานที่ \"น่าจะเป็นมากกว่า\" ฟังดูมีเหตุผล แต่ทิ้งโอกาสทดสอบ H1 ไปตลอด ส่วน full disk image ใช้เวลานานเกิน 10 นาทีและไม่มี memory",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "event log ทั้งหมด เพราะ event 4698 ยืนยันได้ทั้ง H1 และ H2",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "full disk image เพราะครอบคลุมหลักฐานของทั้งสองสมมติฐาน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "registry hive SOFTWARE และโฟลเดอร์ Tasks เพราะ H2 มีโอกาสเกิดขึ้นมากกว่า",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "memory image และ process/network state เพราะ H1 ทดสอบไม่ได้อีกหลัง reboot",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "VM Linux บน cloud ที่รัน web app ถูกสงสัยว่ามี cryptominer ที่รันจาก `/dev/shm` ทีมวางแผนจะ stop instance เพื่อลดค่าใช้จ่าย ลำดับใดเหมาะที่สุด",
+   "explanation_md": "Answer: A. `/dev/shm` เป็น tmpfs ที่อยู่ใน memory และ disk snapshot ไม่ได้เก็บทั้ง memory และ tmpfs ดังนั้นต้องเก็บทั้งสองอย่างจากเครื่องที่ยังทำงานก่อน แล้วจึง snapshot และ stop ลำดับที่ snapshot ก่อนแล้วหวังดึง `/dev/shm` จาก snapshot ฟังดูเป็นขั้นตอน cloud ปกติ แต่ snapshot ไม่มีข้อมูลใน tmpfs และหลัง stop ข้อมูลนั้นก็หายไปแล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เก็บ memory และไฟล์ใน `/dev/shm` → snapshot disk → จึง stop instance",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "snapshot disk → stop instance → เก็บไฟล์ใน `/dev/shm` จาก snapshot",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "stop instance → snapshot disk → วิเคราะห์ memory จาก snapshot",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เก็บไฟล์ใน `/dev/shm` → stop instance → snapshot disk และ memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "order-of-volatility"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เครื่อง ACC-WS11 ถูก reboot โดยผู้ใช้ก่อน responder มาถึง ทีมมีสองสมมติฐาน: H1 \"malware สร้าง persistence ด้วย service ใหม่\" และ H2 \"ผู้โจมตีเข้ามาผ่าน RDP แล้วรันเครื่องมือใน memory เท่านั้น\" หลักฐานใดยังคง **แยกสองสมมติฐานนี้ได้** หลัง reboot",
+   "explanation_md": "Answer: D. event 7045 (service installed) สนับสนุน H1 และ 4624 logon type 10 (RemoteInteractive) สนับสนุน H2 ทั้งสองอยู่ใน .evtx บน disk จึงรอดจากการ reboot memory image ที่เก็บหลัง reboot ดูน่าเลือกเพราะ H2 เป็นเรื่อง in-memory แต่ memory หลัง reboot ไม่มีสถานะก่อน reboot แล้ว ส่วน process list และ ARP cache ปัจจุบันก็สะท้อนแค่สถานะหลัง reboot",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "memory image ที่เก็บหลัง reboot เพื่อหา code ที่ถูก inject โดยเครื่องมือของผู้โจมตี",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "process list และ network connections ณ ตอนนี้หลัง reboot",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ARP cache ปัจจุบันของเครื่องเพื่อหา IP ของผู้โจมตี",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "System event 7045 และ Security event 4624 logon type 10 บน disk ของเครื่อง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "order-of-volatility",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "order-of-volatility",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "chain of custody ต้องบันทึกข้อมูลใดสำหรับหลักฐานแต่ละชิ้น",
+   "explanation_md": "Answer: B. chain of custody คือบันทึกการครอบครองหลักฐานที่ต่อเนื่อง ตั้งแต่ใครพบ ใครเก็บ เวลา สถานที่ การส่งมอบแต่ละครั้ง และที่เก็บรักษา hash เป็นส่วนหนึ่งที่ช่วยพิสูจน์ integrity แต่ไม่ได้บอกว่าใครถือหลักฐานไว้เมื่อไร จึงใช้แทน chain of custody ไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เฉพาะ hash ของหลักฐาน เพราะ hash ยืนยันทุกอย่างได้แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ใครเก็บหรือรับหลักฐาน เมื่อไร ที่ไหน ส่งต่อให้ใคร และเก็บรักษาอย่างไร",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ชื่อผู้โจมตีที่สงสัย, IOC ที่พบ และระดับ severity ของเหตุการณ์",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สรุปผลการวิเคราะห์ ข้อเสนอแนะสำหรับการ recovery และรายชื่อเครื่องที่ได้รับผลกระทบ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ISO/IEC 27037 แบ่งการจัดการหลักฐานดิจิทัลเป็นกระบวนการหลักใดบ้าง",
+   "explanation_md": "Answer: D. ISO/IEC 27037 ครอบคลุมช่วงต้นของงานหลักฐาน คือ identification, collection, acquisition และ preservation ชุด collection, examination, analysis, reporting เป็นขั้นตอนของ forensic process ใน NIST SP 800-86 ซึ่งคล้ายกันจนสับสนได้ง่าย ส่วนชุดอื่นเป็นขั้นของ incident response lifecycle ไม่ใช่การจัดการหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "collection, examination, analysis และ reporting",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "preparation, detection, containment และ recovery",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "identification, containment, eradication และ lessons learned",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "identification, collection, acquisition และ preservation",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ถ้า SHA-256 ของ working copy ตรงกับ SHA-256 ที่บันทึกไว้ตอน acquire สิ่งนี้พิสูจน์อะไร",
+   "explanation_md": "Answer: B. hash ที่ตรงกันพิสูจน์ว่าข้อมูลเหมือนกับตอนที่ hash ครั้งแรกเท่านั้น ไม่ได้บอกว่าข้อมูลถูกแก้ไขก่อนเก็บหรือไม่ และไม่ได้พิสูจน์ว่าใช้ write blocker หรือ timestamp ถูกต้อง การเชื่อว่า hash พิสูจน์ความถูกต้องย้อนไปถึงก่อนเกิดเหตุคือความเข้าใจผิดที่พบบ่อย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อมูลไม่เคยถูกผู้โจมตีแก้ไขตั้งแต่ก่อนเกิดเหตุจนถึงวันที่เก็บ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ข้อมูลไม่ถูกเปลี่ยนตั้งแต่ตอนที่คำนวณ hash ครั้งแรก",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เวลา timestamp ทุกค่าในหลักฐานถูกต้องตามจริง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "หลักฐานถูกเก็บด้วย write blocker อย่างถูกต้อง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทำไม responder จึงต้องใช้ write blocker เมื่อต่อ disk หลักฐานเข้ากับเครื่องวิเคราะห์",
+   "explanation_md": "Answer: B. การเสียบ disk เข้า OS ตรง ๆ อาจทำให้ OS เขียน metadata หรือ mount volume แล้วเปลี่ยนข้อมูล write blocker ป้องกันการเขียนเพื่อให้ hash ของต้นฉบับคงเดิม write blocker ไม่ได้ป้องกัน malware ทำงาน เพราะ malware รันเมื่อมีคนเปิดไฟล์ ไม่ใช่เพราะการเขียนลง disk",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพื่อเข้ารหัส disk หลักฐานไม่ให้ผู้ไม่มีสิทธิ์อ่านได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เพื่อไม่ให้เครื่องวิเคราะห์เขียนข้อมูลลง disk หลักฐาน",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เพื่อเร่งความเร็วในการอ่าน disk เวลาสร้าง image",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เพื่อป้องกัน malware บน disk หลักฐานไม่ให้รันบนเครื่องวิเคราะห์",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "นักวิเคราะห์ได้รับ laptop หลักฐานจากหัวหน้าแผนกการเงินซึ่งเป็นผู้นำมาส่งเอง ระหว่างทาง laptop ถูกฝากไว้ที่เคาน์เตอร์ประชาสัมพันธ์ 2 ชั่วโมง นักวิเคราะห์ควรทำอะไร",
+   "explanation_md": "Answer: C. chain of custody ต้องสะท้อนความจริง ช่องว่างที่เกิดขึ้นแล้วต้องบันทึกตามจริงพร้อมเหตุผล แล้วลดความเสี่ยงต่อไปด้วยการ acquire และ hash ทันที การแก้บันทึกให้ดูต่อเนื่องทำลายความน่าเชื่อถือของหลักฐานทั้งชุด และการไม่บันทึกเพราะ \"ยังไม่มี hash\" ก็ทิ้งข้อเท็จจริงที่ฝ่ายตรงข้ามอาจพบเองภายหลัง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปฏิเสธการรับ laptop และขอให้ส่งเครื่องใหม่ที่มี chain of custody สมบูรณ์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "แก้บันทึกให้เวลาส่งมอบต่อเนื่องกัน เพื่อไม่ให้มีช่องว่างที่ถูกโต้แย้งได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "บันทึกช่วงเวลาที่ฝากไว้ใน chain of custody ตามจริง แล้ว acquire และ hash ทันที",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่ต้องบันทึกช่วงที่ฝากไว้ เพราะ laptop ยังไม่ได้ถูก image จึงไม่มี hash ให้เทียบ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "นักวิเคราะห์ตรวจ log ของการทำ image สองครั้งที่ต่างวันกัน\n\n```text\n[2026-03-12 10:41 +07:00] Acquired SL-014-E03 from /dev/sdb\nSHA-256 (source): 9f2c4b...e41a\nSHA-256 (image) : 9f2c4b...e41a\n\n[2026-03-15 13:05 +07:00] Verify working copy SL-014-E03-WC1\nSHA-256 (working copy): 1b77d0...93c2\n```\n\nข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. ตอน acquire hash ของ source และ image ตรงกัน แปลว่า master image ถูกต้อง ส่วน working copy มี hash ต่างออกไป แปลว่าสำเนานั้นเปลี่ยนไปหรือเสียหาย จึงไม่ควรใช้วิเคราะห์ต่อ การโทษ disk ต้นฉบับหรือ master image เป็นการกระโดดข้อสรุป เพราะ log นี้ไม่ได้ hash ทั้งสองอย่างซ้ำ การทดสอบที่ถูกคือ hash master image อีกครั้งแล้วทำสำเนาใหม่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "working copy เปลี่ยนไปจากต้นฉบับ ต้องสร้างสำเนาใหม่จาก master image",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "disk ต้นฉบับถูกผู้โจมตีแก้ไขระหว่างวันที่ 12 ถึง 15 มีนาคมหลังทำ image ไปแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "image ต้นฉบับเสียหาย เพราะ hash ของ working copy ไม่ตรงกับมัน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่ใช่ปัญหา เพราะ hash ของ source และ image ตอน acquire ตรงกันแล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่าง live response บนเครื่องที่ถูกบุกรุก responder ต้องรันคำสั่งหลายคำสั่งซึ่งจะสร้างร่องรอยบนเครื่อง (เช่น prefetch และ process creation event) วิธีใดรักษาความน่าเชื่อถือของหลักฐานได้ดีที่สุด",
+   "explanation_md": "Answer: A. ISO/IEC 27037 ยอมรับว่าบางครั้งต้องเปลี่ยนแปลงหลักฐานเพื่อให้ได้ข้อมูลผันผวน สิ่งที่ทำให้ยังเชื่อถือได้คือการทำอย่าง auditable และ justifiable บันทึกทุกการกระทำ การงด live response ทั้งหมดดูปลอดภัย แต่ทิ้งหลักฐานใน memory ไป ส่วนการลบร่องรอยของตัวเองคือการแก้ไขหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "บันทึกทุกคำสั่งพร้อมเวลาและผู้รัน เพื่อแยกร่องรอยของ responder ออกจากของผู้โจมตี",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ลบ prefetch และ event ที่เกิดจากคำสั่งของ responder ออกภายหลัง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "งดเก็บหลักฐานแบบ live ทั้งหมด เพราะทุกการเปลี่ยนแปลงทำให้หลักฐานใช้ไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "รันคำสั่งโดยไม่ต้องบันทึกอะไรเลย เพราะร่องรอยของ responder แยกจากของผู้โจมตีได้เองอยู่แล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทนายฝ่ายจำเลยอ้างว่า \"ไฟล์ `payroll_export.zip` ใน image ถูกผู้ดูแลระบบของบริษัทสร้างขึ้นหลังวันที่ทำ image\" หลักฐานใด **หักล้าง** ข้ออ้างนี้ได้ตรงที่สุด",
+   "explanation_md": "Answer: D. ถ้า hash ที่บันทึกตอน acquire ซึ่งมี chain of custody รองรับตรงกับ hash ของ image ปัจจุบัน แปลว่าไม่มีไฟล์ใดถูกเพิ่มหลังทำ image ข้ออ้างจึงถูกหักล้าง timestamp ใน `$MFT` ดูน่าเชื่อ แต่ timestamp ถูกปลอมได้ (timestomping) จึงไม่หนักแน่นเท่า hash ส่วนคำให้การของผู้ถูกกล่าวหาไม่ใช่หลักฐานอิสระ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "timestamp การสร้างไฟล์ใน `$MFT` ซึ่งระบุวันที่ก่อนการทำ image หลายสัปดาห์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "คำให้การของผู้ดูแลระบบว่าตนไม่เคยแตะเครื่องนี้หลังเกิดเหตุ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผลสแกน antivirus ของ image ที่ไม่พบไฟล์อันตราย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "hash ตอน acquire ที่มี chain of custody รองรับ ตรงกับ hash ปัจจุบัน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตาม ISO/IEC 27037 คำว่า **reproducible** หมายถึงอะไร",
+   "explanation_md": "Answer: A. reproducible หมายถึงผู้อื่น (อาจต่างเครื่องมือหรือสภาพแวดล้อม) ทำซ้ำได้ผลเดิม ซึ่งต่างจาก repeatable ที่หมายถึงคนเดิม วิธีเดิม สภาพแวดล้อมเดิม ทั้งสองคำมักถูกสลับกัน ส่วนการมีบันทึกให้ตรวจย้อนได้คือ auditability และการอธิบายเหตุผลของวิธีคือ justifiability",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผู้อื่นใช้วิธีเดียวกันกับหลักฐานเดียวกันแล้วได้ผลลัพธ์เดิม",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ผู้ปฏิบัติอธิบายได้ว่าเลือกวิธีนั้นเพราะเหมาะกับสถานการณ์",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ทุกขั้นตอนมีบันทึกที่ผู้ตรวจสอบภายนอกอ่านย้อนหลังได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ผู้ปฏิบัติคนเดิมทำซ้ำด้วยเครื่องมือเดิมในสภาพแวดล้อมเดิมได้ผลเดิม",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ในการสอบสวนพนักงานที่ถูกสงสัยว่าส่งข้อมูลลูกค้าออก ทีมพบว่า IT support เปิด USB drive หลักฐานด้วย Windows Explorer บนเครื่องของตัวเองก่อนส่งมอบ ต่อมามีการทำ image ด้วย write blocker และพบไฟล์ข้อมูลลูกค้าใน USB ข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: C. การเปิดผ่าน Explorer อาจเปลี่ยน access time หรือเขียน metadata ได้ แต่ไม่ได้ทำให้หลักฐานใช้ไม่ได้ทั้งหมด สิ่งที่ต้องทำคือบันทึกตามจริงและระวังการตีความ timestamp ในช่วงนั้น hash ที่ตรงกันหลังทำ image พิสูจน์เพียงว่าไม่เปลี่ยนหลังจุดนั้น ไม่ครอบคลุมช่วงที่ IT support เปิดดู และการพบไฟล์บน USB แสดงแค่ว่าไฟล์อยู่ที่นั่น ไม่ได้พิสูจน์ว่าใครคัดลอกหรือส่งออก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "หลักฐานใช้ไม่ได้ทั้งหมด เพราะ USB ถูกเปิดโดยไม่ใช้ write blocker",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "พิสูจน์ได้แล้วว่าพนักงานส่งข้อมูลออก เพราะไฟล์อยู่บน USB จริง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยังใช้ได้ แต่ต้องบันทึกการเปิดดูนั้นและระวังการตีความ timestamp ช่วงนั้น",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "หลักฐานสมบูรณ์ เพราะ image ที่ทำภายหลังใช้ write blocker และ hash ตรงกัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สยามโลจิสติกส์ตัดสินใจแล้วว่าจะดำเนินคดีกับผู้โจมตีและแจ้งบริษัทประกัน ทีมมี full disk image ของ server หนึ่งเครื่องซึ่ง hash ไว้แล้ว และต้องให้ทั้งทีม IR ภายในและบริษัท forensics ภายนอกวิเคราะห์ วิธีใดดีที่สุด",
+   "explanation_md": "Answer: C. การทำงานบนสำเนาที่ verify hash แล้ว และเก็บ master image แยกไว้ ทำให้ต้นฉบับไม่ถูกเปลี่ยน และแต่ละทีมพิสูจน์ได้ว่าทำงานบนข้อมูลเดียวกัน การให้ทุกทีมใช้ master image เดียวกันดูสะดวกและผลตรงกัน แต่เสี่ยงต่อการถูกเขียนทับและทำให้ไม่มีต้นฉบับที่สะอาดเหลือ การไม่ hash working copy ทำให้พิสูจน์ไม่ได้ว่าสำเนาเหมือนต้นฉบับ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ให้ทั้งสองทีมวิเคราะห์บน master image เดียวกันผ่าน network share เพื่อให้ผลตรงกัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ส่ง disk ต้นฉบับให้บริษัทภายนอก และให้ทีมภายในใช้ master image แทน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ master image ในที่จำกัดสิทธิ์ ทำ working copy ที่ verify hash ให้แต่ละทีม และบันทึกการส่งมอบทุกครั้ง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ทำ working copy ให้ทุกทีมโดยไม่ต้อง hash ซ้ำ เพราะ master image hash ไว้แล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ในรายงาน ทีม A ระบุว่าผู้โจมตี logon เวลา 02:14 ส่วนทีม B ซึ่งวิเคราะห์สำเนาของ image เดียวกัน ระบุเวลา 09:14 ทั้งสองทีมยืนยันว่า hash ของสำเนาตรงกับ master image สมมติฐานใดอธิบายได้ดีที่สุดและควรตรวจอะไร",
+   "explanation_md": "Answer: D. ความต่างพอดี 7 ชั่วโมงตรงกับส่วนต่างระหว่าง UTC และเวลาประเทศไทย และเมื่อ hash ตรงกันแล้วข้อมูลจึงเหมือนกัน สมมติฐานที่เข้ากับหลักฐานที่สุดคือการตีความ timezone การตรวจ hash ซ้ำดูรอบคอบแต่ไม่ได้ทดสอบอะไรใหม่ ส่วน timestomping จะทำให้ทั้งสองทีมเห็นค่าเดียวกัน ไม่ใช่ค่าที่ต่างกันตามทีม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผู้โจมตีทำ timestomping ไว้ ตรวจด้วยการเทียบ `$STANDARD_INFORMATION` กับ `$FILE_NAME`",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สำเนาของทีมใดทีมหนึ่งถูกแก้ไข ตรวจโดยคำนวณ hash ของทั้งสองสำเนาอีกครั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "master image เสียหายบางส่วน ตรวจโดยทำ image ใหม่จาก disk ต้นฉบับ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ทั้งสองทีมแปลงเวลาต่าง timezone กัน (UTC กับ +07:00) ตรวจการตั้งค่า timezone ของเครื่องมือแต่ละทีม",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "chain-of-custody"
+   ],
+   "primary_concept": "chain-of-custody",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน KAPE ส่วนที่กำหนดว่า **จะเก็บไฟล์ใด** จากเครื่องเรียกว่าอะไร",
+   "explanation_md": "Answer: C. KAPE ใช้ Targets กำหนดไฟล์และโฟลเดอร์ที่จะเก็บ และใช้ Modules กำหนดเครื่องมือที่จะประมวลผลไฟล์ที่เก็บได้ Artifacts และ Hunts เป็นคำของ Velociraptor ซึ่งคล้ายกันจนสับสนได้ง่าย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Hunts",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Modules",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Targets",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Artifacts",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบาย Velociraptor ได้ถูกต้อง",
+   "explanation_md": "Answer: B. Velociraptor เป็น open source endpoint visibility และ collection tool ที่ใช้ VQL เขียน artifact และสั่ง hunt ทั้ง fleet รวมถึงสร้าง offline collector สำหรับเครื่องที่ไม่มี agent ได้ ส่วนการวิเคราะห์ memory ด้วย `windows.pslist` เป็นงานของ Volatility และการสร้าง E01 เป็นงานของเครื่องมืออย่าง FTK Imager หรือ ewfacquire",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "framework วิเคราะห์ memory image ด้วย plugin เช่น `windows.pslist`",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เครื่องมือ open source ที่ใช้ VQL เก็บ artifact และทำ hunt ข้ามหลายเครื่อง",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เครื่องมือสร้าง E01 image จาก disk ผ่าน write blocker",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เครื่องมือ commercial ที่ทำงานได้เฉพาะเครื่องที่ติดตั้ง agent ไว้ล่วงหน้าแล้วเท่านั้น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อเสียหลักของ triage collection เมื่อเทียบกับ full disk image คืออะไร",
+   "explanation_md": "Answer: B. triage เร็วและเล็กเพราะเลือกเก็บเฉพาะสิ่งที่กำหนด ข้อแลกเปลี่ยนคือหลักฐานนอกรายการ เช่น ไฟล์ที่ลบแล้วใน unallocated space จะไม่ถูกเก็บ เครื่องมือ triage อย่าง KAPE อ่านไฟล์ที่ล็อกอยู่ เช่น registry hives ได้ด้วยการเข้าถึงแบบ raw และทำงานกับเครื่องที่เปิดอยู่ จึงไม่ต้องปิดเครื่อง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่สามารถเก็บไฟล์ที่ระบบล็อกอยู่ เช่น registry hives หรือ `$MFT` ได้เลย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เก็บเฉพาะสิ่งที่กำหนด จึงไม่เห็นตำแหน่งอื่นหรือ unallocated space",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ใช้เวลานานกว่า full disk image เพราะต้อง parse ไฟล์ทุกไฟล์",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ต้องปิดเครื่องก่อนเก็บ ทำให้สูญเสียข้อมูลใน memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder จะรัน KAPE จาก USB บนเครื่องที่สงสัย ควรตั้งปลายทางของผลลัพธ์ไว้ที่ใด",
+   "explanation_md": "Answer: B. การเขียนผลลัพธ์ลง disk ของเครื่องหลักฐานเปลี่ยนข้อมูลบน disk และอาจเขียนทับไฟล์ที่ถูกลบใน unallocated space จึงควรเขียนไปยังปลายทางภายนอกเสมอ การเลือก `C:\\Temp` เพื่อความเร็วเป็นความผิดพลาดที่พบบ่อยและทำลายหลักฐานที่ยังกู้คืนได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "โฟลเดอร์ `C:\\Windows\\Temp` เพราะมีสิทธิ์เขียนแน่นอน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "USB หรือ network share ภายนอกที่เตรียมไว้สำหรับหลักฐาน",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Desktop ของผู้ใช้ที่ถูกบุกรุก เพื่อให้หาไฟล์ได้ง่าย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "โฟลเดอร์ `C:\\Temp` บนเครื่องที่สงสัย เพื่อความเร็วในการเขียน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 1,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมพบ webshell บน IIS server หนึ่งเครื่อง และมี Windows endpoint 800 เครื่องที่ติดตั้ง Velociraptor client ไว้แล้ว ยังไม่รู้ว่าผู้โจมตีไปถึงเครื่องอื่นหรือไม่ ควรทำอะไรเพื่อหาขอบเขต",
+   "explanation_md": "Answer: C. การ hunt ด้วย IOC ข้ามทั้ง fleet ตอบคำถามเรื่องขอบเขตได้ภายในเวลาสั้น แล้วค่อยลงลึกเฉพาะเครื่องที่พบผล การ image ทุกเครื่องดูละเอียดที่สุด แต่ใช้เวลาและพื้นที่มหาศาลจนผู้โจมตีมีเวลาเคลื่อนต่อ ส่วนการ reimage ก่อนรู้ขอบเขตทำลายหลักฐานและอาจพลาดเครื่องที่ผู้โจมตียังอยู่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ทำ full disk image ของทั้ง 800 เครื่องก่อน แล้วค่อยวิเคราะห์ทีละเครื่องอย่างละเอียด",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "วิเคราะห์เฉพาะ IIS server ให้ละเอียดก่อน แล้วจึงดูเครื่องอื่นหลังปิดเคส",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "สร้าง hunt ทั้ง fleet ด้วย IOC จาก server แล้วเก็บ triage เพิ่มจากเครื่องที่พบผล",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "reimage ทุกเครื่องทันทีเพื่อกำจัดผู้โจมตีออกจากทุกจุด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder ต้องเก็บข้อมูลจากเครื่องที่สงสัยว่าถูกขโมย credential ไปแล้ว และองค์กรยังไม่มี EDR ทางเลือกใด **ลดความเสี่ยงที่ credential ของ responder จะถูกขโมยต่อ** ได้ดีที่สุด",
+   "explanation_md": "Answer: A. การ logon แบบ interactive หรือ RDP ทิ้ง credential ไว้ใน memory ของเครื่อง (LSASS) ซึ่งผู้โจมตีที่ยังอยู่บนเครื่องขโมยได้ การใช้ offline collector ที่เตรียมไว้หลีกเลี่ยงการนำ credential สิทธิ์สูงไปไว้บนเครื่องที่ถูกบุกรุก การสร้างบัญชี Domain Admin ใหม่ดูเหมือนแก้ปัญหา แต่ก็แค่เพิ่ม credential สิทธิ์สูงอีกชุดให้ผู้โจมตีขโมย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ใช้ offline collector ให้ผู้ดูแลในพื้นที่รันจาก USB แทนการ RDP ด้วย Domain Admin",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "RDP เข้าเครื่องด้วยบัญชี Domain Admin เพื่อให้มีสิทธิ์เก็บทุกอย่างได้ครบในครั้งเดียว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "logon แบบ interactive ด้วยบัญชี Domain Admin ที่หน้าเครื่อง แล้วรัน KAPE",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สร้างบัญชี Domain Admin ใหม่เฉพาะสำหรับงานนี้ แล้ว RDP เข้าไปเก็บหลักฐานทั้งหมด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "นักวิเคราะห์ดูบันทึกคำสั่งที่ responder คนก่อนรันบนเครื่องที่สงสัย\n\n```text\n09:02  winpmem_mini_x64.exe E:\\case14\\mem.raw\n09:15  kape.exe --tsource C: --tdest E:\\case14\\triage --target KapeTriage\n09:31  MpCmdRun.exe -Scan -ScanType 2\n```\n\nขั้นตอนใดเป็นปัญหาต่อหลักฐานมากที่สุด",
+   "explanation_md": "Answer: D. full scan อ่านไฟล์จำนวนมากซึ่งอาจเปลี่ยน access time และอาจ quarantine หรือลบไฟล์ malware ที่ยังไม่ได้เก็บ ทำให้หลักฐานบน disk เปลี่ยนก่อนทำ image การ dump memory ก่อนเป็นลำดับที่ถูกต้องตามความผันผวน และการเขียนไปไดรฟ์ภายนอกช่วยลด footprint ส่วน `KapeTriage` เป็นชุด target มาตรฐานสำหรับ triage",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "การใช้ target `KapeTriage` แทน full disk image",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "การเขียนผลลัพธ์ทั้งหมดไปที่ไดรฟ์ `E:` แทนดิสก์ของเครื่อง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การ dump memory ก่อนรัน KAPE",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การสั่ง full scan ด้วย Defender หลังเก็บ triage",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมเก็บ triage ด้วย KAPE target ชุดมาตรฐานจากเครื่อง ENG-07 และไม่พบ persistence ใด ๆ ใน Run keys, services และ scheduled tasks ข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: D. triage เก็บเฉพาะตำแหน่งที่ target กำหนด การไม่พบหลักฐานจึงหมายถึง \"ไม่พบในสิ่งที่เก็บมา\" เท่านั้น persistence มีหลายตำแหน่ง เช่น WMI event subscription หรือ startup folder ที่ต้องยืนยันว่าเก็บมาแล้วหรือยัง การสรุปว่าไม่มี persistence แน่นอนคือการตีความ absence of evidence ผิด และการสรุปว่าถูกลบทิ้งก็เป็นสมมติฐานที่ไม่มีหลักฐานรองรับ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องไม่มี persistence แน่นอน เพราะ triage ครอบคลุมทุกตำแหน่งที่สำคัญแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ผลนี้พิสูจน์ว่าเหตุการณ์เป็น false positive ควรปิดเคส",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผู้โจมตีลบ persistence ทิ้งแล้ว จึงไม่ต้องตรวจเครื่องนี้ต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยังไม่พบเฉพาะในตำแหน่งที่เก็บมา ต้องตรวจตำแหน่งอื่น เช่น WMI subscription",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "process list จาก live response (ผ่าน API ของ OS) ไม่พบ process ที่น่าสงสัย แต่ firewall log แสดงว่าเครื่องนี้ส่ง traffic ไปยัง `198.51.100.23:8443` ทุก 5 นาทีต่อเนื่อง สมมติฐานใดสอดคล้องกับหลักฐานมากที่สุดและควรทดสอบอย่างไร",
+   "explanation_md": "Answer: C. ผลจาก live response ผ่าน API ของ OS อาจถูก rootkit ซ่อน หรือ beacon อาจถูก inject อยู่ใน process ที่ดูปกติ firewall log เป็นหลักฐานอิสระจากเครื่อง จึงไม่ควรทิ้งเพราะขัดกับ process list การวิเคราะห์ memory image ด้วยเครื่องมืออย่าง Volatility ช่วยหา process ที่ถูกซ่อนหรือ code ที่ถูก inject ได้ การไว้ใจ API ของ OS บนเครื่องที่ถูกบุกรุกคือสิ่งที่ RFC 3227 เตือนไว้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "traffic มาจากเครื่องอื่นที่ใช้ IP เดียวกันผ่าน NAT จึงควรปิดการสอบสวนเครื่องนี้ไปก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เครื่องปลอดภัย เพราะ process list จาก OS เชื่อถือได้เสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "process ถูกซ่อนหรือมี code inject อยู่ใน process อื่น ทดสอบด้วย memory analysis",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "firewall log ผิดพลาด เพราะ live response ไม่พบ process ที่น่าสงสัย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สยามโลจิสติกส์พบว่าบัญชี `svc_backup` ถูกใช้ logon ไปหลายเครื่องตอนตีสอง และต้องตัดสินใจเรื่องการเก็บหลักฐาน มี SOC 3 คน, Velociraptor ครอบคลุมทุกเครื่อง และ storage ว่างพอสำหรับ full image ประมาณ 5 เครื่อง แนวทางใดดีที่สุด",
+   "explanation_md": "Answer: A. เมื่อทรัพยากรจำกัด รูปแบบ \"กว้างก่อน ลึกทีหลัง\" ใช้ hunt หาขอบเขต เก็บ triage จากเครื่องที่เกี่ยวข้อง แล้วใช้ storage สำหรับ full image เฉพาะเครื่องที่ต้องการคำตอบเชิงลึก การ image 5 เครื่องแรกก่อนทำให้ยังไม่รู้ขอบเขตและอาจเลือกเครื่องที่ไม่สำคัญ การเก็บ triage ทุกเครื่องโดยไม่คัดกรองสร้างข้อมูลมากเกินกว่าทีม 3 คนจะวิเคราะห์ทัน ส่วนการ reimage ก่อนเก็บหลักฐานทำลายหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "hunt หา logon ของ `svc_backup` ทั้ง fleet, เก็บ triage เครื่องที่พบ, full image เฉพาะเครื่องสำคัญ",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "reset รหัสผ่าน `svc_backup` และ reimage เครื่องที่พบ แล้วจึงตัดสินใจเก็บหลักฐาน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ triage จากทุกเครื่องทั้ง fleet โดยไม่ต้อง hunt เพื่อไม่ให้พลาดเครื่องใด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "full image 5 เครื่องแรกที่ถูก logon ก่อน แล้วค่อย hunt หลังวิเคราะห์ image ทั้งหมดเสร็จเรียบร้อย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder เก็บ triage ด้วย KAPE ก่อน แล้วจึง dump memory ด้วย winpmem จากนั้นวิเคราะห์ memory พบ `kape.exe` และ handle ที่เปิดไฟล์ `$MFT` อยู่ใน memory image และมี process ของ malware ที่เคยถูกเห็นใน EDR หายไปแล้ว สมมติฐานใดเหมาะที่สุดเกี่ยวกับ process ที่หายไป",
+   "explanation_md": "Answer: D. การเก็บ triage ก่อน memory ทำให้มีช่วงเวลาที่ process อาจจบลง และเครื่องมือ triage เองก็ใช้ memory ทำให้สถานะเปลี่ยน นี่คือเหตุผลที่ควร dump memory ก่อน การสรุปว่า EDR แจ้งผิดเพราะไม่พบใน memory คือการตีความ absence of evidence ผิด ร่องรอยที่ยังอยู่คือ telemetry ของ EDR และ event อย่าง 4688 หรือ Sysmon 1",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "winpmem ไม่สามารถเห็น process ของ malware ได้เลยในทุกกรณี",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "KAPE ลบ process ของ malware ออกจาก memory ระหว่างเก็บ triage",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "process ไม่เคยมีอยู่จริง เพราะ memory image ไม่พบมัน EDR จึงแจ้งผิด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "process อาจจบไปแล้วระหว่างที่เก็บ triage ข้อมูลของมันจึงไม่อยู่ใน memory image ต้องหาร่องรอยใน EDR และ event log แทน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "live-response",
+    "order-of-volatility"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder ได้ผลจาก Velociraptor hunt ที่ค้นหา `.aspx` ในโฟลเดอร์ `aspnet_client` บน IIS server ทั้งหมด\n\n```text\nClient     Hostname   FullPath                                              Size  Mtime (UTC)\nC.4f1a...  WEB-01     C:\\inetpub\\wwwroot\\aspnet_client\\x.aspx               1834  2026-03-10T18:22:05Z\nC.9b2c...  WEB-03     C:\\inetpub\\wwwroot\\aspnet_client\\x.aspx               1834  2026-03-10T18:40:51Z\nC.77de...  WEB-02     (no results)\n```\n\nข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. ชื่อและขนาดไฟล์เดียวกันในสองเครื่องชี้ว่าน่าจะเป็นไฟล์เดียวกัน (ควรยืนยันด้วย hash) และ Mtime บอกว่า WEB-01 ได้ไฟล์ก่อน hunt นี้ค้นเฉพาะตำแหน่งเดียว การไม่พบใน WEB-02 จึงไม่ได้แปลว่าสะอาด ผู้โจมตีอาจใช้ชื่อหรือโฟลเดอร์อื่น การพบไฟล์ใน web root ยืนยันว่าไฟล์อยู่ แต่ไม่ได้พิสูจน์ว่าถูกเรียกใช้ ต้องดู IIS log ประกอบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "WEB-01 และ WEB-03 น่าจะมี webshell เดียวกัน แต่ WEB-02 ยังสรุปว่าสะอาดไม่ได้",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "WEB-02 ปลอดภัยแน่นอน เพราะ hunt ไม่พบไฟล์ในโฟลเดอร์นั้น",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผู้โจมตีเข้า WEB-03 ก่อน WEB-01 เพราะชื่อเครื่องเรียงตามลำดับที่ผู้โจมตีเข้าถึง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไฟล์ทั้งสองถูกรันแล้วแน่นอน เพราะพบไฟล์ใน web root",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "live-response"
+   ],
+   "primary_concept": "live-response",
+   "difficulty": 3,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดเป็นความแตกต่างหลักระหว่าง raw (dd) image กับ E01 image",
+   "explanation_md": "Answer: A. E01 (Expert Witness Format) เก็บ metadata เช่นผู้ทำ หมายเลขหลักฐาน และ hash ของข้อมูลไว้ในไฟล์ มี CRC และรองรับการบีบอัด ส่วน raw คือ bit-for-bit ล้วนที่ต้องเก็บ hash แยก ทั้งสองแบบเป็น physical image ได้ ความต่างระหว่างการเก็บทุก sector กับเฉพาะไฟล์คือเรื่อง physical กับ logical ไม่ใช่เรื่อง format",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "E01 เก็บ metadata ของคดีและ hash ไว้ในไฟล์และรองรับการบีบอัด ส่วน raw ไม่มี",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "E01 ใช้ได้เฉพาะกับ disk ที่เป็น NTFS ส่วน raw ใช้ได้ทุก file system",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "raw มีการเข้ารหัสในตัว ส่วน E01 ต้องเข้ารหัสแยกภายหลัง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "raw เก็บเฉพาะไฟล์ที่มองเห็น ส่วน E01 เก็บทุก sector รวม unallocated และ slack space",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "physical image ได้ข้อมูลใดที่ logical image **ไม่ได้**",
+   "explanation_md": "Answer: A. physical image สำเนาทุก sector ของอุปกรณ์ จึงได้ unallocated space และ slack space ซึ่งเป็นที่อยู่ของข้อมูลที่ถูกลบ logical image เก็บเฉพาะไฟล์ที่ file system มองเห็น ซึ่งรวม Documents, registry hives และ event logs อยู่แล้ว ทั้งสามอย่างนั้นจึงไม่ใช่ความแตกต่าง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "unallocated space และ slack space ซึ่งอาจมีไฟล์ที่ถูกลบไปแล้ว",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "registry hives ที่ใช้งานอยู่ของ Windows รวมทั้ง NTUSER.DAT ของผู้ใช้ทุกคน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "event logs ที่อยู่ใน `C:\\Windows\\System32\\winevt\\Logs`",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไฟล์ทั้งหมดที่ผู้ใช้มองเห็นในโฟลเดอร์ Documents",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เครื่องมือใดใช้สร้าง image ในรูปแบบ E01 บน Linux",
+   "explanation_md": "Answer: D. ewfacquire มาจาก libewf และสร้าง image ในรูปแบบ Expert Witness Format (E01) KAPE เป็นเครื่องมือ triage collection บน Windows ไม่ได้สร้าง disk image แบบเต็ม Volatility ใช้วิเคราะห์ memory image และ Zeek ใช้วิเคราะห์ traffic เครือข่าย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Volatility",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Zeek",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "KAPE",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ewfacquire",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เมื่อสร้าง EBS snapshot ของ EC2 instance ที่ถูกบุกรุก สิ่งใด **ไม่อยู่** ใน snapshot",
+   "explanation_md": "Answer: B. EBS snapshot เป็นสำเนาระดับ block ของ volume จึงมีไฟล์ที่ลบแล้วแต่ยังไม่ถูกเขียนทับ, log ที่เขียนลง disk แล้ว และ partition table แต่ไม่มีข้อมูลใน RAM ถ้าต้องการ memory ต้องเก็บแยกจาก instance ที่ยังทำงานอยู่ก่อน stop หรือ terminate",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "log ใน `/var/log` ที่เขียนลง EBS volume แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ข้อมูลใน memory ของ instance",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "partition table ของ EBS volume",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไฟล์ที่ถูกลบแต่ยังไม่ถูกเขียนทับบน EBS volume",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder สร้าง image ด้วยคำสั่งนี้\n\n```bash\ndc3dd if=/dev/sdb of=/cases/SL-014/E03.dd hash=sha256 log=/cases/SL-014/E03.log\n```\n\nข้อใดอธิบายผลลัพธ์ได้ถูกต้อง",
+   "explanation_md": "Answer: B. dc3dd เป็น dd ที่เพิ่มการคำนวณ hash ระหว่าง copy และเขียน log `if=/dev/sdb` คือทั้งอุปกรณ์ ผลจึงเป็น raw physical image นามสกุล `.dd` พร้อม SHA-256 ใน log การคิดว่าได้ E01 เป็นการสับสน format เพราะ dc3dd ไม่ได้สร้าง Expert Witness Format ส่วน `/dev/sdb` เป็น block device ไม่ใช่ memory",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "image ของ memory ของเครื่องที่ต่อ `/dev/sdb` อยู่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "raw image ของทั้ง `/dev/sdb` พร้อม SHA-256 ที่คำนวณระหว่าง copy ลง log",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "E01 image ที่บีบอัดแล้วพร้อม metadata ของคดีทั้งหมดอยู่ในไฟล์ image เดียวกัน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "logical image เฉพาะไฟล์ที่มองเห็นใน `/dev/sdb`",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "laptop ผู้บริหารที่สงสัยว่าถูกบุกรุกยังเปิดอยู่และ log in แล้ว `manage-bde -status` แสดงว่า C: ใช้ BitLocker และ \"Protection On\" ทีมยังไม่รู้ว่า recovery key ถูกเก็บไว้ที่ใด ควรทำอะไรก่อนปิดเครื่อง",
+   "explanation_md": "Answer: C. ขณะที่ volume ปลดล็อกอยู่ ข้อมูลอ่านได้ผ่าน file system และ memory อาจมี key อยู่ หากปิดเครื่องโดยไม่มี recovery key physical image ที่ได้จะเข้ารหัสและอ่านไม่ออก การทำ physical image ตามปกติแล้วค่อยหา key เสี่ยงที่จะหา key ไม่เจอ ส่วนการสั่งถอดรหัสทั้ง volume เป็นการแก้ไขหลักฐานจำนวนมาก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปิดเครื่องทันทีแล้วถอด disk ไปทำ physical image ผ่าน write blocker ตามขั้นตอนมาตรฐานของทีม",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ทำ physical image ผ่าน write blocker หลังปิดเครื่อง แล้วค่อยหา key ภายหลัง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ memory และ logical image ของ C: ขณะยังปลดล็อก แล้วหา recovery key ก่อนปิดเครื่อง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "สั่ง `manage-bde -off C:` เพื่อถอดรหัสทั้ง volume ก่อนทำ image",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมต้องวิเคราะห์ EBS snapshot ของ instance ที่ถูกบุกรุกใน production account ขั้นตอนใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: D. การวิเคราะห์ใน forensic account ที่แยกออกมาจำกัดผลกระทบหากผู้โจมตียังอยู่ใน production account และควบคุมสิทธิ์การเข้าถึงหลักฐานได้ การ attach กับ instance อื่นใน production ดูสะดวก แต่ผู้โจมตีที่มีสิทธิ์ในบัญชีนั้นอาจเข้าถึงหรือแก้ไขได้ และการ terminate ก่อนอาจลบ volume ที่ตั้งค่า delete on termination ไว้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "terminate instance ก่อนแล้วค่อยสร้าง snapshot จาก volume ที่เหลือ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สร้าง volume จาก snapshot และ attach กับ instance อื่นใน production account เดียวกัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "attach volume จาก snapshot กลับเข้ากับ instance ที่ถูกบุกรุกเพื่อดูไฟล์ได้เร็ว",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "copy snapshot ไป forensic account แยก แล้วสร้าง volume ให้ forensic instance",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สมมติฐานคือ \"ผู้โจมตีดาวน์โหลด `rclone.exe` มาใช้แล้วลบทิ้ง\" ทีมมีเวลาและ storage จำกัด ต้องเลือกระหว่าง logical image ของโฟลเดอร์ผู้ใช้ หรือ physical image ของทั้ง disk หลักฐานใดทดสอบสมมติฐานนี้ได้",
+   "explanation_md": "Answer: B. ไฟล์ที่ถูกลบจะไม่ปรากฏใน logical image แต่ใน physical image ยังอาจพบ entry ที่ถูก mark ว่าลบใน `$MFT` หรือ carve ข้อมูลจาก unallocated space ได้ การพึ่ง Recycle Bin ดูเหมือนทางลัด แต่ผู้โจมตีมักลบด้วยคำสั่งที่ไม่ผ่าน Recycle Bin การสรุปว่ากู้คืนไม่ได้แล้วก็ทิ้งหลักฐานที่ยังมีโอกาสอยู่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่ต้องทำ image เพราะไฟล์ที่ถูกลบกู้คืนไม่ได้แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "physical image เพราะไฟล์ที่ลบอาจยังอยู่ใน unallocated space และ entry ใน `$MFT`",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "logical image เพราะ Recycle Bin จะเก็บไฟล์ที่ถูกลบไว้เสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "logical image ของโฟลเดอร์ผู้ใช้ เพราะ rclone มักถูกวางไว้ในโฟลเดอร์ Downloads ของผู้ใช้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "responder สร้าง E01 image ของ disk จาก server ที่ถูกบุกรุกเสร็จแล้ว ควรทำอะไร **ต่อจากนี้ทันที**",
+   "explanation_md": "Answer: C. verification hash ยืนยันว่า image ตรงกับต้นทาง และค่าที่บันทึกคือฐานของ chain of custody ต่อไป การเริ่มวิเคราะห์ทันทีโดยไม่ verify ดูประหยัดเวลา แต่ถ้า image มีปัญหาจะต้องทำทุกอย่างใหม่และพิสูจน์ integrity ไม่ได้ การลบต้นฉบับก่อน verify ทำให้ไม่มีทางทำ image ใหม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ลบ disk ต้นฉบับเพื่อนำ server กลับมาใช้งานโดยเร็ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เปิด image ในเครื่องมือวิเคราะห์และเริ่มค้นหา IOC ทันทีเพื่อลดเวลา",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "verify hash ของ image เทียบกับต้นทาง และบันทึกทั้งสองค่า",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "บีบอัด image เป็น ZIP เพื่อประหยัดพื้นที่ก่อนเก็บ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "database server ที่ใช้งานตลอด 24 ชั่วโมงมี disk ขนาดใหญ่ ธุรกิจยอมให้หยุดได้ไม่เกิน 15 นาที คำถามของการสอบสวนคือ \"ผู้โจมตีรันคำสั่งอะไรผ่านบัญชี `sql_svc` และมี webshell หรือไม่\" ไม่มีความต้องการกู้ไฟล์ที่ลบ แนวทางใดเหมาะที่สุด",
+   "explanation_md": "Answer: A. คำถามที่ต้องตอบ (คำสั่งที่รันและ webshell) ใช้ memory, event logs และไฟล์ที่มองเห็นได้ ซึ่งเก็บขณะเครื่องทำงานได้โดยไม่ต้องหยุดเกิน 15 นาที physical image ของ disk ขนาดใหญ่ผ่าน write blocker อาจต้องหยุดเครื่องนานหลายชั่วโมงและไม่ได้ตอบคำถามที่ตั้งไว้ดีกว่า การปิดเครื่องเพื่อทำ logical image ทำลายหลักฐานใน memory โดยไม่จำเป็น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เก็บ memory และ triage/logical collection ขณะเครื่องทำงาน แล้วเก็บ physical image ไว้ทีหลังถ้าคำถามเปลี่ยน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "หยุด server แล้วทำ physical image ผ่าน write blocker เพราะเป็นวิธีมาตรฐานที่ดีที่สุด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ไม่เก็บหลักฐานใดเลย เพราะธุรกิจไม่ยอมให้หยุดเครื่องนานพอสำหรับ image",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ทำ logical image ทั้ง disk หลังปิดเครื่อง เพราะเร็วกว่า physical image",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมพยายาม share EBS snapshot ของ instance ที่ถูกบุกรุกไปยัง forensic account แต่ทำไม่สำเร็จ snapshot นี้เข้ารหัสด้วย default key `aws/ebs` สมมติฐานใดอธิบายได้ดีที่สุด และควรทำอย่างไรต่อ",
+   "explanation_md": "Answer: D. AWS ไม่อนุญาตให้ share snapshot ที่เข้ารหัสด้วย AWS managed key (`aws/ebs`) ข้ามบัญชี ทางที่ถูกคือ copy snapshot และเข้ารหัสใหม่ด้วย customer managed key ที่ให้สิทธิ์ forensic account ใช้ key ได้ snapshot ที่เข้ารหัสด้วย customer managed key share ได้ จึงไม่จำเป็นต้องถอดรหัสต้นฉบับ ส่วนสิทธิ์ `ec2:AttachVolume` เกี่ยวกับขั้นตอนหลังได้ snapshot แล้ว ไม่ใช่การ share",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผู้โจมตีแก้ไข snapshot จนเสียหาย ต้องสร้าง snapshot ใหม่จาก instance",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "snapshot ที่เข้ารหัสแล้ว share ไม่ได้ทุกกรณี ต้องถอดรหัส volume ต้นฉบับก่อนแล้วจึงสร้าง snapshot ใหม่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "forensic account ไม่มีสิทธิ์ `ec2:AttachVolume` ต้องเพิ่มสิทธิ์นี้แล้ว share ใหม่",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "snapshot ที่ใช้ AWS managed key แชร์ข้ามบัญชีไม่ได้ ต้อง copy แล้วเข้ารหัสใหม่ด้วย customer managed key",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "disk-imaging",
+    "aws-cloud-ir"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมทำ physical image ของ laptop ที่ปิดเครื่องแล้ว เมื่อเปิดใน FTK Imager volume หลักแสดงเป็นข้อมูลที่อ่านไม่ออกทั้งหมด มีสองสมมติฐาน: H1 \"ransomware เข้ารหัส disk ทั้งลูก\" และ H2 \"volume ถูกป้องกันด้วย BitLocker ขององค์กรตามปกติ\" หลักฐานใดแยกสองสมมติฐานนี้ได้ดีที่สุด",
+   "explanation_md": "Answer: C. volume ที่ใช้ BitLocker มี signature เฉพาะใน volume header และถ้า recovery key ที่องค์กรเก็บไว้ปลดล็อกได้และได้ file system ปกติ H2 ได้รับการยืนยัน ถ้าปลดล็อกแล้วยังพบไฟล์ที่ถูกเข้ารหัส H1 จึงกลับมามีน้ำหนัก การ hash ซ้ำหรือทำ image ใหม่ดูรอบคอบ แต่ทดสอบแค่ integrity ของ image ไม่ได้แยกสองสมมติฐาน และการสแกนหา binary บน volume ที่ยังอ่านไม่ออกก็ทำไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "คำนวณ hash ของ image ซ้ำเพื่อยืนยันว่า image ไม่เสียหาย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สแกน image ด้วย antivirus เพื่อหา ransomware binary",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตรวจ signature ของ BitLocker ใน volume header และลองปลดล็อกด้วย recovery key",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ทำ physical image ใหม่ด้วยเครื่องมืออื่น แล้วเปรียบเทียบผลลัพธ์กับ image ชุดแรกทีละ sector",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "disk-imaging"
+   ],
+   "primary_concept": "disk-imaging",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  }
+ ]
+}

@@ -1,0 +1,1210 @@
+{
+ "lessons": [
+  {
+   "concept": "counting-at-scale",
+   "body_md": "# Counting at scale: sharded counters and time-bucketed aggregation\n\n\"Count the views\" sounds trivial until a video gets 50,000 views per second, or a dashboard needs per-minute counts over billions of events. Counting at scale is about avoiding hot rows, batching, and choosing what to keep.\n\n## Key ideas\n\n**Why naive counting fails.** `UPDATE videos SET views = views + 1 WHERE id = ?` on every view puts every viewer of a popular video on one row lock. The row's lock-update-commit cycle caps throughput, and the write load is one database write per event.\n\n**Techniques.**\n- *Buffer and batch*: accumulate increments in memory (per app server) or in a stream, and flush aggregated deltas every few seconds: `views = views + 4,812`. This turns 50,000 writes/s into a handful.\n- *Sharded counters*: split one logical counter into N rows or keys (`views:42:0` ... `views:42:15`). Increment a random shard, and sum all shards on read. Writes spread out, and reads cost N lookups (cache the sum).\n- *In-memory counters*: Redis `INCRBY` handles hundreds of thousands of increments per second per node. Periodically persist to durable storage.\n- *Stream processing*: send view events to Kafka, and aggregate with a stream processor (Flink, Kafka Streams, Spark) into windowed counts.\n\n**Time-bucketed aggregation.** Store counts per bucket: `(video_id, minute) → count`. Roll up: minute buckets → hour buckets → day buckets, and delete fine-grained buckets after their retention period (for example, keep minutes for 2 days, hours for 90 days, days forever). Queries like \"views in the last 24 hours\" sum 24 hourly buckets instead of scanning events.\n- *Tumbling windows*: fixed, non-overlapping buckets (each minute).\n- *Sliding windows*: the last N minutes, computed from smaller tumbling buckets.\n- *Late events*: events arrive out of order. Windows stay open for a grace period (watermarks), and late arrivals update their bucket.\n\n**Raw events vs. derived aggregates.** Keep the raw event log (in cheap storage, partitioned by time) as the source of truth, and treat counters and rollups as **derived**. When a bug is found or a new metric is needed, aggregates can be recomputed from raw events. That is impossible if only the counters were stored.\n\n**Exactness and deduplication.** View counts usually tolerate small errors, but \"views\" often means *valid* views: deduplicate repeated views from the same user within a window, and filter bots. Billing counts (ad impressions charged to advertisers) must be exact and auditable, so dedupe by event ID, process idempotently, and reconcile against the raw log.\n\n## Example\n\nAn ad platform with 2 million impressions/s:\n1. Ad servers emit impression events (with a unique impression ID) to Kafka, partitioned by campaign.\n2. A Flink job deduplicates by impression ID within a 10-minute window and counts per (campaign, minute).\n3. Minute counts are written to a columnar store, and hourly and daily rollups are computed from them.\n4. Raw events go to object storage (Parquet, partitioned by hour) for audits and backfills.\n5. A live dashboard reads minute buckets. Invoices are computed from the deduplicated raw log nightly.\n\n## Tradeoffs\n\nBatching adds delay (counts are seconds behind). Sharded counters make reads costlier. Keeping raw events costs storage, and it buys correctness and flexibility. Exact distinct counts are expensive (see HyperLogLog for approximate ones).\n\n## Common mistakes\n\n- One database row incremented per event.\n- Storing only aggregates, so a counting bug can never be fixed retroactively.\n- Ignoring duplicates from retries (at-least-once delivery double-counts).\n- Querying raw events for every dashboard refresh.\n\n## In an interview\n\n\"Events to a stream; aggregate in tumbling minute windows with dedupe; roll up to hours and days; keep raw events in object storage for reprocessing; hot counters sharded or buffered.\" One-liner: *never increment one row per event; batch, shard, bucket by time, and keep the raw log.*\n"
+  },
+  {
+   "concept": "cardinality-hll",
+   "body_md": "# Cardinality estimation with HyperLogLog and mergeable sketches\n\n\"How many **unique** visitors today?\" is much harder than \"how many visits?\". Counting distinct items exactly needs memory proportional to the number of distinct items, and distinct counts cannot simply be added across days or servers. Probabilistic sketches solve both problems.\n\n## Key ideas\n\n**The exact approach and its cost.** A set of user IDs. 100 million unique visitors × ~16 bytes ≈ 1.6 GB per counter, per day, per page. Combining sets (weekly uniques = union of 7 daily sets) is possible but heavy. Worse, you **cannot add** distinct counts: Monday's 10M uniques + Tuesday's 10M uniques is not 20M if many users visited both days.\n\n**HyperLogLog (HLL).** The intuition: hash each item to a uniform random bit string. Long runs of leading zeros are rare: seeing a hash starting with k zeros suggests you have seen about 2^k distinct items. One observation is noisy, so HLL splits items into m buckets (registers) by the first bits of the hash, and records in each register the longest run of leading zeros seen. A harmonic mean over the registers gives the estimate.\n- **Memory**: m registers of ~6 bits. Redis uses m = 16,384, about **12 KB**, for a standard error of about **0.81%** (error ≈ 1.04 / √m), whether the true count is a thousand or a billion.\n- **Mergeable**: the union of two HLLs is the register-wise **max**. So per-server or per-minute HLLs combine into per-day or global uniques, exactly as if one HLL had seen all items.\n- **Duplicates are free**: adding the same item again sets the same register to the same value.\n- Limitations: no list of members, no deletes, and intersections are only approximate (by inclusion-exclusion, with large errors for small overlaps).\n\nRedis: `PFADD`, `PFCOUNT`, `PFMERGE`. Many analytical databases have built-in HLL functions (`approx_count_distinct`).\n\n**Mergeable sketches in general.** A sketch is a small summary of a stream that supports *merge*. Mergeability is what makes sketches fit distributed systems: compute a sketch per shard, per partition or per time bucket, and merge them for any combination (all regions, any date range) without re-reading raw data. Examples: HLL (distinct count), count-min sketch (frequencies), t-digest (quantiles), Bloom filters (membership, merged by OR).\n\n**When to stay exact.** Billing, compliance, small cardinalities (exact sets are cheap below a few thousand items, and HLL implementations switch to sparse or exact modes there), and cases where the members themselves are needed.\n\n## Example\n\nDaily unique visitors per article for 1 million articles:\n- Exact sets: popular articles with millions of visitors need megabytes each, so many GB per day, and weekly uniques need set unions.\n- HLL: 1 million × 12 KB = 12 GB per day at the dense size, and much less in practice because most articles are small and use sparse encoding. Weekly uniques for an article = `PFMERGE` of 7 daily HLLs, with about 0.8% error.\n- Per-minute HLLs per article allow \"unique visitors in any time range\" by merging the relevant minutes.\n\n## Tradeoffs\n\nHLL trades about 1% error for a constant ~12 KB and free merges. That is an excellent deal for dashboards and analytics, and a bad one for billing. Exact sets give members and exactness at memory proportional to cardinality.\n\n## Common mistakes\n\n- Adding daily unique counts to get weekly uniques.\n- Using HLL where an exact answer is legally required.\n- Expecting accurate intersections (\"users who visited A and B\") from HLLs.\n- Storing exact sets per page per day at scale \"just in case\".\n\n## In an interview\n\n\"Uniques via HyperLogLog: ~12 KB per counter, ~0.8% error, merge per-minute sketches into any range.\" One-liner: *distinct counts don't add; HLL estimates them in kilobytes and merges by register-wise max.*\n"
+  },
+  {
+   "concept": "heavy-hitters-quantiles",
+   "body_md": "# Heavy hitters, quantiles and sampling (count-min, top-k, t-digest, reservoir)\n\nThree more questions that are expensive to answer exactly on a high-volume stream: *which items are most frequent?* (heavy hitters / top-k), *what is the p99?* (quantiles), and *give me a fair sample* (sampling). Each has a classic sketch.\n\n## Key ideas\n\n**Count-min sketch** estimates the frequency of any item.\n- A table of d rows × w counters, with one hash function per row. To add item x: for each row, increment the counter at hash_row(x). To query x: take the **minimum** of its d counters.\n- Collisions only ever add counts, so the estimate **never under-counts**; it can over-count. With w = ⌈e/ε⌉ and d = ⌈ln(1/δ)⌉, the error is at most ε × (total count) with probability 1 − δ.\n- Memory is fixed (for example, 4 × 2,000 counters) regardless of how many distinct items exist. It is mergeable by adding tables element-wise.\n- Errors matter for rare items (relative to their small true counts) and are small for frequent items, which is exactly what heavy-hitter detection needs.\n\n**Top-k heavy hitters.** Count-min sketch + a min-heap of size k: on each item, update the sketch, estimate its count, and if it beats the heap's minimum, insert it or update it. Alternatives: the *Space-Saving* / Misra-Gries algorithms keep k counters with guaranteed error bounds. Distributed top-k: compute per-shard sketches and merge them (taking each shard's local top-k alone can miss items that are moderately frequent everywhere). Uses: trending hashtags, top URLs, abusive IPs, hot keys.\n\n**Quantiles (p50, p95, p99).** Percentiles **cannot be averaged**: the average of ten servers' p99s is not the fleet's p99. Exact quantiles need all values sorted. Options:\n- *Histograms with fixed buckets* (as in Prometheus): mergeable by adding bucket counts, with accuracy limited by bucket boundaries.\n- *t-digest*: clusters values into centroids, small near the tails and large in the middle, so extreme quantiles (p99, p99.9) are very accurate in a few KB. It is mergeable. HDR histograms and DDSketch (relative-error guarantees) are alternatives.\n- Streaming percentiles per time window: keep one sketch per (metric, minute), and merge sketches for longer ranges or across hosts.\n\n**Reservoir sampling** keeps a uniform random sample of k items from a stream of unknown length, in one pass:\n- Keep the first k items. For the i-th item (i > k), with probability k/i replace a random item in the reservoir.\n- Every item seen so far is in the sample with equal probability k/n.\n- Uses: debug samples of requests, sampling logs or traces at a fixed budget, training data from streams.\n\n## Example\n\nTrending hashtags over the last 5 minutes at 500,000 posts/s: each stream worker keeps a count-min sketch (4 × 50,000 counters) and a top-100 heap per minute bucket. Every minute, the workers' sketches are merged (by adding the tables) and the global top 100 is recomputed from the merged sketch plus the union of the workers' candidate lists. The 5-minute trend merges the last 5 minute sketches. Memory per worker is about a megabyte, whatever the number of distinct hashtags.\n\n## Tradeoffs\n\nCount-min: fixed memory, fast, over-estimates rare items. Exact hash maps: exact but unbounded memory under high cardinality. t-digest: accurate tails in KB, approximate in the middle. Fixed histograms: simple and mergeable, coarse unless the buckets are well chosen. Reservoir: unbiased but loses rare events (sample them separately if they matter).\n\n## Common mistakes\n\n- Averaging percentiles across hosts or time windows.\n- Expecting count-min to under-count (it never does).\n- Taking only each shard's local top-k and calling the union global top-k.\n- Sampling by \"first N per minute\", which is biased toward the start of each minute.\n\n## In an interview\n\n\"Trending: count-min sketch plus a top-k heap per window, merged across workers. Latency: t-digest per minute per host, merged for fleet p99; never average p99s. Sampling: reservoir.\" One-liner: *count-min never under-counts; top-k = sketch + heap; quantiles need mergeable sketches, not averages; reservoir gives a uniform sample in one pass.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "Every video view runs `UPDATE videos SET views = views + 1 WHERE id = ?`. A viral video gets 30,000 views/s and its updates time out. What is the core problem?",
+   "explanation_md": "Answer: D. All increments serialise on one hot row, so the lock-update-commit cycle limits throughput. Buffering increments, or sharding the counter, spreads or reduces the writes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Reads of the view count are too slow",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The table needs an index on the views column, so the database can find the row it must update faster",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The views column is too small to store large numbers",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Every view contends for the same row's lock, capping throughput",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 1,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does a **sharded counter** work?",
+   "explanation_md": "Answer: C. Spreading increments across N independent rows divides contention by N, and a read sums the shards (often cached). Incrementing every copy would multiply the writes instead.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Store the counter on N servers, increment all of them on every write, and read any one",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Replace the counter with an estimate from sampled events, extrapolated to the full traffic",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Split one counter into N rows or keys; increment a random one and sum all N on read",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Increment the counter only once per N events",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why keep the **raw event log** when you already maintain aggregated counts?",
+   "explanation_md": "Answer: B. Counters and rollups are derived data. If counting logic was wrong, or a new breakdown is needed, only the raw events let you rebuild them. Dashboards should still read the aggregates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Regulations forbid storing aggregates",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Aggregates can be recomputed from it after bugs, or for new metrics",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Raw events are faster to query than aggregates for every dashboard",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Aggregates cannot be stored durably in any database, so they are lost whenever a server restarts",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **tumbling window** in stream aggregation?",
+   "explanation_md": "Answer: C. Tumbling windows partition time into consecutive buckets with no overlap. Sliding windows (for example \"the last 5 minutes\") are often built by summing tumbling buckets.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A window that only opens when traffic exceeds a threshold, and closes again once traffic falls back below it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A window that grows forever from the first event onwards",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Fixed-size, non-overlapping intervals, like each calendar minute, each counted separately",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "A window that slides by one event each time a new event arrives",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Each of 40 app servers receives 1,000 view events/s and flushes aggregated deltas per video every 5 seconds. Assume each server sees about 200 distinct videos per 5-second window. How many database writes per second does this produce?",
+   "explanation_md": "Answer: C. Each server writes about 200 deltas every 5 s, which is 40/s, and × 40 servers = 1,600/s, versus 40,000/s if every event were written. Batching collapses repeated increments of the same video into one write.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 40,000 per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 8 per second",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1,600 per second",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 200 per second",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A dashboard must show \"views in the last 24 hours\" for any video, refreshed every minute. Raw view events number billions per day. What should the dashboard read?",
+   "explanation_md": "Answer: D. Time-bucketed rollups turn a scan over billions of events into summing about 24 small rows. An all-time counter cannot answer a time range, and scanning raw events on every refresh is far too expensive.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The raw events, filtered by video and timestamp, on every refresh",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A single all-time counter per video",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A random sample of 1,000 raw events per video, scaled up to estimate the total",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Pre-aggregated hourly (or minute) buckets per video, summed over the last 24",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "View events flow through Kafka with at-least-once delivery. After a consumer crash and replay, some videos' counts jump higher than the true number. What should the aggregation do?",
+   "explanation_md": "Answer: D. Redelivery after a crash replays events, so the counter must recognise them by event ID (within a dedupe window), or commit offsets and counts atomically. At-most-once trades double counting for lost counts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Divide all counts by the average duplication rate measured over the previous day",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Restart consumers less often",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Switch to at-most-once delivery so that duplicates can never happen",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Deduplicate by a unique event ID within a window, or apply each batch idempotently",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "counting-at-scale",
+    "queues-vs-streams"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Public view counts on videos may be a few seconds behind and slightly off. Ad impressions billed to advertisers must be exact and auditable. How should the two pipelines differ?",
+   "explanation_md": "Answer: A. The accuracy requirement drives the design: approximate and lagging counts are fine for display, while money needs exact, idempotent, auditable processing. Row-per-event updates fail at scale for both, and HLL estimates distinct counts, not billable totals.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Views use buffered/approximate counting; impressions are deduped by event ID and reconciled with the raw log",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Impressions use HyperLogLog and views use exact counting",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Both count exactly with one database row update per event, because consistency matters for every number",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Both use the same buffered counter, because counting is counting",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In stream processing, what is a **watermark** used for?",
+   "explanation_md": "Answer: A. Events arrive out of order. A watermark says \"we have probably seen everything up to time T\", which lets the processor emit a window's result, with an allowed lateness for stragglers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Tracking event-time progress, so a window can close despite late events",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Marking events that are duplicates",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Encrypting events in transit between the producer and the stream processor",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Limiting the producer's sending rate",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A metrics system keeps per-video minute buckets for 2 days, hourly buckets for 90 days, and daily buckets forever. For 10 million videos, roughly how many minute-level rows exist at any time (if every video had activity every minute)?",
+   "explanation_md": "Answer: A. 2 days = 2,880 minutes, and 2,880 × 10⁷ ≈ 2.9 × 10¹⁰, about 29 billion. In practice most videos are idle most minutes and only non-empty buckets are stored, but this upper bound shows why fine-grained buckets need short retention and rollups.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 29 billion",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 29 million",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 290 million",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 2.9 trillion",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team stored only hourly aggregated counts and discarded raw events to save money. A month later they discover a bot filtering bug that counted bot traffic as real views for three weeks. What can they do?",
+   "explanation_md": "Answer: B. Aggregates lose the information needed to reapply filters. Keeping raw events in cheap object storage (partitioned by time, with lifecycle rules) is the safety net that makes corrections possible.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Re-run the hourly aggregation with the bug fixed; the hourly table contains enough detail",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Very little: without raw events they can't recompute the affected hours",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Subtract the average bot rate from all hourly counts to get exact values",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Ask the database to roll back the counters to three weeks ago and replay the changes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A like counter on posts gets bursts of up to 50,000 likes/s on viral posts. Likes must be exactly correct eventually (users can unlike), and the displayed count may lag by a few seconds. Which design fits best?",
+   "explanation_md": "Answer: B. Like rows make likes unique per user and reversible, while asynchronous, batched counting absorbs bursts without a hot row. A counter alone cannot dedupe or handle unlikes, HLL cannot decrement, and synchronous serializable updates collapse under the burst.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Increment a Redis counter only and never store the individual likes anywhere",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store each like as a row (for dedupe and unlike), and stream deltas into a batched counter",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Use HyperLogLog to estimate the number of likes per post",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Update the post row synchronously for each like and unlike inside a serializable transaction",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "counting-at-scale",
+    "relational-modeling"
+   ],
+   "primary_concept": "counting-at-scale",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why can't you get weekly unique visitors by **adding** the seven daily unique counts?",
+   "explanation_md": "Answer: D. Distinct counts are not additive: the union of seven sets is smaller than the sum of their sizes whenever they overlap. You need set union, or a mergeable sketch such as HyperLogLog.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Unique counts can only be added within a single server, never across the whole fleet",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Weeks have a variable number of days",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Daily counts are always rounded, so the rounding errors add up over the week",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Users who visit on several days would be counted several times",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Roughly how much memory does a standard Redis HyperLogLog use, and what is its standard error?",
+   "explanation_md": "Answer: C. Redis uses 16,384 six-bit registers, about 12 KB, for a standard error of 1.04/√16,384 ≈ 0.81%. That holds whether the stream has thousands or billions of distinct items.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It grows linearly with the number of distinct items, so it is exact",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 12 MB with about 0.01% error",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 12 KB with about 0.8% error",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 12 bytes with about 50% error",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 1,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How are two HyperLogLog sketches **merged** into one representing the union of their streams?",
+   "explanation_md": "Answer: B. Each register stores the maximum leading-zero run seen for its bucket, so the union's register is the max of the two. The result is identical to one sketch having seen both streams.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add the two registers' values together, position by position",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Take the maximum of each register pair",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Keep the sketch with the larger estimate",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Merging is impossible; you must re-read the raw data from both streams",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which question can a HyperLogLog **not** answer?",
+   "explanation_md": "Answer: C. HLL keeps only register maxima, not members, so it estimates cardinalities (including unions via merge) but cannot list or look up individual items.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Approximately how many distinct users visited either page A or page B, using a merge of their two sketches",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Approximately how many distinct users visited this week",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Which specific users visited the page",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Approximately how many distinct users visited the page",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You need daily unique-visitor counts for 1 million pages and want to keep 30 days. Using dense 12 KB HyperLogLogs for every page and day, roughly how much storage is that?",
+   "explanation_md": "Answer: C. 10⁶ pages × 30 days × 12 KB = 3.6 × 10¹¹ bytes ≈ 360 GB, an upper bound. Sparse encodings make low-traffic pages far smaller. 12 GB would be a single day at the dense size.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 12 GB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 360 MB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 360 GB",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 36 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team needs unique visitors per article for **any** time range a user selects (last 3 hours, last 9 days), with about 1% error acceptable. Which storage design is best?",
+   "explanation_md": "Answer: D. Fine-grained mergeable sketches answer any range by merging the right buckets. Summing daily uniques double-counts returning visitors, an all-time sketch cannot be split by range, and exact sets are very costly at scale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "One exact set of visitor IDs per article for all time, filtered by timestamp at query time",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "One HLL per article for all time",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "One unique count per article per day, summed over the range",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "One HyperLogLog per article per hour (or minute), merged over the selected range",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user visits a page 50 times in a day. How does that affect the page's HyperLogLog?",
+   "explanation_md": "Answer: A. A given item always produces the same hash, so it always maps to the same register with the same leading-zero count. Duplicates cannot change the sketch, which is what makes it count distinct items.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Only the first visit can change it; repeats set the same register",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The estimate rises by 50, because each visit increments a register",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The estimate becomes negative",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The sketch overflows and must be reset at midnight to recover",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which use of HyperLogLog is **inappropriate**?",
+   "explanation_md": "Answer: A. Around 1% error is fine for dashboards, planning and anomaly detection, but billing needs exact, auditable counts, so use exact distinct counting on raw data for that.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Billing customers per unique monthly active user, where every unit must be exact",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Tracking approximate unique IPs per endpoint to spot anomalies in traffic patterns",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Showing approximate unique viewers on an analytics dashboard",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Estimating the number of distinct search queries per day for capacity planning",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Unique visitors are counted on 200 web servers. Which approach produces a global daily unique count efficiently?",
+   "explanation_md": "Answer: B. Mergeable sketches let each server summarise locally in 12 KB and still give a correct global union, because users seen on several servers count once. Adding per-server uniques double-counts, and shipping every ID costs bandwidth and memory.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each server counts its own uniques, and the 200 counts are added together",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Each server keeps an HLL, and the 200 sketches are merged by max",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Each server sends every visitor ID to a central set",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Take the largest single server's count as the global answer",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the intuition behind HyperLogLog's estimate?",
+   "explanation_md": "Answer: A. With uniform hashes, a leading run of k zeros has probability 2^-k, so the maximum run observed grows with the logarithm of the number of distinct items. Averaging over many registers (a harmonic mean) reduces the variance.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "In random hashes, a run of k leading zeros is rare, which suggests about 2^k distinct items",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It counts the number of hash collisions between items, which grows predictably with the cardinality",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It sorts hashes and measures the gap between the two largest",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It stores a 1% random sample of the items and multiplies the sample size by 100",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "HyperLogLog's standard error is about 1.04/√m for m registers. Going from m = 1,024 to m = 16,384 registers changes the error from about 3.25% to about what?",
+   "explanation_md": "Answer: D. 16× more registers gives √16 = 4× smaller error: 3.25% ÷ 4 ≈ 0.81%. Accuracy improves with the square root of memory, so halving the error costs 4× the registers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 1.6%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 3.25%",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 0.2%",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 0.81%",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An analyst estimates \"users who visited both page A and page B\" by HLL inclusion-exclusion: |A| + |B| − |A ∪ B|. Pages A and B each have about 10 million uniques, and the true overlap is about 20,000. The result swings between −150,000 and +200,000. Why?",
+   "explanation_md": "Answer: B. Subtracting large approximate numbers leaves an error far larger than a small true intersection. HLLs are good for unions, not small intersections, so use exact methods, or sketches built for intersections, when the overlap matters.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The page IDs collided in the hash function, which merged pages A and B into one sketch",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The ~0.8% errors on 10-20M estimates (about ±100K) swamp a 20K overlap",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Inclusion-exclusion only works with exactly 1,024 registers",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "HyperLogLog cannot merge sketches of different pages",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cardinality-hll"
+   ],
+   "primary_concept": "cardinality-hll",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does a count-min sketch's estimate relate to an item's true count?",
+   "explanation_md": "Answer: D. Every occurrence increments all of the item's counters, and collisions with other items only add to them. The minimum across rows is therefore at least the true count.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It may under-count but never over-counts",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It is always exact",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It is equally likely to be too high or too low, with errors that cancel out over many queries",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It may over-count but never under-counts",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why can't you compute the fleet-wide p99 latency by averaging each server's p99?",
+   "explanation_md": "Answer: D. A quantile depends on the full distribution. Servers with different loads or tails do not combine linearly. Merge mergeable structures (histograms or t-digests) and compute the quantile from the merged result.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Percentiles can only be computed on a single machine",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Averages are too expensive to compute across many servers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each server's p99 is always identical, so the average adds no information at all",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Percentiles aren't linear; the mean of p99s is not the p99 of the combined data",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **reservoir sampling** provide?",
+   "explanation_md": "Answer: C. Keeping item i with probability k/i (replacing a random member) gives every item seen so far an equal chance of being in the sample, without knowing the stream length in advance.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The first k items of the stream, which are then refreshed every minute with the next k items",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The k most frequent items in a stream",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A uniform random sample of k items from a stream of unknown length, in one pass",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "An exact count of distinct items",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is t-digest especially good at estimating p99 and p99.9?",
+   "explanation_md": "Answer: A. t-digest's clusters are small at the extremes and larger in the middle, which concentrates accuracy where tail latency monitoring needs it, in a few kilobytes. It is also mergeable.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It uses small clusters near the tails, so extreme quantiles are precise",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It stores every value exactly",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It computes an average, which equals the p99",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It keeps only the maximum value, which is equal to the p99.9 for any reasonably large sample",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service must show the top 50 trending hashtags per minute at 300,000 posts/s, with millions of distinct hashtags. Which structure fits in bounded memory?",
+   "explanation_md": "Answer: B. Count-min gives bounded-memory frequency estimates and the heap tracks the current leaders. An exact map grows with every distinct tag. HLL counts distinct items, not frequencies, and a Bloom filter answers membership only.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A HyperLogLog per hashtag",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A count-min sketch for frequencies plus a min-heap of the current top 50",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A Bloom filter of hashtags seen this minute, sorted by how many bits each hashtag sets",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "An exact hash map of every hashtag to its count, reset every minute",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A count-min sketch has width w = 2,000 counters per row. Its error bound is about (e / w) × N, where N is the total count. After N = 10 million events, what is the approximate maximum over-count (with high probability)?",
+   "explanation_md": "Answer: B. e / 2,000 ≈ 0.00136, and × 10⁷ ≈ 13,600. For a heavy hitter with a million occurrences that is about 1.4% error, while for a rare item with 50 occurrences it is overwhelming. That is why count-min suits heavy-hitter detection.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 5,000",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 13,600",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 136",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 1.36 million",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A global top-10 URL list is computed by taking each of 100 servers' **local** top-10 and picking the 10 most frequent among those. A URL that is #15 on every server, and #1 overall, never appears. Why?",
+   "explanation_md": "Answer: A. An item just below each server's cutoff can have the largest total. Merging mergeable sketches (count-min tables or Space-Saving summaries), or sending larger candidate sets with counts, avoids missing it. Raising the cutoff by one only moves the problem.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Local top-k lists drop items that are moderately frequent everywhere; merge full sketches",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The URL's hash collides on every server",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Ten is too small; use a local top-11 on each server and the problem disappears for every case",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Servers must sort URLs alphabetically before sending",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Prometheus latency histograms use fixed bucket boundaries (10 ms, 50 ms, 100 ms, 500 ms, 1 s...). What is their main limitation for SLOs like \"p99 < 300 ms\"?",
+   "explanation_md": "Answer: C. Fixed buckets merge easily (add the counts) but only know how many values fell in each range. Put a bucket boundary at the SLO threshold, or use t-digests or exponential histograms, for precise tails.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Histograms count each request twice",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Histograms cannot be merged across instances",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Precision is limited by the boundaries; a p99 between 100 and 500 ms can only be interpolated",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Histograms cannot represent latencies above 1 second at all, so slow requests are silently dropped",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles",
+    "observability-slos"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "To keep 1,000 debug traces per minute, a service records the first 1,000 requests of each minute. Engineers notice the samples never include the slow requests from a batch job that starts at :30 seconds past each minute. What is wrong?",
+   "explanation_md": "Answer: C. Taking the first 1,000 always fills the budget early in each minute, so later traffic is never represented. Reservoir sampling gives every request in the minute an equal chance. Tail-based sampling can also keep slow traces deliberately.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "1,000 traces are too many; sampling 100 would include more of the slow requests",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Slow requests cannot be traced at all",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Taking the first N is biased toward early requests; reservoir sampling is uniform",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Debug traces should always be sampled at 100%, whatever the volume of requests",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You need fleet-wide p50/p95/p99 latency per endpoint per minute from 500 hosts, queryable for any time range. Which design is correct?",
+   "explanation_md": "Answer: A. Mergeable quantile sketches let you combine any set of hosts and minutes and then read accurate quantiles. Averaging percentiles or maxima is mathematically wrong, and shipping every raw value is very costly at this scale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each host emits a t-digest per endpoint per minute; merge digests across hosts and minutes",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Each host sends every raw latency value to a central database",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each host emits its p99 per minute; average the hosts' values and then average across minutes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Each host emits its maximum latency per minute; the fleet p99 is the average of these maxima",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A DDoS-detection system must flag any IP sending more than 0.1% of all requests within a minute, at 5 million requests/s with tens of millions of distinct IPs. False positives are acceptable (a second check follows), but missing an attacker is not. Which sketch property makes count-min a good fit?",
+   "explanation_md": "Answer: D. Because count-min only over-estimates, every true heavy hitter is flagged. Some innocent IPs may be flagged too, which the second check filters out. Estimating distinct IPs is HyperLogLog's job, not count-min's.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It stores the exact list of all distinct IPs seen in the window",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It estimates the number of distinct IPs per minute",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It never over-counts, so no innocent IP is ever flagged by mistake",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It never under-counts, so no IP above the threshold is missed",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles",
+    "rate-limiting"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A reservoir of size k = 1,000 samples a stream. When the 100,000th item arrives, what is the probability that it is placed in the reservoir?",
+   "explanation_md": "Answer: B. Item i is kept with probability k/i = 1,000/100,000 = 1%. This shrinking probability is exactly what gives every item seen so far the same 1% chance of being in the sample.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "0.001%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "1%",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "100%",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "10%",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "heavy-hitters-quantiles"
+   ],
+   "primary_concept": "heavy-hitters-quantiles",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  }
+ ]
+}

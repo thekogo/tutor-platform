@@ -1,0 +1,30 @@
+type: calculator
+title: "ลองปรับเงินที่จ่ายไปแล้ว: คำตอบเปลี่ยนไหม"
+description: >-
+  โรงงานที่สร้างค้างอยู่ ปรับเงินที่จ่ายไปแล้ว เงินที่ต้องจ่ายอีก มูลค่าเมื่อเสร็จ และราคาที่ขายได้ตอนนี้ แล้วเทียบสร้างต่อกับเลิก
+config:
+  inputs:
+    - {id: sunk, kind: range, label: จ่ายไปแล้ว, min: 0, max: 1000, step: 50, default: 600, unit: " ล้านบาท"}
+    - {id: more, kind: range, label: ต้องจ่ายอีกจึงเสร็จ, min: 0, max: 600, step: 20, default: 400, unit: " ล้านบาท"}
+    - {id: val, kind: range, label: มูลค่าเมื่อเสร็จ, min: 200, max: 900, step: 20, default: 520, unit: " ล้านบาท"}
+    - {id: scrap, kind: range, label: ขายได้ถ้าเลิกตอนนี้, min: 0, max: 400, step: 20, default: 180, unit: " ล้านบาท"}
+  values:
+    - {id: go, label: สร้างต่อ นับจากวันนี้, formula: val - more, unit: " ล้านบาท"}
+    - {id: stop, label: เลิกและขาย, formula: scrap, unit: " ล้านบาท"}
+    - {id: gap, label: ต่างกัน, formula: abs(go - stop), unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: มูลค่าของแต่ละทางเลือกนับจากวันนี้
+    unit: " ล้านบาท"
+    highlight: ทางที่ดีกว่า
+    bars:
+      - {label: สร้างต่อ, to: go, highlight: go > stop}
+      - {label: เลิกและขาย, to: stop, highlight: stop > go}
+  messages:
+    - {when: go > stop, tone: ok, text: "ควรสร้างต่อ ดีกว่าเลิก {{gap}} เพราะมูลค่าที่จะได้เกินเงินที่ต้องจ่ายอีก ไม่ใช่เพราะเสียดาย {{sunk}} ที่จ่ายไปแล้ว"}
+    - {when: go < stop, tone: error, text: "ควรเลิก ดีกว่าสร้างต่อ {{gap}} ลองเลื่อนเงินที่จ่ายไปแล้วดู ไม่ว่าจะเป็นเท่าไรแท่งก็ไม่ขยับ เพราะเป็นต้นทุนจม"}
+    - {tone: info, text: "สองทางเท่ากัน ให้ดูความเสี่ยงและเวลาของผู้บริหารที่ต้องใช้"}
+cases:
+  - {values: {go: 120, stop: 180, gap: 60}, tone: error}
+  - {with: {sunk: 0}, values: {go: 120, stop: 180}, tone: error}
+  - {with: {more: 200}, values: {go: 320}, tone: ok}

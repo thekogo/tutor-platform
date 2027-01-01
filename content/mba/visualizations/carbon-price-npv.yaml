@@ -1,0 +1,28 @@
+type: calculator
+title: "ลองปรับราคาคาร์บอน: โครงการเขียวคุ้มเมื่อไร"
+description: >-
+  NPV ของระบบนำความร้อนทิ้งกลับมาใช้ ลงทุน 15 ล้านบาท ลดการปล่อยปีละ 900 ตัน ปรับราคาคาร์บอน เงินประหยัดเชื้อเพลิง และอายุโครงการ อัตราคิดลด 10%
+config:
+  inputs:
+    - {id: p, kind: range, label: ราคาคาร์บอน, min: 0, max: 1500, step: 50, default: 0, unit: " บาทต่อตัน"}
+    - {id: fuel, kind: range, label: ประหยัดเชื้อเพลิงต่อปี, min: 2, max: 6, step: 0.2, default: 3.6, unit: " ล้านบาท"}
+    - {id: n, kind: range, label: อายุโครงการ, min: 3, max: 12, step: 1, default: 5, unit: " ปี"}
+  values:
+    - {id: af, label: ตัวคูณค่ารายปี, formula: (1 - 1.1^-n) / 0.1, digits: 4}
+    - {id: cash, label: ประโยชน์ต่อปี, formula: fuel + 0.0009 * p, digits: 2, unit: " ล้านบาท"}
+    - {id: npv, label: NPV, formula: cash * af - 15, digits: 2, unit: " ล้านบาท"}
+    - {id: be, label: ราคาคาร์บอนที่คุ้มทุน, formula: "max((15 / af - fuel) / 0.0009, 0)", unit: " บาทต่อตัน"}
+  chart:
+    kind: line
+    x: {label: ราคาคาร์บอน, unit: " บาทต่อตัน", min: 0, max: 1500}
+    y: {label: NPV, unit: " ล้านบาท", digits: 2}
+    series: [{label: NPV, formula: (fuel + 0.0009 * x) * af - 15}]
+    marks: [{x: p, y: npv, label: ตอนนี้}]
+  messages:
+    - {when: npv >= 0 and be == 0, tone: ok, text: "คุ้มตั้งแต่ไม่คิดคาร์บอน ไม่ต้องอ้างความยั่งยืนก็ควรทำ"}
+    - {when: npv >= 0, tone: info, text: "คุ้มเพราะราคาคาร์บอนเกิน {{be}} ต้องถามว่าราคานี้จะเป็นเงินจริงเมื่อไร หรือเป็นราคาเงาที่บริษัทตั้งเอง"}
+    - {tone: error, text: "NPV {{npv}} ยังไม่คุ้ม ต้องมีราคาคาร์บอน {{be}} หรืออายุใช้งานยาวขึ้น"}
+cases:
+  - {values: {af: 3.7908, npv: -1.35}, tone: error}
+  - {with: {p: 300}, values: {cash: 3.87, npv: -0.33}}
+  - {with: {p: 600}, values: {cash: 4.14, npv: 0.69}, tone: info}

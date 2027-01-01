@@ -1,0 +1,35 @@
+type: calculator
+title: "ลองเปลี่ยนผลตอบแทน: เมื่อไรการลดราคาเป็นกลยุทธ์เด่น"
+description: >-
+  ผลตอบแทนของร้าน A ในเกมตั้งราคากับร้าน B (สมมาตรกัน) ถ้าคงราคาทั้งคู่ได้ฝ่ายละ 10 ปรับผลของการลดฝ่ายเดียว การถูกลดใส่ และการลดทั้งคู่
+  แท่งที่เน้นคือคำตอบที่ดีที่สุดของ A ต่อสิ่งที่ B ทำ
+config:
+  inputs:
+    - {id: t, kind: range, label: ลดฝ่ายเดียวได้, min: 5, max: 18, step: 1, default: 14, unit: " ล้านบาท"}
+    - {id: p, kind: range, label: ลดทั้งคู่ได้ฝ่ายละ, min: 1, max: 9, step: 1, default: 6, unit: " ล้านบาท"}
+    - {id: s, kind: range, label: คงราคาแต่ถูกลดใส่ได้, min: 0, max: 9, step: 1, default: 4, unit: " ล้านบาท"}
+  values:
+    - {id: cut1, formula: t > 10}
+    - {id: cut2, formula: p > s}
+    - {id: lost, label: กำไรที่หายไปต่อร้าน ถ้าลดทั้งคู่, formula: 10 - p, unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: กำไรของ A ต่อเดือน
+    unit: " ล้านบาท"
+    max: 18
+    highlight: คำตอบที่ดีที่สุดของ A
+    bars:
+      - {label: "B คงราคา, A คงราคา", to: 10, highlight: t <= 10}
+      - {label: "B คงราคา, A ลดราคา", to: t, highlight: t >= 10}
+      - {label: "B ลดราคา, A คงราคา", to: s, highlight: s >= p}
+      - {label: "B ลดราคา, A ลดราคา", to: p, highlight: p >= s}
+  messages:
+    - {when: cut1 and cut2, tone: error, text: "ไม่ว่า B ทำอะไร A ลดราคาดีกว่า B ก็คิดเหมือนกัน จึงจบที่ลดทั้งคู่ เสียกำไรร้านละ {{lost}} เทียบกับคงราคาทั้งคู่ นี่คือ prisoner's dilemma"}
+    - {when: "t < 10 and s > p", tone: ok, text: "คงราคาดีกว่าเสมอ การลดราคาไม่ใช่ภัย เช่นเมื่อลูกค้าผูกกับร้านจนลดราคาแล้วดึงลูกค้าได้น้อย"}
+    - {when: "t < 10 and p > s", tone: info, text: "มีสมดุลสองจุด คงราคาทั้งคู่กับลดทั้งคู่ ผลขึ้นกับว่าแต่ละฝ่ายเชื่อว่าอีกฝ่ายจะทำอะไร"}
+    - {when: "t > 10 and s > p", tone: info, text: "A อยากทำตรงข้ามกับ B สมดุลคือมีฝ่ายหนึ่งลดและอีกฝ่ายคงราคา สงครามราคาเต็มรูปแบบไม่คุ้มใครเลย"}
+    - {tone: info, text: "มีทางเลือกที่ได้เท่ากัน จึงยังไม่มีกลยุทธ์เด่นที่ชัดเจน"}
+cases:
+  - {values: {lost: 4}, tone: error}
+  - {with: {t: 8}, values: {lost: 4}, tone: info}
+  - {with: {t: 8, s: 7}, values: {lost: 4}, tone: ok}

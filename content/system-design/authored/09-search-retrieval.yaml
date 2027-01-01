@@ -1,0 +1,585 @@
+lessons:
+  - concept: inverted-index
+    body_md: |
+      # Inverted indexes, index sharding and synchronization
+
+      A database index answers "which row has key K?". A search engine must answer "which documents contain these words?" across millions or billions of documents in milliseconds. The data structure that makes this possible is the **inverted index**.
+
+      ## Key ideas
+
+      **Building the index.**
+      1. *Tokenise* each document into terms ("The Quick-Fox" → `the`, `quick`, `fox`).
+      2. *Normalise*: lowercase, strip accents, optionally *stem* (`running` → `run`) and drop or down-weight *stop words* (`the`, `a`).
+      3. For each term, keep a **posting list**: the sorted list of document IDs containing it, often with term frequency and positions (for phrase queries).
+
+      ```
+      fox   → [3, 17, 42, 108]
+      quick → [3, 9, 42]
+      ```
+
+      **Query processing.**
+      - `quick AND fox` = **intersect** the posting lists → [3, 42]. Start from the **shortest** list and probe or merge into the longer ones, using skip pointers to jump ahead.
+      - `quick OR fox` = union. Phrase queries check positions.
+      - Posting lists are compressed (delta-encode the sorted IDs, then variable-byte or bit-packed encoding). Common terms have huge lists, which is one reason stop words are handled specially.
+      - **Tiered indexes / champion lists**: keep a small top tier of the best documents for each term. Answer from it first, and only fall back to the full lists if there are too few results.
+
+      **Index structure in practice** (Lucene, used by Elasticsearch and OpenSearch): the index is a set of immutable **segments**. New documents go into an in-memory buffer, which is periodically *refreshed* into a new searchable segment (near-real-time, about 1 s). Segments are merged in the background, and deletes are marked and removed during merges. It is the same idea as an LSM tree.
+
+      **Sharding a search index.**
+      - *Document-partitioned* (the usual choice): each shard holds a complete inverted index for a subset of documents. A query is sent to **all** shards (scatter), each returns its top-k, and a coordinator merges them (gather). Easy to add documents and balance load; the cost is fan-out per query, and tail latency grows with the shard count.
+      - *Term-partitioned*: each shard holds the posting lists for a range of terms. A query touches only the shards for its terms, but multi-term queries must move large posting lists between shards, and popular terms create hot shards. It is rarely used for general search.
+      - Replicas of each shard scale query throughput and provide availability.
+
+      **Keeping the index in sync.** The database is the source of truth, and the index is derived. Options:
+      - *Change data capture* or an event stream from the database feeding an indexer (preferred: ordered, replayable, no dual writes).
+      - The application writing to both (the dual-write problem: they can diverge).
+      - Periodic full rebuilds into a fresh index with an alias swap, used for schema changes and to recover from drift.
+      Search results may lag writes by seconds. Make that explicit.
+
+      ## Example
+
+      An e-commerce site with 50 million products: Elasticsearch with 10 primary shards, each with 2 replicas, document-partitioned. Product changes flow from PostgreSQL via Debezium into Kafka, then into an indexer service that applies upserts and deletes. A query `red running shoes` is sent to one copy of each of the 10 shards; each returns its top 50, and the coordinator merges them into the top 50 overall.
+
+      ## Tradeoffs
+
+      More shards mean more parallel indexing and capacity but more fan-out per query. Near-real-time refresh costs indexing throughput. Aggressive stemming improves recall and hurts precision ("university" and "universe" may both stem to "univers").
+
+      ## Common mistakes
+
+      - Using `LIKE '%term%'` on a database for full-text search at scale (a full scan per query).
+      - Treating the search index as the source of truth.
+      - Hundreds of tiny shards, so every query fans out widely.
+      - Dual-writing to the database and the index without a reconciliation path.
+
+      ## In an interview
+
+      "Tokenise and normalise into an inverted index; shard by document; scatter-gather top-k; feed it from the database via CDC; accept about 1 s of indexing lag." One-liner: *term → sorted posting list; intersect smallest first; shard by document; sync from the source of truth.*
+
+  - concept: relevance-ranking
+    body_md: |
+      # Relevance ranking: TF-IDF, BM25, evaluation and hybrid search
+
+      Finding documents that match is only half of search. The other half is putting the best ones first. Ranking combines how well a document matches the query text with other signals, and it must be measured, not guessed.
+
+      ## Key ideas
+
+      **TF-IDF.** A term matters more if it appears often in the document (**term frequency**, TF) and rarely across the collection (**inverse document frequency**, IDF = log(N / df)). "the" appears everywhere (IDF ≈ 0). "kubernetes" appears in few documents (high IDF). Score = Σ over query terms of TF × IDF.
+
+      **BM25** (the default in Lucene, Elasticsearch and most engines) fixes two weaknesses of raw TF-IDF:
+      - *TF saturation* (parameter **k1**, typically 1.2-2.0): the 10th occurrence of a term adds much less than the 2nd, so a document cannot win by repeating a word 100 times.
+      - *Length normalisation* (parameter **b**, typically 0.75): matches in a short document count for more than the same count in a long one, since long documents match more terms by chance. b = 0 turns normalisation off, b = 1 applies it fully.
+
+      **Beyond text.** Production ranking adds signals: freshness, popularity (click-through rate, sales), quality, personalisation, and business rules. A common architecture is **multi-stage**: a cheap retrieval stage (BM25 over the inverted index) fetches the top ~1,000 candidates, then a more expensive **re-ranker** (a learning-to-rank model or a neural cross-encoder) reorders the top ~100.
+
+      **Query understanding.** Before retrieval: spelling correction, synonyms ("tv" ↔ "television"), detecting intent and entities ("cheap flights to paris" → destination = Paris), and query relaxation when there are no results.
+
+      **Vector (semantic) search.** Embed documents and queries into vectors with a model, and retrieve the nearest neighbours by cosine similarity. Exact search over millions of vectors is too slow, so engines use **approximate nearest neighbour (ANN)** indexes such as HNSW graphs or IVF clusters, trading a little recall for speed. Vectors capture meaning ("laptop bag" matches "notebook sleeve") but miss exact terms (product codes, names, rare words).
+
+      **Hybrid retrieval.** Run BM25 and vector search, then combine the results. **Reciprocal rank fusion** (score = Σ 1 / (k + rank)) is simple and robust because it does not need the two scores to be on the same scale. Then re-rank. Hybrid usually beats either method alone.
+
+      **Evaluation.**
+      - *Offline*, with a labelled set of queries and relevant documents: **precision@k** (the fraction of the top k that are relevant), **recall@k** (the fraction of all relevant documents found in the top k), **MRR** (mean reciprocal rank of the first relevant result), and **NDCG@k** (graded relevance, discounted by position, which rewards putting the best results first).
+      - *Online*: click-through rate, zero-result rate, reformulation rate, conversions, measured with **A/B tests** or interleaving. Clicks are biased by position (people click the top result more), so correct for that.
+
+      ## Example
+
+      Query `python` over a technical site with N = 1,000,000 documents. "python" appears in 10,000 documents, so IDF = log(10⁶ / 10⁴) = log(100). A 200-word page mentioning python 3 times outranks a 5,000-word page mentioning it 5 times under BM25 (length normalisation). A page mentioning it 50 times barely beats one with 10 mentions (saturation).
+
+      ## Tradeoffs
+
+      BM25 is cheap, explainable and strong for keyword queries. Neural re-rankers are more accurate but cost GPU time, so they only run on the top candidates. Vector search handles paraphrases but needs embedding pipelines and ANN index tuning, and it is weaker for exact matches.
+
+      ## Common mistakes
+
+      - Ranking by raw term counts (keyword stuffing wins).
+      - Changing ranking without offline metrics or an A/B test.
+      - Treating clicks as unbiased relevance labels.
+      - Replacing BM25 entirely with vectors and losing exact-match queries.
+
+      ## In an interview
+
+      "BM25 retrieval of the top 1,000, a learned re-ranker on the top 100 with freshness and popularity features, optional hybrid with vector search fused by RRF; measured offline by NDCG and online by A/B tests." One-liner: *BM25 for cheap candidates, richer models to re-rank, hybrid for meaning plus exact terms, and measure everything.*
+
+  - concept: autocomplete
+    body_md: |
+      # Autocomplete and query suggestions
+
+      Autocomplete (typeahead) suggests completions as the user types: "how to" → "how to tie a tie". It is one of the most latency-sensitive features in a product. Suggestions must appear within ~100 ms of each keystroke, including network time.
+
+      ## Key ideas
+
+      **Requirements to clarify.** Top how many suggestions (5-10)? Ranked by popularity, personalisation or freshness? How quickly must new trending queries appear (minutes vs. a daily rebuild)? Which languages? Filtering of offensive suggestions?
+
+      **The trie.** A prefix tree where each node is a prefix. Walking from the root along the typed characters reaches the prefix node in O(length of prefix). Finding the top-k completions under that node by searching the whole subtree is too slow for short prefixes ("a" has millions of descendants).
+
+      **Precompute the top-k per node.** Store the top-k completions (by score) directly at every trie node. A lookup then means walking the prefix and returning the stored list: constant work regardless of subtree size. The cost is memory (k entries per node) and update work (a score change must update all ancestor nodes' lists).
+
+      **Alternative storage.** A key-value table `prefix → top-k list` (for prefixes up to, say, 20 characters), held in Redis or in memory in a suggestion service. It is simple to shard by prefix and to cache at the edge.
+
+      **Building the data.** Aggregate query logs (and possibly product or document titles) offline: count queries over a sliding window with time decay, filter out rare, personal and offensive queries, compute the top-k per prefix, and publish a new snapshot (hourly or daily). For trending queries, add a fast streaming path that boosts recent spikes.
+
+      **Serving.**
+      - *Client*: debounce keystrokes (send after ~100-300 ms of no typing), cancel stale requests, and cache responses for prefixes already typed.
+      - *Edge / CDN*: short prefixes are few and hugely popular, so cache them aggressively.
+      - *Service*: an in-memory trie or prefix map, replicated, possibly sharded by the first characters (watch for skew: far more queries start with "s" than with "x").
+      - *Personalisation*: blend global suggestions with the user's own recent searches on the client or at serving time.
+
+      **Spell correction ("did you mean").** Candidate generation by edit distance (Damerau-Levenshtein ≤ 2), helped by symmetric-delete indexes or a BK-tree, then ranking candidates by query-log frequency and context (a language model). Using query logs to learn common misspellings is very effective.
+
+      **Recent and related searches.** Recent searches are per-user lists (capped, stored client-side or in a key-value store). Related searches come from co-occurrence in sessions ("users who searched X next searched Y").
+
+      ## Example
+
+      Sizing: 10 million distinct popular queries, average length 20 characters, so at most about 200 million prefix nodes (fewer, since prefixes are shared). Storing the top 10 suggestions as IDs (8 bytes each) per node is ~80 bytes × 100 million nodes ≈ 8 GB. That fits in memory on a few replicated servers. At 50,000 keystrokes/s after debouncing, a CDN absorbs most 1-3 character prefixes.
+
+      ## Tradeoffs
+
+      Precomputed top-k gives instant reads and costly updates, so rebuild in batches. Real-time freshness requires a streaming path and more complexity. Edge caching cuts latency but delays the removal of a suggestion that must be taken down. Keep a blocklist that is checked at serving time.
+
+      ## Common mistakes
+
+      - Searching the whole subtree on each keystroke.
+      - A request on every keystroke without debouncing.
+      - Updating the trie synchronously on every search.
+      - No filtering, so offensive or private queries are suggested to everyone.
+
+      ## In an interview
+
+      "Trie or prefix table with precomputed top-k per prefix, built offline from query logs with time decay; served from memory, cached at the edge for short prefixes; clients debounce; a blocklist at serving time." One-liner: *precompute top-k per prefix, serve from memory and the edge, rebuild offline, debounce on the client.*
+
+questions:
+  # ── inverted-index ──
+  - c: inverted-index
+    d: 1
+    f: concept-check
+    q: |
+      What does an **inverted index** map?
+    a: Each term to the sorted list of documents containing it
+    x:
+      - Each document to the list of terms it contains, in the order they appear in the text
+      - Each document ID to its storage location on disk
+      - Each query to its cached result page
+    why: |
+      "Inverted" means going from terms to documents: posting lists of document IDs per term. That is what makes "which documents contain X?" fast. The document-to-terms direction is the forward index.
+  - c: inverted-index
+    d: 1
+    f: concept-check
+    q: |
+      How does a search engine answer `cat AND dog` with an inverted index?
+    a: It intersects the two terms' posting lists
+    x:
+      - It takes the union of the two posting lists
+      - It scans every document for both words, using the index only to count how many documents exist
+      - It looks up the phrase "cat dog" as one term
+    why: |
+      AND means documents in both lists, which is an intersection, done efficiently on sorted lists starting from the shorter one. A union answers OR.
+  - c: inverted-index
+    d: 1
+    f: concept-check
+    q: |
+      Why is `WHERE body LIKE '%term%'` a poor way to implement search over millions of documents?
+    a: A leading wildcard can't use a B-tree index, so each query scans every row
+    x:
+      - LIKE is case-sensitive and therefore cannot match any word that appears at the start of a sentence
+      - LIKE queries cannot return more than 100 rows
+      - Databases do not allow LIKE on text columns
+    why: |
+      With a leading %, the database cannot seek in an index and must scan all text on every query. It also has no ranking or stemming. An inverted index turns the lookup into reading posting lists.
+  - c: inverted-index
+    d: 1
+    f: concept-check
+    q: |
+      What does **stemming** do during indexing?
+    a: Reduces words to a common root, so "running" and "runs" match "run"
+    x:
+      - Removes all punctuation and spaces from documents
+      - Sorts the posting lists by the length of the documents they point to, so that short documents rank first
+      - Splits documents into fixed-size chunks
+    why: |
+      Stemming normalises word forms to improve recall. The trade-off is lower precision when unrelated words share a stem.
+  - c: inverted-index
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Intersecting a posting list of 50 million IDs (`the`) with one of 2,000 IDs (`kubernetes`): which strategy is fastest?
+    a: Iterate the 2,000-entry list and probe or skip into the larger list
+    x:
+      - Iterate the 50-million-entry list and probe the smaller list for each ID
+      - Load both lists completely into hash sets and compare them element by element
+      - Concatenate the lists and sort them again
+    why: |
+      Starting from the shortest list bounds the work by its size, and skip pointers or binary search jump through the long list. Walking the 50-million list does about 25,000× more work.
+  - c: inverted-index
+    d: 2
+    f: concept-check
+    q: |
+      In a **document-partitioned** search cluster, how is a query executed?
+    a: Sent to every shard; each returns its local top-k, and a coordinator merges
+    x:
+      - Sent only to the shard that holds the query's terms
+      - Sent to one random shard, which holds the complete index for every document in the collection
+      - Executed by the client, which downloads all posting lists
+    why: |
+      Each shard indexes a subset of documents, so any document might match, and all shards must be asked (scatter-gather). Term-partitioning would route by term instead.
+  - c: inverted-index
+    d: 2
+    f: failure-scenario
+    q: |
+      An app writes product changes to PostgreSQL and then to Elasticsearch in the same request handler. Over months, search results drift: deleted products still appear and some new ones are missing. Why, and what is a better design?
+    a: Dual writes diverge on partial failure; feed the index from the database's change stream (CDC)
+    x:
+      - Elasticsearch loses documents randomly, so the index should be rebuilt from scratch every hour
+      - The database is too slow; write to Elasticsearch first and the database afterwards
+      - The index needs more replicas
+    why: |
+      If the second write fails or the process dies between the writes, the stores disagree and nothing reconciles them. Streaming committed changes from the database log gives an ordered, replayable feed. Periodic rebuilds can repair drift, but are not the primary sync.
+    also: [fanout-patterns]
+  - c: inverted-index
+    d: 2
+    f: concept-check
+    q: |
+      Why can a newly indexed document in Elasticsearch/Lucene take about a second to become searchable?
+    a: New documents are buffered and become searchable when a refresh writes a new segment
+    x:
+      - Every document is verified by a human moderator before it is added to the searchable index
+      - Documents must be replicated to all nodes before any search can see them
+      - The index is rebuilt from scratch on every write
+    why: |
+      Lucene's segments are immutable. Buffered documents become visible when the periodic refresh (default 1 s) creates a new segment, which makes search near-real-time. Faster refresh costs indexing throughput.
+  - c: inverted-index
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A team wants to add 50 shards to a 500 GB search index "for speed", up from 10 shards. Queries are already fast; the index is 50 GB per shard. What is the main risk?
+    a: Each query fans out to 60 shards, raising overhead and tail latency
+    x:
+      - Indexing becomes impossible with more than 32 shards
+      - Fewer shards always cause higher memory usage per node
+      - Documents get duplicated across all 60 shards, multiplying the index size by 60
+    why: |
+      With document partitioning, every query touches every shard, so more shards mean more per-query work and a higher chance that one is slow. Shards should be sized for data volume and throughput, not maximised.
+    also: [overload-control]
+  - c: inverted-index
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Why is **term-partitioning** (each shard owns a range of terms) rarely used for general web or product search?
+    a: Multi-term queries must move big posting lists between shards, and common terms create hot shards
+    x:
+      - Term-partitioning cannot answer single-term queries
+      - It requires every shard to hold a copy of every document, which multiplies storage by the shard count
+      - It makes adding documents impossible
+    why: |
+      Intersections need posting lists that live on different shards, and they can be huge for common terms. The shards holding popular terms also get most of the traffic. Document partitioning keeps each query's work local to each shard.
+  - c: inverted-index
+    d: 3
+    f: design-step
+    q: |
+      You need to change the analyzer (tokenisation rules) for a live 2-billion-document index without downtime or stale results. What is the standard approach?
+    a: Build a new index with the new analyzer, catch up from the change stream, then swap an alias
+    x:
+      - Change the analyzer on the existing index in place; old documents will be re-tokenised automatically
+      - Delete the old index first, then rebuild the new one while search is unavailable
+      - Run both analyzers on every query against the old index
+    why: |
+      Existing segments were built with the old analyzer, so the data must be re-indexed. Building alongside, replaying changes, then atomically switching an alias gives zero downtime and an instant rollback path. Deleting first causes an outage.
+  - c: inverted-index
+    d: 3
+    f: estimation
+    q: |
+      A search cluster has 20 document-partitioned shards. Each shard responds within 50 ms 99% of the time, independently. Roughly what fraction of queries have at least one shard slower than 50 ms?
+    a: About 18%
+    x: ["About 1%", "About 50%", "About 99%"]
+    why: |
+      P(all 20 fast) = 0.99²⁰ ≈ 0.82, so about 18% of queries wait on at least one slow shard. Wider fan-out amplifies the tail, which is why replicas, hedged requests and moderate shard counts matter.
+    also: [overload-control]
+
+  # ── relevance-ranking ──
+  - c: relevance-ranking
+    d: 1
+    f: concept-check
+    q: |
+      In TF-IDF, why does a term like "the" contribute almost nothing to the score?
+    a: It appears in nearly every document, so its IDF is close to zero
+    x:
+      - Its term frequency is always zero
+      - Stop words are banned from all queries by law, so the engine never sees them at query time
+      - It is too short to be indexed
+    why: |
+      IDF = log(N / df). When df ≈ N, IDF ≈ log(1) = 0, so ubiquitous terms do not separate relevant from irrelevant documents.
+  - c: relevance-ranking
+    d: 1
+    f: concept-check
+    q: |
+      What does BM25's **term-frequency saturation** (k1) achieve?
+    a: Repeating a term many times has diminishing returns, limiting keyword stuffing
+    x:
+      - Rare terms are ignored entirely
+      - Documents with more repeats of the query term always rank higher, without any limit
+      - Long documents are always ranked first
+    why: |
+      BM25's TF component grows quickly for the first few occurrences and then flattens, so 100 repetitions are not much better than 10. Raw TF-IDF grows linearly and rewards stuffing.
+  - c: relevance-ranking
+    d: 1
+    f: concept-check
+    q: |
+      What does **precision@10** measure?
+    a: The fraction of the top 10 results that are relevant
+    x:
+      - The fraction of all relevant documents in the collection that appear in the top 10 results
+      - How quickly the first 10 results load
+      - How many queries return exactly 10 results
+    why: |
+      Precision@k looks at what is shown: how much of the top k is relevant. The fraction of all relevant documents that were retrieved is recall@k.
+  - c: relevance-ranking
+    d: 1
+    f: concept-check
+    q: |
+      What is a key weakness of pure **vector (embedding) search** compared with BM25?
+    a: It can miss exact matches such as product codes, names and rare terms
+    x:
+      - It cannot handle synonyms or paraphrases
+      - It requires no index at all
+      - It only works on documents that contain fewer than 10 words, because embeddings cannot represent longer text
+    why: |
+      Embeddings capture general meaning, so exact tokens like "SKU-8842X" or uncommon names can be lost. BM25 matches them precisely. Handling synonyms and paraphrases is vector search's strength.
+  - c: relevance-ranking
+    d: 2
+    f: concept-check
+    q: |
+      What does BM25's **b** parameter control?
+    a: How much document length normalises the term-frequency contribution
+    x:
+      - The number of results returned per page
+      - How many shards a query is sent to
+      - The weight given to the document's publication date, so that fresher documents rank higher
+    why: |
+      With b = 0.75 (typical), matches in shorter documents count for more, because long documents contain more terms by chance. b = 0 disables length normalisation.
+  - c: relevance-ranking
+    d: 2
+    f: design-step
+    q: |
+      A team wants to use a neural cross-encoder that scores a (query, document) pair in 5 ms on a GPU. The collection has 20 million documents. How should it fit into the search pipeline?
+    a: Retrieve about 1,000 candidates cheaply (BM25/ANN) and re-rank the top 100 with the model
+    x:
+      - Score all 20 million documents with the cross-encoder for every query
+      - Use the cross-encoder only at indexing time and skip retrieval entirely
+      - Replace the inverted index with the cross-encoder, called directly from the client for every document
+    why: |
+      Scoring 20 million pairs at 5 ms each is about 28 GPU-hours per query. Multi-stage ranking applies expensive models only to a small candidate set. A cross-encoder needs the query, so it cannot run at indexing time.
+  - c: relevance-ranking
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Users search a docs site with both natural-language questions ("how do I rotate keys") and exact error codes ("ERR_4011"). Which retrieval approach fits best?
+    a: Hybrid: BM25 plus vector search, fused (e.g. reciprocal rank fusion), then re-ranked
+    x:
+      - Vector search only, because embeddings understand questions
+      - BM25 only, with a larger synonym list
+      - Exact phrase matching only, since error codes need exact matches and questions can be rephrased by users
+    why: |
+      Vectors handle paraphrased questions, and BM25 nails exact tokens like error codes. Fusing both covers each method's blind spots. Either one alone fails on half the query types.
+  - c: relevance-ranking
+    d: 2
+    f: concept-check
+    q: |
+      Why is **reciprocal rank fusion** popular for combining BM25 and vector results?
+    a: It combines by rank, so the two systems' scores don't need comparable scales
+    x:
+      - It averages the raw scores, which are always on the same scale
+      - It keeps only results that appear in both lists, discarding everything that only one method found
+      - It requires training a model on labelled data
+    why: |
+      BM25 scores and cosine similarities are not comparable. RRF sums 1 / (k + rank) across lists, which is simple, needs no training, and is robust. It keeps results found by either method.
+  - c: relevance-ranking
+    d: 2
+    f: failure-scenario
+    q: |
+      A team trains a ranker using clicks as relevance labels. The new ranker keeps the same results on top, and fresh, better results never rise. What bias is at work?
+    a: Position bias: top results get clicked because they're on top, which reinforces the old order
+    x:
+      - Stemming bias: the stemmer merges too many terms
+      - Selection bias in the index, because new documents are never indexed until they have received clicks
+      - IDF bias: rare terms are over-weighted
+    why: |
+      Clicks reflect position as well as relevance. Without correction (randomised exploration, interleaving, position-debiased training), the ranker learns to keep the existing order.
+  - c: relevance-ranking
+    d: 3
+    f: estimation
+    q: |
+      A collection has 1,000,000 documents. Term A appears in 1,000 documents and term B in 100,000. Using IDF = log₁₀(N / df), what are their IDFs?
+    a: 3 for term A and 1 for term B
+    x:
+      - 1 for term A and 3 for term B
+      - 1,000 for term A and 10 for term B
+      - 0.001 for term A and 0.1 for term B
+    why: |
+      log₁₀(10⁶ / 10³) = log₁₀(1,000) = 3, and log₁₀(10⁶ / 10⁵) = log₁₀(10) = 1. The rarer term is three times as discriminative on this scale. The second choice inverts them, and the others forget the logarithm or invert the ratio.
+  - c: relevance-ranking
+    d: 3
+    f: tradeoff-choice
+    q: |
+      For a product search page, the business cares most that the **single best** result is at the top, and relevance is graded (perfect, good, poor). Which offline metric fits best?
+    a: NDCG@k, which rewards placing highly relevant items at the top positions
+    x:
+      - Recall@1000, which measures whether relevant products appear anywhere in the top thousand results
+      - The average query latency
+      - The number of documents in the index
+    why: |
+      NDCG uses graded relevance and discounts by position, so a perfect item at rank 1 scores far more than at rank 5. Recall@1000 ignores order, and latency and index size are not relevance metrics.
+  - c: relevance-ranking
+    d: 3
+    f: failure-scenario
+    q: |
+      After switching product search from BM25 to pure vector search, satisfaction improves for vague queries, but searches for exact model numbers ("XR-2200") now return similar-looking but wrong models. What is the best fix?
+    a: Go hybrid: keep BM25 (exact tokens) alongside vectors, fused and re-ranked
+    x:
+      - Increase the embedding dimension from 768 to 4,096
+      - Lower the vector similarity threshold, so that more products are returned for every model-number query
+      - Remove model numbers from the product titles
+    why: |
+      Embeddings blur exact identifiers, while lexical retrieval matches them precisely. Combining both recovers exact-match precision and keeps semantic recall. Bigger embeddings or looser thresholds do not make vectors match exact tokens reliably.
+
+  # ── autocomplete ──
+  - c: autocomplete
+    d: 1
+    f: concept-check
+    q: |
+      Why do autocomplete systems store the top-k completions at every trie node?
+    a: A lookup then returns a stored list instead of searching the whole subtree
+    x:
+      - It reduces memory, because the subtrees no longer have to be stored anywhere
+      - It makes adding new words free
+      - Tries cannot be searched any other way
+    why: |
+      Short prefixes have enormous subtrees. Precomputed per-node lists make the response time independent of subtree size, at the cost of extra memory and more expensive updates.
+  - c: autocomplete
+    d: 1
+    f: concept-check
+    q: |
+      What is **debouncing** in an autocomplete client?
+    a: Sending a request only after the user pauses typing briefly (~100-300 ms)
+    x:
+      - Sending a request for every keystroke immediately
+      - Removing duplicate suggestions from the list returned by the server before showing it to the user
+      - Retrying failed requests with backoff
+    why: |
+      Fast typists produce several keystrokes per second, and most intermediate prefixes are useless. Debouncing cuts request volume a lot with negligible perceived delay.
+  - c: autocomplete
+    d: 1
+    f: tradeoff-choice
+    q: |
+      Which part of autocomplete traffic benefits most from **CDN/edge caching**?
+    a: Very short prefixes (1-3 characters), few in number and requested constantly
+    x:
+      - Long, unique prefixes typed once
+      - Personalised suggestions containing each user's private recent searches and history
+      - Requests from users who are offline
+    why: |
+      There are few short prefixes and they are hugely popular, so they get high hit ratios at the edge. Long prefixes rarely repeat, and personalised responses must not be shared through a public cache.
+  - c: autocomplete
+    d: 1
+    f: concept-check
+    q: |
+      Where does the popularity data for query suggestions usually come from?
+    a: Aggregated, filtered query logs with time decay
+    x:
+      - The dictionary of the language
+      - Manual curation of every possible prefix by editors, reviewed weekly before each release
+      - Random sampling of indexed documents
+    why: |
+      What users actually search, weighted toward recent activity and cleaned of rare, personal and offensive queries, is the best predictor of what they want to type next.
+  - c: autocomplete
+    d: 2
+    f: failure-scenario
+    q: |
+      An autocomplete service updates its trie synchronously on every search request, recomputing top-k lists up the tree. At peak, search latency spikes and locks contend. What is the better design?
+    a: Log queries asynchronously, rebuild top-k offline, and swap in a new snapshot
+    x:
+      - Update the trie twice as often
+      - Store the trie in a relational database with row locks on every node, so updates are serialised safely
+      - Disable suggestions during peak hours
+    why: |
+      Popularity does not need to be updated on every keystroke. Batch aggregation and immutable snapshots keep reads lock-free and fast. A streaming path can boost trending queries if freshness matters.
+  - c: autocomplete
+    d: 2
+    f: estimation
+    q: |
+      An autocomplete index has 100 million prefix nodes, each storing the top 10 suggestions as 8-byte IDs. Roughly how much memory do the suggestion lists need?
+    a: About 8 GB
+    x: ["About 80 MB", "About 800 GB", "About 80 GB"]
+    why: |
+      10 × 8 bytes = 80 bytes per node, and 80 × 10⁸ = 8 × 10⁹ bytes ≈ 8 GB, which fits in memory on ordinary servers. The suggestion text itself is stored once in a separate table.
+  - c: autocomplete
+    d: 2
+    f: design-step
+    q: |
+      A news site's autocomplete must surface a breaking-news query ("earthquake tokyo") within minutes, but the main suggestion index is rebuilt daily. What should be added?
+    a: A streaming path that detects query spikes and boosts trending queries in real time
+    x:
+      - Rebuild the entire index every minute
+      - Disable the daily index and use only manual curation by editors on duty around the clock
+      - Increase the CDN TTL for suggestions
+    why: |
+      A lightweight real-time layer (counting recent queries over short windows and blending trending ones in) gives freshness without rebuilding everything. Minute-by-minute full rebuilds are wasteful, and longer CDN TTLs make freshness worse.
+  - c: autocomplete
+    d: 2
+    f: failure-scenario
+    q: |
+      An offensive phrase starts appearing in suggestions because many users searched it. It must be removed immediately, but the suggestion index rebuilds daily and short prefixes are cached at the CDN for an hour. What is the right mechanism?
+    a: A blocklist checked at serving time, plus a CDN purge for affected prefixes
+    x:
+      - Wait for the next daily rebuild
+      - Delete the query logs that contain the phrase
+      - Lower the popularity threshold so that the phrase is pushed out of the top suggestions by other queries
+    why: |
+      Takedowns need a path that bypasses the batch pipeline: filter at serving time and purge cached responses. Waiting a day, or hoping the ranking changes, leaves the harm visible.
+  - c: autocomplete
+    d: 2
+    f: concept-check
+    q: |
+      How are "did you mean" spelling corrections typically generated and chosen?
+    a: Candidates within small edit distance, ranked by query-log frequency and context
+    x:
+      - By translating the query into another language and back
+      - By picking the dictionary word with the most letters in common, regardless of how often it is searched
+      - By asking the user to retype the query
+    why: |
+      Edit-distance candidates (helped by structures like symmetric-delete indexes) give the plausible spellings, and query-log frequency plus context picks the one users most likely meant.
+  - c: autocomplete
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Suggestions are served from an in-memory prefix map sharded by the **first letter** of the prefix. The "s" shard is overloaded while the "x" and "q" shards are idle. What is a better partitioning?
+    a: Shard by hash of a longer prefix, or split hot letter ranges finer
+    x:
+      - Shard by the last letter of the prefix instead of the first letter, which spreads the load more evenly
+      - Put all prefixes on one big server
+      - Keep first-letter sharding and add caching only for "x" and "q"
+    why: |
+      First letters are very unevenly distributed. Hashing a longer prefix spreads load, and splitting the busy letters finer keeps locality. The last letter of a partial prefix changes on every keystroke, so routing becomes unpredictable.
+    also: [sharding]
+  - c: autocomplete
+    d: 3
+    f: estimation
+    q: |
+      50 million users type an average of 4 searches a day, and each search involves 12 keystrokes. Debouncing sends a request for about 1 in 3 keystrokes. Roughly what is the average request rate?
+    a: About 9,000 requests per second
+    x:
+      - About 28,000 requests per second
+      - About 900 requests per second
+      - About 2,300 requests per second
+    why: |
+      50M × 4 × 12 = 2.4 × 10⁹ keystrokes per day, ÷ 3 = 8 × 10⁸ requests, ÷ 86,400 ≈ 9,300/s on average, with peaks of several times that. 28,000/s is the rate without debouncing.
+  - c: autocomplete
+    d: 3
+    f: design-step
+    q: |
+      Product wants personalised autocomplete: show the user's own recent searches first, then global suggestions. Global suggestions are cached at the CDN. How should this be served without losing the CDN benefit?
+    a: Fetch global suggestions from the CDN and merge recent searches on the client or a light per-user call
+    x:
+      - Put the user ID in the URL of every autocomplete request so the CDN caches per user
+      - Disable the CDN and compute all suggestions per user on the server for every keystroke
+      - Store every user's recent searches in the global trie
+    why: |
+      Splitting the shared part (cacheable) from the personal part (small, per user) keeps the edge hit ratio high. Per-user URLs destroy cacheability, and putting private history in a global index leaks it to other users.

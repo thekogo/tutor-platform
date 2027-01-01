@@ -1,0 +1,776 @@
+lessons:
+  - concept: observability-slos
+    body_md: |
+      # Observability, SLOs and error budgets
+
+      You cannot operate what you cannot see. Observability is the ability to answer new questions about a running system from its outputs. SLOs turn "is it working?" into a number that guides both alerts and engineering priorities.
+
+      ## Key ideas
+
+      **The three signals.**
+      - **Metrics**: numeric time series (request rate, error rate, latency histograms, CPU, queue lag). Cheap to store and aggregate, great for dashboards and alerts. Keep label cardinality bounded: never use user ID as a metric label.
+      - **Logs**: discrete events with context. Use **structured** logs (JSON with fields), including a request/trace ID, so you can search and correlate them.
+      - **Traces**: the path of one request through many services, as a tree of spans with timings. They show *where* latency or errors come from in a distributed call graph. Context (trace ID, span ID) propagates in headers (W3C Trace Context, OpenTelemetry). Usually sampled: head-based (decide at the start) or tail-based (keep slow or failed traces).
+
+      **What to measure per service.** RED for request-driven services: **R**ate, **E**rrors, **D**uration. USE for resources: **U**tilisation, **S**aturation, **E**rrors. Google's four golden signals: latency, traffic, errors, saturation.
+
+      **SLI → SLO → SLA.**
+      - **SLI** (indicator): a measure of user experience, ideally a ratio of good events to total events. "Fraction of HTTP requests that return non-5xx within 300 ms." Measure it as close to the user as possible (at the load balancer or client, not just inside the service).
+      - **SLO** (objective): a target over a window. "99.9% of requests are good over 28 days."
+      - **SLA** (agreement): a contract with consequences (refunds) if missed. It is usually looser than the internal SLO.
+
+      **Error budget.** 100% − SLO = the allowed unreliability. A 99.9% SLO over 28 days allows 0.1% of requests to fail (or ~40 minutes of full downtime). While budget remains, teams ship features fast. When it is exhausted, they prioritise reliability: freeze risky launches, fix root causes. That aligns product and SRE incentives with data instead of arguments. 100% is the wrong target: it is unattainable and freezes all change.
+
+      **Alert on symptoms, by burn rate.** Page humans when users are hurt, not when a CPU is at 80%. **Burn-rate alerts**: if the error rate consumes the monthly budget 14× faster than sustainable over the last hour, page. If it burns 2× over 6 hours, open a ticket. Multi-window alerts (a long and a short window) catch real problems quickly without flapping. Cause-based signals (disk filling, certificates expiring) are fine as tickets or for things that will certainly become outages.
+
+      **Incident response basics.** Clear on-call ownership, runbooks for known failures, an incident commander for big incidents, mitigation first (roll back, fail over, shed load) and root cause later, then **blameless postmortems** with tracked action items.
+
+      ## Example
+
+      A checkout API's SLO: 99.9% of requests succeed in under 500 ms over 28 days. Traffic is 30 million requests per 28 days, so the error budget is 30,000 bad requests. A bad deploy causes 2% errors at 1,000 requests/minute: 20 bad requests/min, which would exhaust the budget in about 25 hours. A burn-rate alert pages within minutes, the deploy is rolled back, and the postmortem adds a canary stage that would have caught it.
+
+      ## Tradeoffs
+
+      More telemetry gives better insight at higher cost (storage, cardinality, performance), so sample traces and keep metric labels bounded. Tight SLOs are expensive. Loose SLOs annoy users. Too many alerts cause fatigue, too few miss outages.
+
+      ## Common mistakes
+
+      - Alerting on every cause (CPU, memory) and paging people for non-problems.
+      - SLOs measured from inside the service, missing load balancer or network failures.
+      - High-cardinality metric labels (user IDs) that blow up the metrics system.
+      - Logs without request IDs, so a request cannot be followed across services.
+      - Setting the SLO at 100%.
+
+      ## In an interview
+
+      "Metrics (RED), structured logs with trace IDs, distributed tracing; SLO 99.9% of requests good under 300 ms; error budget gates launches; burn-rate alerts on the SLI." One-liner: *measure what users feel, set an SLO below 100%, spend the error budget deliberately, and page on burn rate, not CPU.*
+
+  - concept: safe-deploys-migrations
+    body_md: |
+      # Safe deployments and database migrations
+
+      Most outages are caused by changes: a new binary, a config flag, a schema migration. Safe change management makes changes small, observable, gradual and reversible.
+
+      ## Key ideas
+
+      **Progressive delivery.**
+      - *Rolling deploy*: replace instances a few at a time. Old and new versions run side by side during the rollout, so they must be compatible.
+      - *Blue-green*: run the new version (green) alongside the old (blue), switch traffic at once, and switch back instantly if needed. It needs double capacity during the switch.
+      - *Canary*: send 1% → 5% → 25% → 100% of traffic to the new version, comparing its error rate and latency with the baseline at each step. Roll back automatically if it is worse.
+      - *Feature flags*: ship code dark, then turn features on for internal users, then a percentage of users. Decouples **deploy** (code on servers) from **release** (behaviour on for users). Rollback is flipping a flag.
+      - Bake time between stages; deploy region by region, not globally at once.
+
+      **Backward and forward compatibility.** During any rollout, old and new code run at the same time and read the same data and messages. New code must handle old data, and old code must tolerate new data (ignore unknown fields). API and event changes are additive first.
+
+      **Database migrations: expand → migrate → contract.**
+      1. *Expand*: add new columns or tables in a backward-compatible way (nullable or with defaults; build indexes concurrently). Old code is unaffected.
+      2. *Dual write*: deploy code that writes both old and new structures.
+      3. *Backfill* existing rows in small, throttled batches.
+      4. *Switch reads* to the new structure (behind a flag; verify with shadow reads comparing old vs. new).
+      5. *Contract*: stop writing the old structure, then drop it, only after no running code uses it.
+      Each step is separately deployable and reversible, except the final drop, which happens last and late.
+
+      **Moving data to a new store** (monolith table → new service database, or one database engine → another):
+      - Dual-write (or CDC) into the new store; backfill history.
+      - **Shadow reads / parallel read drain**: read from both, serve the old result, and compare in the background, logging mismatches. Fix until mismatches reach zero.
+      - Gradually serve reads from the new store (a percentage at a time), then move writes, keeping the old path as a fallback until confident. Finally retire the old store.
+
+      **Dangerous operations.** Locking DDL on big tables (use online tools), long transactions, mass backfills without throttling, and config changes pushed globally at once (config deserves the same canarying as code).
+
+      ## Example
+
+      Splitting `users.name` into `first_name` and `last_name` on a 300-million-row table, with zero downtime:
+      1. Add the two nullable columns (instant in most modern databases).
+      2. Deploy code that writes `name` and the two new columns.
+      3. Backfill 5,000 rows per batch, pausing when replica lag exceeds 2 s.
+      4. Behind a flag, read the new columns for 1% of requests, then 100%, comparing with `name`.
+      5. Deploy code that no longer writes `name`. A week later, drop `name`.
+
+      ## Tradeoffs
+
+      Progressive rollouts are slower to reach 100%, but they limit the blast radius. Feature flags add code paths and debt (remove old flags). Expand-contract takes several deploys instead of one, in exchange for zero downtime and a rollback path at every step.
+
+      ## Common mistakes
+
+      - Shipping a schema change and the code that depends on it in one step.
+      - Dropping or renaming a column while old code still runs.
+      - Global config pushes without a canary.
+      - Rollback plans that do not work because the migration was irreversible.
+      - Comparing canary metrics on too little traffic or too short a time.
+
+      ## In an interview
+
+      "Canary deploys with automatic rollback on SLO regressions; features behind flags; schema changes via expand-migrate-contract; data moves via dual writes plus shadow reads before cut-over." One-liner: *small, gradual, observable, reversible: separate deploy from release and expand before you contract.*
+
+  - concept: backups-dr
+    body_md: |
+      # Backups, disaster recovery and data retention
+
+      Replication protects against a machine dying. It does **not** protect against a bad migration, a buggy deploy that corrupts rows, an engineer deleting the wrong table, or ransomware: those changes replicate instantly. Backups and disaster recovery cover what replication cannot.
+
+      ## Key ideas
+
+      **Replication ≠ backup.** A replica is a live copy, and mistakes reach it in milliseconds. A backup is a point-in-time copy kept **separately**, so you can go back to before the mistake.
+
+      **Backup types.**
+      - *Full* (logical, like `pg_dump`, or physical file-level snapshots), *incremental* (changes since the last backup), and *continuous* (WAL/binlog archiving).
+      - **Point-in-time recovery (PITR)**: a base backup plus archived WAL lets you restore to any second, for example 10:41:59, just before a bad `DELETE` ran at 10:42.
+      - Store backups **off the primary's failure domain**: another account, another region, with **immutability** (object lock, WORM) so an attacker or a rogue script cannot delete them too.
+
+      **The 3-2-1 rule**: 3 copies of data, on 2 different media or systems, 1 off-site. Add "1 offline or immutable, 0 errors in restore tests".
+
+      **Test restores.** A backup you have never restored is a hope, not a backup. Automate regular restores into a scratch environment, verify row counts and checksums, and measure how long it takes (your real RTO). Alert when backups fail **or silently stop**: monitor the age and size of the latest backup.
+
+      **RPO and RTO drive the design.**
+      - *RPO* (data loss tolerated): nightly dumps give up to 24 h of loss; WAL archiving gives minutes or seconds; synchronous replication to another zone gives about 0 for hardware failure (not for logical corruption, which needs PITR).
+      - *RTO* (downtime tolerated): restoring a 5 TB backup can take hours. Hot standbys fail over in minutes.
+
+      **Disaster recovery strategies** (cheapest and slowest first):
+      - *Backup & restore*: rebuild in another region from backups. Hours to days of RTO.
+      - *Pilot light*: core data replicated to the DR region, minimal infrastructure ready, scaled up during a disaster.
+      - *Warm standby*: a scaled-down but running copy of the full stack in the DR region. Minutes to tens of minutes.
+      - *Multi-site active-active*: full traffic served from several regions. Near-zero RTO, but data conflicts and much higher cost and complexity.
+      Practise failovers (game days). An untested DR plan usually fails on DNS, credentials or capacity.
+
+      **Retention, deletion and privacy.** Keep data only as long as needed. Define retention per data class (logs 30 days, invoices 7 years for tax law), and enforce it automatically (TTLs, lifecycle rules, partition drops). Privacy laws (GDPR "right to erasure") require deleting a user's personal data across the database, caches, search indexes, analytics **and backups**. Common approaches: let backups age out within a bounded window, or **crypto-shredding** (encrypt each user's data with a per-user key and delete the key).
+
+      ## Example
+
+      An e-commerce database: synchronous replica in a second zone (hardware failures, RPO ≈ 0), continuous WAL archiving to object storage in another region with object lock (PITR to any second within 30 days), weekly restore tests that measure a 70-minute RTO for 2 TB, and a warm-standby region for regional disasters. A developer's accidental `UPDATE` without `WHERE` at 14:03 is recovered by a PITR restore to 14:02:59 into a side database, then copying the affected rows back.
+
+      ## Tradeoffs
+
+      Lower RPO/RTO cost more: continuous archiving, standby infrastructure, multi-region data. Long backup retention helps recovery but conflicts with deletion obligations. Active-active minimises downtime but forces conflict handling in the data model.
+
+      ## Common mistakes
+
+      - Treating replicas as backups.
+      - Backups stored in the same account or region as the primary (deleted together, lost together).
+      - Never testing restores. Backup jobs failing silently for months.
+      - No PITR, so the only option is last night's dump.
+      - Forgetting backups when promising data deletion.
+
+      ## In an interview
+
+      "Replicas for availability; PITR from base backups plus WAL in another region, immutable; tested restores; RPO/RTO stated; warm standby or pilot light for regional DR; retention policies with deletion propagated, including backups." One-liner: *replication protects against hardware, backups protect against mistakes; test restores and put numbers on RPO and RTO.*
+
+  - concept: rate-limiting
+    body_md: |
+      # Rate limiting, abuse prevention and multi-tenancy
+
+      Rate limiting caps how much any client can use a system. It protects services from overload and abuse (scraping, credential stuffing, spam), enforces fair use between customers, and keeps one tenant from hurting others.
+
+      ## Key ideas
+
+      **Algorithms.**
+      - *Fixed window counter*: count requests per key per calendar minute. Simple and cheap, but allows bursts at window edges: 100 requests at 12:00:59 plus 100 at 12:01:00 is 200 in two seconds.
+      - *Sliding window log*: store a timestamp for every request and count those within the last 60 s. Exact, but memory grows with the request rate.
+      - *Sliding window counter*: weight the previous window's count by the overlap: `current + previous × (1 − elapsed fraction)`. Close to exact with two counters per key. A popular choice.
+      - *Token bucket*: a bucket holds up to B tokens and refills at R tokens/s. Each request takes a token, and if none are left, it is rejected. Allows bursts up to B while enforcing an average rate R. Widely used (AWS and Stripe-style APIs).
+      - *Leaky bucket*: requests enter a queue that drains at a fixed rate. Smooths traffic into a steady output, and excess beyond the queue is dropped.
+
+      **Keys: what to limit by.** API key or user ID (fairness per customer), IP address (anonymous traffic, but NAT and mobile carriers put many users behind one IP), endpoint (stricter for login or expensive searches), tenant (in B2B products), and combinations (per user per endpoint). Use several layers: a coarse per-IP limit at the edge, per-key limits at the gateway, and per-operation limits in services.
+
+      **Where to enforce.** As early as possible: CDN/WAF for volumetric abuse, the API gateway for per-key quotas, and inside services for expensive operations. In a cluster, local in-memory counters per instance are fast but approximate (each of N instances allows the full limit, unless you divide it by N). A **shared store** (Redis with atomic `INCR`/`EXPIRE`, or a Lua script for token buckets) gives global limits at the cost of a network hop. Decide whether to **fail open** (allow traffic when Redis is down, protecting availability) or **fail closed** (protecting the backend).
+
+      **Responses.** Return `429 Too Many Requests` with `Retry-After`, and ideally `RateLimit-Limit/Remaining/Reset` headers, so well-behaved clients back off. Silently dropping requests just makes clients retry harder.
+
+      **Abuse prevention beyond limits.** Credential stuffing: limit by account *and* by IP, add progressive delays, CAPTCHAs, and breached-password checks. Bots and scraping: device fingerprinting, behavioural signals, proof-of-work. Signup spam: email and phone verification, reputation scores.
+
+      **Multi-tenancy.** Many customers share one deployment.
+      - *Isolation models*: shared tables with a `tenant_id` column on every row (cheapest; enforce it with row-level security or a mandatory filter), schema per tenant, database per tenant (strong isolation, more operations), or dedicated cells for the largest tenants.
+      - *Noisy neighbours*: per-tenant rate limits and quotas, per-tenant queues or fair scheduling so one tenant's batch job cannot starve others, and the option to move a big tenant to its own shard or cell.
+      - *Security*: every query must be scoped by tenant. A missing filter is a data breach, so enforce it centrally, not by convention.
+
+      ## Example
+
+      A public API allows 100 requests/minute per key with bursts up to 20. Token bucket in Redis: capacity 20, refill 100/60 ≈ 1.67 tokens/s. A Lua script reads the tokens and last-refill timestamp, adds the refill, takes a token if available, and saves the state atomically. Gateway instances share Redis. If Redis is unreachable, the gateway falls back to local per-instance limits (fail open, but bounded) and alerts.
+
+      ## Tradeoffs
+
+      Exact global limits need a shared store (latency, a dependency). Local limits are fast but approximate. Token buckets allow friendly bursts, and leaky buckets smooth strictly. Strong tenant isolation (a database per tenant) is safer, while shared tables are cheaper and simpler to operate at many small tenants.
+
+      ## Common mistakes
+
+      - Fixed windows where edge bursts matter.
+      - Rate limiting only by IP (punishing users behind NAT, missed by botnets).
+      - Non-atomic read-then-write counter updates in Redis.
+      - No `Retry-After`, so clients hammer the API.
+      - Tenant scoping left to each developer's memory.
+
+      ## In an interview
+
+      "Token bucket per API key in Redis via a Lua script at the gateway, plus a coarse per-IP limit at the edge; 429 with Retry-After; per-tenant quotas and fair queues for noisy neighbours." One-liner: *pick the algorithm by burst tolerance, key by who should be limited, enforce early with a shared atomic store, and tell clients when to come back.*
+
+questions:
+  # ── observability-slos ──
+  - c: observability-slos
+    d: 1
+    f: concept-check
+    q: |
+      What is an **error budget**?
+    a: The unreliability an SLO allows (100% − SLO), which can be spent on change
+    x:
+      - The money set aside to pay customers when an SLA is breached during a quarter
+      - The number of bugs allowed in a release
+      - The maximum number of alerts per week
+    why: |
+      With a 99.9% SLO, 0.1% of requests may fail in the window. While budget remains, teams can take release risks. When it runs out, reliability work takes priority. SLA penalties are a separate, contractual matter.
+  - c: observability-slos
+    d: 1
+    f: concept-check
+    q: |
+      What does a **distributed trace** show that metrics and logs alone do not easily show?
+    a: The path and timing of one request across all the services it touched
+    x:
+      - The average CPU usage of each server
+      - The total number of requests per day
+      - The full source code of each service involved in serving the request, side by side
+    why: |
+      A trace links spans from every service by a shared trace ID, showing where time went and which hop failed for a specific request. Metrics give aggregates, and logs are per-service events unless correlated.
+  - c: observability-slos
+    d: 1
+    f: concept-check
+    q: |
+      Which is the best example of an **SLI**?
+    a: Share of requests answered non-5xx in under 300 ms, at the LB
+    x:
+      - The CPU utilisation of the database server, averaged over each 5-minute interval
+      - The number of engineers on call
+      - The size of the deployment package
+    why: |
+      A good SLI measures user experience as a ratio of good events to total events, close to the user. CPU is a resource signal and can be high or low without users noticing.
+  - c: observability-slos
+    d: 1
+    f: concept-check
+    q: |
+      Why should metric labels **not** include values like user ID or request ID?
+    a: Each unique label combination is a separate time series, so cardinality explodes
+    x:
+      - Metrics systems cannot store numbers larger than one million in a label value
+      - User IDs are private and cannot appear anywhere
+      - Labels must be booleans
+    why: |
+      Time-series databases store one series per label combination, so millions of users means millions of series, and costs and query times explode. Per-user details belong in logs and traces.
+  - c: observability-slos
+    d: 2
+    f: estimation
+    q: |
+      A service handles 50 million requests per 30-day window with a 99.95% availability SLO. How many failed requests does the error budget allow?
+    a: 25,000
+    x: ["2,500", "250,000", "500"]
+    why: |
+      0.05% of 50,000,000 = 25,000 failed requests. 250,000 would be a 99.5% SLO.
+  - c: observability-slos
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Which alert should **page** an on-call engineer at 3 a.m.?
+    a: Errors burning the monthly budget 14× too fast over the last hour
+    x:
+      - A single server's CPU has been above 80% for 10 minutes
+      - Disk usage on a log volume is at 60%
+      - A dependency's p50 latency rose by 5 ms
+    why: |
+      Pages should be for user-visible, budget-threatening symptoms that need action now. Resource and cause signals that are not hurting users belong in tickets or dashboards, otherwise alert fatigue sets in.
+  - c: observability-slos
+    d: 2
+    f: failure-scenario
+    q: |
+      A service's own metrics show 99.99% success, but customers report frequent failures. The failures are TLS errors and timeouts at the load balancer that never reach the service. What is wrong with the SLI?
+    a: It's measured inside the service, missing failures that happen before requests reach it
+    x:
+      - The SLO target is too high and should be lowered to 99.9% to match customer experience
+      - The service needs more replicas to absorb the load balancer's errors
+      - TLS errors are not real failures
+    why: |
+      SLIs should be measured as close to the user as possible: at the load balancer, edge or client. Otherwise whole classes of failure are invisible. Changing the target or adding replicas does not fix a blind spot.
+  - c: observability-slos
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A team proposes an SLO of 100% availability for their API. Why is this a poor choice?
+    a: It's unattainable, leaves no budget for change, and costs far more than users notice
+    x:
+      - 100% is easy to reach with enough servers
+      - SLOs must always be exactly 99%, by industry convention
+      - A 100% SLO makes monitoring unnecessary, so the team would lose all of its dashboards
+    why: |
+      Users cannot tell 99.99% from 100% (their own networks fail more often), and a zero budget means every deploy violates the SLO. Pick the lowest target that keeps users happy.
+  - c: observability-slos
+    d: 2
+    f: design-step
+    q: |
+      Requests pass through 7 services, and a slow request's logs are scattered across all of them. What should be added so an engineer can follow one request end to end?
+    a: Propagate a trace/correlation ID in headers, log it in every service, and emit trace spans
+    x:
+      - Increase the log level to DEBUG in every service, so that more details about each request are written
+      - Write all services' logs to one file on one server
+      - Add more CPU and memory metrics
+    why: |
+      A shared ID carried through every hop (W3C Trace Context / OpenTelemetry) ties logs and spans together for one request. More verbose logs without correlation are just more noise.
+  - c: observability-slos
+    d: 3
+    f: failure-scenario
+    q: |
+      A team's error budget for the month was used up by day 12 because of repeated bad deploys. Product wants to ship two big features next week. According to error-budget policy, what should happen?
+    a: Pause risky launches and spend the time on reliability (better tests, canaries, rollback)
+    x:
+      - Ship the features anyway; error budgets are only informational and never change priorities
+      - Lower the SLO to 95% so that the budget is no longer exhausted this month
+      - Delete the bad requests from the metrics
+    why: |
+      The point of an error budget is that exhausting it shifts priority to reliability until the burn is under control. Moving the target or editing data defeats the mechanism.
+  - c: observability-slos
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Tracing every request at 200,000 requests/s is too expensive, but engineers need traces for slow and failed requests, which are rare. Which sampling strategy fits?
+    a: Tail-based sampling that keeps all slow or failed traces
+    x:
+      - Head-based sampling of 0.1% of requests chosen at random when each request starts
+      - Trace every request, and delete traces after one minute
+      - Disable tracing and rely on metrics only
+    why: |
+      Head-based sampling decides before knowing the outcome, so it misses most rare slow or failing requests. Tail-based sampling decides after the request completes, which keeps the interesting traces at a fraction of the cost.
+  - c: observability-slos
+    d: 3
+    f: estimation
+    q: |
+      A 30-day SLO is 99.9%. An incident causes a 5% error rate for 2 hours, with traffic uniform. Roughly what fraction of the monthly error budget does it consume?
+    a: About 14%
+    x: ["About 0.5%", "About 100%", "About 50%"]
+    why: |
+      Budget = 0.1% × 720 hours = 0.72 "hours of full failure". The incident = 5% × 2 h = 0.1 hour-equivalents. 0.1 ÷ 0.72 ≈ 14%. A few incidents like this use up the month's budget.
+
+  # ── safe-deploys-migrations ──
+  - c: safe-deploys-migrations
+    d: 1
+    f: concept-check
+    q: |
+      What is a **canary deployment**?
+    a: Releasing a new version to a small share of traffic, then widening if healthy
+    x:
+      - Deploying to all servers at once during the night, when traffic is lowest
+      - Running the new version only in a staging environment
+      - Deploying a second copy of production for load testing
+    why: |
+      Canarying limits the blast radius: problems affect 1-5% of traffic and trigger rollback before most users are hit. All-at-once deploys, even at night, expose everyone.
+  - c: safe-deploys-migrations
+    d: 1
+    f: concept-check
+    q: |
+      What do **feature flags** let you separate?
+    a: Deploying code to servers from releasing its behaviour to users
+    x:
+      - Frontend code from backend code in the same repository, so that each can be built separately
+      - Reads from writes in the database
+      - Production from staging environments
+    why: |
+      Code can be deployed dark and turned on gradually, or off instantly, without a new deploy. Rollback becomes a flag flip.
+  - c: safe-deploys-migrations
+    d: 1
+    f: concept-check
+    q: |
+      In the **expand-migrate-contract** pattern, when is the old column dropped?
+    a: Last, after no running code reads or writes it
+    x:
+      - First, so the new column can take its place
+      - In the same deploy that adds the new column, inside one transaction for safety
+      - Never; old columns must be kept forever
+    why: |
+      Dropping comes at the end (contract), after the expand, dual-write, backfill and read-switch steps, so that every intermediate state works with both old and new code.
+  - c: safe-deploys-migrations
+    d: 1
+    f: concept-check
+    q: |
+      During a rolling deploy, why must the new version tolerate data written by the old one, and the other way round?
+    a: Both versions run at once and share the same database and message queues
+    x:
+      - Rolling deploys run the old version only after the new one has finished
+      - Databases reject writes from older application versions
+      - It is only required for blue-green deployments, where the two stacks share nothing at all
+    why: |
+      A rolling deploy replaces instances gradually, so old and new code interleave on the same data. Backward- and forward-compatible changes prevent errors during the overlap and allow rollback.
+  - c: safe-deploys-migrations
+    d: 2
+    f: failure-scenario
+    q: |
+      A deploy contains a migration that renames a column, and new code that uses the new name. During the rolling deploy, old instances start throwing errors, and the rollback also fails. Why?
+    a: The rename broke old code, and rollback code needs the old name
+    x:
+      - Rolling deploys cannot include database migrations under any circumstances, by design
+      - The new code was too slow
+      - The database ran out of connections
+    why: |
+      Coupling a destructive schema change to a code change makes both directions incompatible. Expand-contract (add a column, dual-write, switch reads, drop later) keeps every step reversible.
+  - c: safe-deploys-migrations
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A team pushes a configuration change (a new timeout value) to all regions at once. It contains a typo that crashes every instance worldwide. Which practice would have limited the damage?
+    a: Treat config like code: validate it, canary it in one zone/region, and roll out progressively
+    x:
+      - Store configuration in environment variables instead of files, since they cannot contain typos
+      - Push config changes only on Fridays
+      - Let each engineer edit production config directly
+    why: |
+      Configuration changes cause outages as often as code changes. Validation plus progressive rollout with health checks catches errors while they affect a small slice. Where the config is stored does not prevent typos.
+  - c: safe-deploys-migrations
+    d: 2
+    f: design-step
+    q: |
+      You are moving reads of `orders` from a monolith database to a new service's database. Data is dual-written. How do you build confidence before serving reads from the new store?
+    a: Shadow reads from both, serving the old result and comparing
+    x:
+      - Switch all reads to the new store at once and watch for customer complaints
+      - Compare the two databases' total row counts once and switch if they match
+      - Ask the QA team to click through the app manually for a day
+    why: |
+      Comparing real production reads finds subtle differences (missing fields, ordering, time zones) with no user impact, and then traffic can move gradually. Row counts can match while the contents differ.
+  - c: safe-deploys-migrations
+    d: 2
+    f: tradeoff-choice
+    q: |
+      What is a main advantage of **blue-green** deployment over a rolling deployment?
+    a: Instant switch-over and instant rollback, without mixing versions
+    x:
+      - It needs no extra capacity at any point
+      - It makes database migrations unnecessary
+      - It deploys faster on every server because it skips health checks on the green environment
+    why: |
+      Blue-green keeps the old environment intact, so traffic switches at once and can switch back at once. The costs are double capacity during the switch, and the database is still shared, so schema changes must remain compatible.
+  - c: safe-deploys-migrations
+    d: 2
+    f: failure-scenario
+    q: |
+      A canary at 5% of traffic runs for 3 minutes, shows no errors, and is promoted to 100%. An hour later, a memory leak crashes all instances. What was wrong with the canary process?
+    a: Too short a bake time, and no resource/saturation metrics compared with baseline
+    x:
+      - Five percent is too much traffic for a canary, so the canary should start at 0.1% instead
+      - Canaries cannot detect memory issues by design
+      - The deploy should have skipped the canary and gone straight to 100%
+    why: |
+      Slow problems (leaks, cache growth, daily jobs) need longer bake times and comparisons of resource metrics, not just error rates. Smaller canaries make detection harder.
+  - c: safe-deploys-migrations
+    d: 3
+    f: design-step
+    q: |
+      You must change a column from INT to BIGINT on a 2-billion-row, high-traffic table, because IDs will soon overflow. Which plan avoids downtime?
+    a: Add a BIGINT column, dual-write, backfill in throttled batches, switch reads, then drop the old column
+    x:
+      - Run ALTER TABLE ... TYPE BIGINT directly during peak hours, since the type change is just metadata
+      - Take the site down for a weekend and run the ALTER
+      - Wait until IDs overflow, then fix it
+    why: |
+      In many engines, changing a column type rewrites the table under a heavy lock. Expand-contract (or an online schema-change tool) performs the change gradually with no long locks. Waiting for overflow turns a planned migration into an outage.
+    also: [relational-scaling]
+  - c: safe-deploys-migrations
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A company has 400 stale feature flags in its codebase, some on for years, and nobody knows which are safe to remove. Incidents have been caused by flags interacting unexpectedly. What practice addresses this?
+    a: Give flags owners and expiry dates, and remove them once fully rolled out
+    x:
+      - Add more flags to control the old flags
+      - Stop using feature flags entirely and return to big-bang releases
+      - Turn all the flags on at once, so that their interactions become predictable from then on
+    why: |
+      Flags are temporary debt. Ownership, expiry and cleanup after full rollout keep the number of code paths manageable. Abandoning flags loses safe releases, and flipping them all at once is a big-bang change.
+  - c: safe-deploys-migrations
+    d: 3
+    f: failure-scenario
+    q: |
+      A backfill job updates 50 million rows as fast as possible after a migration. The primary stays healthy, but read replicas fall 40 minutes behind, and users see stale data everywhere. What should the backfill have done?
+    a: Throttle: small batches with pauses, pausing whenever replica lag passes a threshold
+    x:
+      - Run as one single transaction, which replicates as one event
+      - Run on a read replica instead of the primary
+      - Disable replication during the backfill and then re-enable it once the backfill is done
+    why: |
+      Replicas replay the primary's write stream, often more slowly, so unthrottled bulk writes create lag. Lag-aware throttling keeps replicas usable. One huge transaction is worse, and replicas cannot accept writes.
+    also: [relational-scaling]
+
+  # ── backups-dr ──
+  - c: backups-dr
+    d: 1
+    f: concept-check
+    q: |
+      Why is a database replica **not** a backup?
+    a: Mistakes like a bad DELETE or corruption replicate to it almost at once
+    x:
+      - Replicas store data in a different format that cannot be restored to a primary
+      - Replicas are always in the same rack as the primary
+      - Replicas are deleted every night
+    why: |
+      A replica mirrors the current state, including errors. A backup is a separate point-in-time copy that lets you go back to before the mistake.
+  - c: backups-dr
+    d: 1
+    f: concept-check
+    q: |
+      What does **point-in-time recovery (PITR)** allow?
+    a: Restoring to any chosen moment from a base backup plus WAL
+    x:
+      - Restoring only to the moment the last full backup was taken, usually the previous night
+      - Recovering deleted rows without any backup
+      - Pausing the database at a chosen time
+    why: |
+      Replaying the archived log on top of a base backup up to a chosen timestamp recovers data right up to the moment before the error.
+  - c: backups-dr
+    d: 1
+    f: concept-check
+    q: |
+      What is the **3-2-1** backup rule?
+    a: 3 copies, on 2 different media or systems, with 1 off-site
+    x:
+      - Back up 3 times a day, keep backups for 2 weeks, and test them once a year
+      - 3 replicas in 2 zones within 1 region
+      - 3 engineers must approve every restore, 2 must watch, and 1 must sign the report
+    why: |
+      Multiple independent copies on different systems and locations survive failures that hit one medium or one site. Modern practice adds an immutable or offline copy and regularly tested restores.
+  - c: backups-dr
+    d: 1
+    f: concept-check
+    q: |
+      Why must restores be tested regularly?
+    a: Untested backups may be corrupt, incomplete or too slow to restore within the RTO
+    x:
+      - Restoring frees up storage space
+      - Backup files expire unless they are opened regularly
+      - Testing restores improves the primary database's performance and keeps its statistics fresh
+    why: |
+      A backup's value is only proven by a successful restore. Tests also measure the actual recovery time, which is often much longer than assumed.
+  - c: backups-dr
+    d: 2
+    f: failure-scenario
+    q: |
+      Ransomware gains admin credentials to a company's cloud account and deletes both the production databases and the backup bucket in the same account. What design would have prevented losing the backups?
+    a: Immutable backups in a separate account with other credentials
+    x:
+      - More frequent backups in the same bucket
+      - A larger backup bucket in the same account
+      - Synchronous replication to a second database in the same account
+    why: |
+      Backups must survive a compromise of the primary environment: a separate failure and security domain plus immutability that even admins cannot override early. More copies under the same credentials fall together.
+  - c: backups-dr
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A business can tolerate losing at most 5 minutes of data and being down for at most 1 hour in a regional disaster. Which setup fits most economically?
+    a: Continuous log shipping off-region plus a warm standby
+    x:
+      - Nightly backups stored in the same region as the primary database
+      - Full multi-region active-active with conflict resolution
+      - No DR plan; cloud regions do not fail
+    why: |
+      An RPO of 5 minutes needs near-continuous replication or log archiving off-region, and an RTO of 1 hour needs infrastructure that can take over fast. Nightly backups miss the RPO, and active-active exceeds both requirements at far higher cost.
+    also: [non-functional-requirements]
+  - c: backups-dr
+    d: 2
+    f: estimation
+    q: |
+      A 6 TB database is restored from object storage at an effective 200 MB/s (download plus apply). Roughly how long does the restore take, before any log replay?
+    a: About 8.3 hours
+    x: ["About 30 minutes", "About 3 days", "About 50 minutes"]
+    why: |
+      6,000,000 MB ÷ 200 MB/s = 30,000 s ≈ 8.3 hours. If the RTO is 1 hour, a restore from backup alone cannot meet it, and a standby is needed.
+  - c: backups-dr
+    d: 2
+    f: failure-scenario
+    q: |
+      A team discovers during an incident that their nightly backup job has been failing silently for 4 months. What monitoring would have caught it?
+    a: Alerts on the latest backup's age and size, plus restore tests
+    x:
+      - CPU monitoring on the database server
+      - Uptime monitoring of the website's homepage
+      - A weekly email reminder telling engineers to check whether the backups ran
+    why: |
+      Monitor the outcome, not just the job: alert if the newest good backup is older than expected or abnormally small, and verify restorability automatically. Reminders depend on people remembering to look.
+  - c: backups-dr
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A user exercises their right to erasure. Their data lives in the database, caches, a search index, analytics tables and 35 days of encrypted backups. Which approach is commonly accepted for the backups?
+    a: Let backups age out in a set window, or delete a per-user key
+    x:
+      - Restore every backup, delete the user's rows, and re-create each backup
+      - Ignore backups entirely, since they are not covered by privacy rules
+      - Delete all backups immediately
+    why: |
+      Rewriting every backup is impractical. A bounded, documented retention window (with the data excluded on restore), or per-user encryption keys that can be destroyed, are the standard approaches. Deleting all backups destroys your recovery ability.
+  - c: backups-dr
+    d: 3
+    f: design-step
+    q: |
+      At 14:07 an engineer runs `UPDATE accounts SET plan = 'free'` without a WHERE clause on production. PITR is configured. What is the safest recovery approach?
+    a: PITR-restore a side copy to 14:06:59 and copy the values back
+    x:
+      - Restore the whole production database in place to last night's backup
+      - Fail over to the synchronous replica, which still has the correct data
+      - Run another UPDATE setting every account's plan to "pro"
+    why: |
+      Restoring a side copy to just before the mistake recovers exact values without discarding legitimate writes made since 14:07. Last night's backup loses a day of data, the replica already has the bad update, and guessing values is wrong.
+  - c: backups-dr
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A company wants the cheapest DR strategy that still has core databases continuously replicated to a second region, with app servers off until a disaster, then scaled up. Which strategy is this?
+    a: Pilot light
+    x: [Warm standby, Multi-site active-active, Backup and restore only]
+    why: |
+      Pilot light keeps the critical core (data replication) running and starts the rest during a disaster. Warm standby runs a scaled-down full stack, active-active serves traffic everywhere, and backup-and-restore replicates nothing continuously.
+  - c: backups-dr
+    d: 3
+    f: failure-scenario
+    q: |
+      During the first real regional failover, the DR region has data and servers, but the failover still takes 9 hours. DNS TTLs were 24 hours, credentials for the DR region had expired, and capacity limits blocked scale-up. What was missing?
+    a: Regular failover drills (game days) that run the whole procedure end to end
+    x:
+      - More data replication to the DR region
+      - A second DR region configured exactly the same way as the first, as a further fallback
+      - Faster database hardware in the DR region
+    why: |
+      DR plans fail on the surrounding pieces (DNS, secrets, quotas, runbooks), which only show up when you rehearse. Replicating more data or adding another untested region does not fix those steps.
+
+  # ── rate-limiting ──
+  - c: rate-limiting
+    d: 1
+    f: concept-check
+    q: |
+      How does a **token bucket** rate limiter work?
+    a: Tokens refill at a steady rate up to a cap; each request uses one, and empty means rejected
+    x:
+      - Requests are counted per calendar minute and reset to zero at the start of each minute
+      - Every request is queued and processed at a fixed rate, whatever the burst
+      - Each client gets a fixed number of requests per day
+    why: |
+      The refill rate sets the average, and the bucket size allows bursts. Counting per calendar minute is a fixed window, and processing a queue at a fixed rate is a leaky bucket.
+  - c: rate-limiting
+    d: 1
+    f: concept-check
+    q: |
+      What weakness does a **fixed window** counter have?
+    a: Bursts at window edges can let through about twice the limit
+    x:
+      - It needs to store every request's timestamp
+      - It cannot be implemented in Redis, because Redis has no atomic counters
+      - It never resets
+    why: |
+      100 requests at 12:00:59 and 100 at 12:01:00 both pass with a 100-per-minute limit, which is 200 in two seconds. Sliding windows or token buckets smooth this.
+  - c: rate-limiting
+    d: 1
+    f: concept-check
+    q: |
+      What should an API return when a client exceeds its rate limit?
+    a: 429 Too Many Requests, with a Retry-After header
+    x:
+      - 200 OK with an empty body
+      - 500 Internal Server Error, so that the client treats the problem as temporary
+      - No response; drop the connection silently
+    why: |
+      429 plus Retry-After tells clients exactly what happened and when to try again, so well-behaved clients back off. Silent drops and 500s trigger blind retries.
+  - c: rate-limiting
+    d: 1
+    f: tradeoff-choice
+    q: |
+      Why is limiting **only by IP address** often a poor choice for logged-in API traffic?
+    a: Many users can share one IP (NAT, carriers), while attackers rotate IPs
+    x:
+      - IP addresses cannot be read by servers
+      - IP-based limits are illegal in most countries, because addresses count as personal data
+      - Every user has a unique, permanent IP
+    why: |
+      Shared IPs mean innocent users throttle each other, and botnets spread across thousands of IPs. Limit authenticated traffic by API key or user, and keep IP limits as a coarse edge layer.
+  - c: rate-limiting
+    d: 2
+    f: failure-scenario
+    q: |
+      Ten gateway instances each enforce "100 requests/minute per API key" with local in-memory counters. A customer gets about 1,000 requests/minute through. Why, and what fixes it?
+    a: Each instance counts alone; use a shared store or split the limit
+    x:
+      - The customer has 10 API keys
+      - The load balancer is caching responses
+      - Local counters reset too often, so the limit is effectively raised every few seconds
+    why: |
+      Independent local counters allow the full limit per instance. A shared atomic store gives a global limit, and per-instance limits of about 100/10 approximate it without a network hop.
+  - c: rate-limiting
+    d: 2
+    f: estimation
+    q: |
+      A token bucket has a capacity of 20 tokens and refills at 2 tokens per second. A client has been idle for a minute, then sends 50 requests instantly. About how many succeed immediately?
+    a: "20"
+    x: ["50", "2", "120"]
+    why: |
+      The bucket holds at most 20 tokens after the idle minute (the refill stops at the cap), so 20 requests pass at once and the rest are rejected, or wait for refills at 2 per second. 120 would ignore the cap.
+  - c: rate-limiting
+    d: 2
+    f: failure-scenario
+    q: |
+      A Redis-based limiter does `GET count`, checks `count < limit` in the app, then `SET count = count + 1`. Under bursts, clients exceed their limit. Why?
+    a: The read-check-write is not atomic; use INCR or a Lua script
+    x:
+      - Redis cannot store integers, so the count is compared as text and gives wrong answers
+      - The TTL on the key is too long
+      - The limit is checked after the request is processed
+    why: |
+      Concurrent requests read the same value before any of them writes, so they all pass. Atomic INCR (then compare), or a Lua script doing check-and-update atomically, fixes the race.
+    also: [transactions-isolation]
+  - c: rate-limiting
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A login endpoint suffers credential stuffing from thousands of IPs, each trying a few passwords against many accounts. Which defence fits best?
+    a: Per-account and per-IP limits with delays and CAPTCHAs
+    x:
+      - A single global limit of 1,000 logins per second for the whole site
+      - Per-IP limits only, set to 100 attempts per minute
+      - Disable logins during peak hours
+    why: |
+      Distributed attacks evade per-IP limits, so limiting attempts per targeted account, plus friction and breached-password checks, catches them. A global limit locks out real users during an attack.
+  - c: rate-limiting
+    d: 2
+    f: tradeoff-choice
+    q: |
+      In a multi-tenant SaaS, one customer's nightly bulk import saturates the shared job workers, and other tenants' jobs wait for hours. Which change addresses this noisy-neighbour problem?
+    a: Per-tenant quotas and fair scheduling across tenants (e.g. per-tenant queues, round robin)
+    x:
+      - Run more workers only at night
+      - Process jobs strictly first-in-first-out across all tenants, so everyone is treated equally
+      - Ask the customer to import less data
+    why: |
+      Fairness needs isolation: per-tenant limits and scheduling that interleaves tenants, so one tenant's volume cannot monopolise shared capacity. Global FIFO is exactly what lets a bulk import block everyone else.
+  - c: rate-limiting
+    d: 3
+    f: tradeoff-choice
+    q: |
+      The shared Redis used for rate limiting becomes unreachable. The API itself is healthy. What should the gateway do?
+    a: Fall back to bounded local limits and alert
+    x:
+      - Reject every request with 429 until Redis returns
+      - Remove all limits entirely, without alerting anyone
+      - Block all traffic from new IP addresses only
+    why: |
+      Failing closed turns a limiter outage into a full API outage, and removing limits entirely invites abuse. A bounded local fallback keeps service up with rough protection while the shared store recovers.
+    also: [overload-control]
+  - c: rate-limiting
+    d: 3
+    f: failure-scenario
+    q: |
+      A multi-tenant app stores all tenants in shared tables with a `tenant_id` column. A developer forgets the `tenant_id` filter in one new report query, and customers see each other's data. What design prevents this class of bug?
+    a: Enforce tenant scoping centrally, such as row-level security
+    x:
+      - Code reviews that remind developers to add the filter by hand to every new query they write
+      - Give every tenant a separate login page
+      - Encrypt the tenant_id column
+    why: |
+      Relying on every query remembering a filter guarantees an eventual leak. Row-level security policies, or a data-access layer that injects the tenant automatically, make the safe path the default. Reviews help but are not a guarantee.
+    also: [relational-modeling]
+  - c: rate-limiting
+    d: 3
+    f: estimation
+    q: |
+      A sliding window counter uses: estimate = current_window_count + previous_window_count × (1 − elapsed fraction of the current window). The limit is 100 per minute. 15 seconds into the current minute, current = 30 and previous = 80. What is the estimate, and is the request allowed?
+    a: 90, so it is allowed
+    x: ["110, so it is rejected", "50, so it is allowed", "30, so it is allowed"]
+    why: |
+      15 s is 0.25 of the window, so the previous window is weighted by 0.75: 30 + 80 × 0.75 = 90, which is under 100, so the request is allowed. 110 is the unweighted sum of both windows.

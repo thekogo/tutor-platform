@@ -1,0 +1,33 @@
+type: calculator
+title: "ลองปรับ: แรงจูงใจพังที่ตัวไหน"
+description: >-
+  ทฤษฎีความคาดหวัง แรงจูงใจ = Expectancy × Instrumentality × Valence ปรับทีละตัวแล้วดูผลคูณ เทียบกับคะแนนเดิมของวิศวกรในตัวอย่างที่ 0.504
+config:
+  inputs:
+    - {id: e, kind: range, label: "Expectancy (พยายามแล้วทำได้)", min: 0, max: 1, step: 0.1, default: 0.9}
+    - {id: i, kind: range, label: "Instrumentality (ทำได้แล้วได้รางวัล)", min: 0, max: 1, step: 0.1, default: 0.2}
+    - {id: v, kind: range, label: "Valence (อยากได้รางวัลนั้น)", min: 0, max: 1, step: 0.1, default: 0.7}
+  values:
+    - {id: m, label: แรงจูงใจ, formula: e * i * v, digits: 3}
+    - {id: share, label: เทียบกับเดิม, formula: m / 0.504 * 100, unit: "%"}
+    - {id: low, formula: "min(e, i, v)"}
+  chart:
+    kind: bar
+    label: คะแนนความเชื่อแต่ละตัว (0 ถึง 1)
+    digits: 1
+    min: 0
+    max: 1
+    highlight: ตัวที่ต่ำสุด
+    bars:
+      - {label: Expectancy, to: e, highlight: e == low}
+      - {label: Instrumentality, to: i, highlight: i == low}
+      - {label: Valence, to: v, highlight: v == low}
+  messages:
+    - {when: m == 0, tone: error, text: "ตัวใดตัวหนึ่งเป็นศูนย์ แรงจูงใจเป็นศูนย์ทันที ไม่ว่าอีกสองตัวจะสูงแค่ไหน"}
+    - {when: e == i and i == v, tone: info, text: "ทั้งสามตัวเท่ากัน แรงจูงใจ {{m}} ต้องเพิ่มทุกตัวไปด้วยกัน"}
+    - {when: i == low, tone: info, text: "ตัวที่ฉุดคือ Instrumentality แก้ด้วยการทำให้กติกาผลงานกับรางวัลเชื่อถือได้ การอบรมไม่ช่วยตรงนี้"}
+    - {when: e == low, tone: info, text: "ตัวที่ฉุดคือ Expectancy แก้ด้วยการอบรม เครื่องมือ หรือเป้าที่ทำได้จริง เพิ่มโบนัสอย่างเดียวไม่ช่วย"}
+    - {tone: info, text: "ตัวที่ฉุดคือ Valence รางวัลไม่ตรงกับสิ่งที่คนนี้อยากได้ ถามก่อนแล้วเปลี่ยนรางวัล"}
+cases:
+  - {values: {m: 0.126, share: 25}, tone: info}
+  - {with: {i: 0.8}, values: {m: 0.504, share: 100}}

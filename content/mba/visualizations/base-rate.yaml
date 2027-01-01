@@ -1,0 +1,30 @@
+type: calculator
+title: "ลองปรับ: เครื่องเตือนแล้ว เสียจริงกี่เปอร์เซ็นต์"
+description: >-
+  ชิ้นส่วน 10,000 ชิ้นผ่านเครื่องตรวจ ปรับสัดส่วนของเสียจริง ความไว และอัตราเตือนผิด
+  แล้วดูว่าในชิ้นที่ถูกเตือนมีของเสียจริงกี่เปอร์เซ็นต์
+config:
+  inputs:
+    - {id: base, kind: range, label: ของเสียจริงในทั้งหมด (base rate), min: 1, max: 50, step: 1, default: 2, unit: "%"}
+    - {id: sens, kind: range, label: "จับของเสียได้ (sensitivity)", min: 50, max: 100, step: 1, default: 95, unit: "%"}
+    - {id: fpr, kind: range, label: "เตือนผิดในของดี (false positive)", min: 0, max: 30, step: 1, default: 10, unit: "%"}
+  values:
+    - {id: bad, formula: 100 * base}
+    - {id: tp, label: เตือนถูก, formula: bad * sens / 100, unit: " ชิ้น"}
+    - {id: fp, label: เตือนผิด, formula: (10000 - bad) * fpr / 100, unit: " ชิ้น"}
+    - {id: ppv, label: เสียจริงเมื่อถูกเตือน, formula: tp / (tp + fp) * 100, digits: 1, unit: "%"}
+  chart:
+    kind: bar
+    label: ชิ้นที่ถูกเตือน จาก 10,000 ชิ้น
+    unit: " ชิ้น"
+    highlight: เตือนผิด
+    bars:
+      - {label: ของเสีย ถูกเตือน, to: tp}
+      - {label: ของดี ถูกเตือน, to: fp, highlight: 1}
+  messages:
+    - {when: ppv < 50, tone: error, text: "ชิ้นที่ถูกเตือนเสียจริงแค่ {{ppv}} ทั้งที่เครื่องจับของเสียได้ {{sens}} เพราะของดีมีมากจนเตือนผิดท่วมเตือนถูก"}
+    - {when: ppv < 80, tone: info, text: "เสียจริง {{ppv}} ของที่เตือน ลองลดอัตราเตือนผิดเทียบกับเพิ่มความไว แล้วดูว่าอย่างไหนช่วยมากกว่า"}
+    - {tone: ok, text: "เมื่อของเสียพบบ่อยหรือเตือนผิดน้อย คำเตือนเชื่อได้ถึง {{ppv}}"}
+cases:
+  - {values: {tp: 190, fp: 980, ppv: 16.2}, tone: error}
+  - {with: {fpr: 0}, values: {fp: 0, ppv: 100}, tone: ok}

@@ -1,0 +1,27 @@
+type: calculator
+title: "ลองปรับ: เงินงวดไปเป็นดอกเบี้ยเท่าไร"
+description: >-
+  เงินกู้ 1,000,000 บาทผ่อนเท่ากันทุกสิ้นปี ปรับอัตราดอกเบี้ยและจำนวนปี แล้วดูเงินงวด ดอกเบี้ยรวม และส่วนที่เป็นดอกเบี้ยกับเงินต้นในแต่ละปี
+config:
+  inputs:
+    - {id: rate, kind: range, label: ดอกเบี้ยต่อปี, min: 1, max: 15, step: 0.5, default: 6, unit: "%"}
+    - {id: n, kind: range, label: จำนวนปี, min: 3, max: 30, step: 1, default: 5, unit: " ปี"}
+  values:
+    - {id: r, formula: rate / 100}
+    - {id: pay, label: เงินงวดต่อปี, formula: 1000000 * r / (1 - (1 + r)^-n), unit: " บาท"}
+    - {id: interest, label: ดอกเบี้ยรวม, formula: pay * n - 1000000, unit: " บาท"}
+    - {id: share, label: ดอกเบี้ยในงวดแรก, formula: 1000000 * r / pay * 100, digits: 1, unit: "%"}
+  chart:
+    kind: line
+    x: {label: งวดปีที่, min: 1, max: n, whole: true}
+    y: {label: แบ่งเงินงวด, unit: " บาท", min: 0}
+    series:
+      - {label: ตัดเงินต้น, formula: pay * (1 + r)^(x - 1 - n)}
+      - {label: ดอกเบี้ย, formula: pay * (1 - (1 + r)^(x - 1 - n))}
+  messages:
+    - {when: interest > 1000000, tone: error, text: "ดอกเบี้ยรวม {{interest}} มากกว่าเงินต้นที่กู้ งวดแรกเป็นดอกเบี้ยถึง {{share}}"}
+    - {when: share > 50, tone: info, text: "งวดแรกเป็นดอกเบี้ย {{share}} เงินต้นแทบไม่ลด ช่วงต้นจึงเป็นช่วงที่โปะแล้วคุ้มที่สุด"}
+    - {tone: info, text: "ดอกเบี้ยคิดจากยอดคงเหลือ จึงลดลงทุกปี ส่วนที่ตัดเงินต้นจึงเพิ่มขึ้นแม้เงินงวดเท่าเดิม"}
+cases:
+  - {values: {pay: 237396, interest: 186982, share: 25.3}, tone: info}
+  - {with: {n: 30, rate: 8}, values: {pay: 88827, interest: 1664823}, tone: error}

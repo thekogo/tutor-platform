@@ -1,0 +1,35 @@
+type: calculator
+title: "ลองปรับ BATNA: พื้นที่ตกลงกันได้อยู่ตรงไหน"
+description: >-
+  ร้านดอยดีต่อรองซื้อเครื่องคั่ว ปรับข้อเสนอจากผู้ขายรายอื่น (BATNA ของร้าน) จุดจองของผู้ขาย และราคาที่ตกลง แล้วดู ZOPA และส่วนเกินของแต่ละฝ่าย
+  ค่าติดตั้ง 20,000 บาทร้านจ่ายเอง
+config:
+  inputs:
+    - {id: alt, kind: range, label: รายอื่นเสนอ รวมติดตั้ง, min: 400000, max: 600000, step: 10000, default: 520000, unit: " บาท"}
+    - {id: seller, kind: range, label: จุดจองของผู้ขาย, min: 380000, max: 540000, step: 10000, default: 430000, unit: " บาท"}
+    - {id: deal, kind: range, label: ราคาที่ตกลง, min: 380000, max: 580000, step: 10000, default: 460000, unit: " บาท"}
+  values:
+    - {id: buyer, label: จุดจองของร้าน, formula: alt - 20000, unit: " บาท"}
+    - {id: zopa, label: ความกว้าง ZOPA, formula: "if(buyer >= seller, buyer - seller, 0 / 0)", unit: " บาท", none: ไม่มี ZOPA}
+    - {id: sb, label: ร้านได้, formula: buyer - deal, unit: " บาท"}
+    - {id: ss, label: ผู้ขายได้, formula: deal - seller, unit: " บาท"}
+  chart:
+    kind: bar
+    label: ราคาอยู่ตรงไหนระหว่างจุดจองสองฝ่าย
+    unit: " บาท"
+    min: 380000
+    max: 600000
+    highlight: ร้านได้
+    references: [{at: deal, label: ราคาที่ตกลง}]
+    bars:
+      - {label: ZOPA ทั้งช่วง, from: seller, to: "max(buyer, seller)"}
+      - {label: ผู้ขายได้, from: seller, to: deal}
+      - {label: ร้านได้, from: deal, to: buyer, highlight: 1}
+  messages:
+    - {when: buyer < seller, tone: error, text: "ไม่มีราคาที่ทั้งคู่รับได้ เดินออกไปใช้ BATNA ดีกว่า เว้นแต่จะเพิ่มเรื่องอื่นเข้ามาแลก"}
+    - {when: sb < 0, tone: error, text: "แพงกว่าจุดจองของร้าน ไปซื้อรายอื่นดีกว่า"}
+    - {when: ss < 0, tone: error, text: "ต่ำกว่าจุดจองของผู้ขาย ผู้ขายจะไม่ยอม"}
+    - {tone: ok, text: "ตกลงได้ ร้านได้ส่วนเกิน {{sb}} ผู้ขายได้ {{ss}} รวมเท่ากับ ZOPA เสมอ หา BATNA ที่ดีขึ้นจะเลื่อนจุดจองของร้าน"}
+cases:
+  - {values: {buyer: 500000, zopa: 70000, sb: 40000, ss: 30000}, tone: ok}
+  - {with: {alt: 420000}, values: {buyer: 400000, zopa: none}, tone: error}

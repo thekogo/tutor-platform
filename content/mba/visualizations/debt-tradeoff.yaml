@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองเพิ่มหนี้: มูลค่าเพิ่มถึงจุดไหน"
+description: >-
+  มูลค่าบริษัทที่ไม่มีหนี้ 2,000 ล้านบาทเมื่อเพิ่มหนี้ ปรับภาษีและความรุนแรงของต้นทุน distress
+  ต้นทุน distress สมมติให้โตตามกำลังสองของหนี้ โดยหนี้ 500 ล้านบาทมีต้นทุน 40 ล้านบาทเหมือนในตัวอย่าง
+config:
+  inputs:
+    - {id: d, kind: range, label: หนี้, min: 0, max: 1500, step: 50, default: 500, unit: " ล้านบาท"}
+    - {id: tax, kind: range, label: ภาษี, min: 0, max: 30, step: 5, default: 20, unit: "%"}
+    - {id: sev, kind: range, label: ต้นทุน distress ที่หนี้ 500, min: 10, max: 100, step: 10, default: 40, unit: " ล้านบาท"}
+  values:
+    - {id: shield, label: มูลค่า tax shield, formula: tax / 100 * d, unit: " ล้านบาท"}
+    - {id: distress, label: ต้นทุน distress, formula: sev * (d / 500)^2, unit: " ล้านบาท"}
+    - {id: v, label: มูลค่าบริษัท, formula: 2000 + shield - distress, unit: " ล้านบาท"}
+    - {id: best, label: หนี้ที่มูลค่าสูงสุด, formula: "min(tax / 100 * 250000 / (2 * sev), 1500)", unit: " ล้านบาท"}
+  chart:
+    kind: line
+    x: {label: หนี้, unit: " ล้านบาท", min: 0, max: 1500}
+    y: {label: มูลค่าบริษัท, unit: " ล้านบาท", min: 1800, max: 2400}
+    series:
+      - {label: มูลค่าจริง, formula: 2000 + tax / 100 * x - sev * (x / 500)^2}
+      - {label: MM มีภาษี ไม่มี distress, formula: 2000 + tax / 100 * x}
+    marks: [{x: d, y: v, label: ตอนนี้}, {x: best, label: มูลค่าสูงสุดที่}]
+    references: [{at: 2000, label: ไม่มีหนี้}]
+  messages:
+    - {when: tax == 0, tone: info, text: "ไม่มีภาษีก็ไม่มี tax shield เหลือแต่ต้นทุน distress ในโลก MM ที่ไม่มีทั้งสองอย่าง มูลค่าจะเท่าเดิมไม่ว่ามีหนี้เท่าไร"}
+    - {when: d < best, tone: info, text: "หนี้เพิ่มอีกบาทยังได้ tax shield มากกว่าต้นทุน distress ที่เพิ่ม"}
+    - {when: v < 2000, tone: error, text: "หนี้มากจนต้นทุน distress กินหมด มูลค่าต่ำกว่าไม่มีหนี้เลย"}
+    - {tone: info, text: "เลยจุดที่ดีที่สุด {{best}} แล้ว หนี้ที่เพิ่มทำให้มูลค่าลดลง"}
+cases:
+  - {values: {shield: 100, distress: 40, v: 2060, best: 625}, tone: info}
+  - {with: {d: 1500}, values: {shield: 300, distress: 360, v: 1940}, tone: error}

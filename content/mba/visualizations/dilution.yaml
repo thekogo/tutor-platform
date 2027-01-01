@@ -1,0 +1,36 @@
+type: calculator
+title: "ลองปรับ: ระดมทุนแล้วผู้ก่อตั้งเหลือเท่าไร"
+description: >-
+  สัดส่วนถือหุ้นหลังรอบ seed และ Series A ปรับเงินลงทุน pre-money ของ seed ขนาด Series A และ option pool ที่รวมใน pre-money
+config:
+  inputs:
+    - {id: si, kind: range, label: เงิน seed, min: 2, max: 12, step: 1, default: 6, unit: " ล้านบาท"}
+    - {id: sp, kind: range, label: pre-money ของ seed, min: 12, max: 60, step: 4, default: 24, unit: " ล้านบาท"}
+    - {id: ai, kind: range, label: เงิน Series A (post-money 100), min: 10, max: 40, step: 5, default: 25, unit: " ล้านบาท"}
+    - {id: pool, kind: range, label: option pool ใหม่, min: 0, max: 20, step: 5, default: 10, unit: "%"}
+  values:
+    - {id: f1, label: ผู้ก่อตั้งหลัง seed, formula: sp / (sp + si) * 100, digits: 1, unit: "%"}
+    - {id: keep, formula: (100 - ai - pool) / 100}
+    - {id: f2, label: ผู้ก่อตั้งหลัง Series A, formula: f1 * keep, digits: 1, unit: "%"}
+    - {id: worth, label: มูลค่าหุ้นผู้ก่อตั้ง, formula: f2, digits: 1, unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: สัดส่วนหลัง Series A
+    unit: "%"
+    digits: 1
+    min: 0
+    max: 100
+    highlight: ผู้ก่อตั้ง
+    bars:
+      - {label: ผู้ก่อตั้ง, to: f2, highlight: 1}
+      - {label: ผู้ลงทุน seed, to: (100 - f1) * keep}
+      - {label: ผู้ลงทุน Series A, to: ai}
+      - {label: option pool, to: pool}
+    references: [{at: 50, label: กึ่งหนึ่ง}]
+  messages:
+    - {when: f2 < 50, tone: error, text: "ผู้ก่อตั้งเหลือ {{f2}} ไม่ถึงครึ่ง ต้องดูสิทธิออกเสียงและที่นั่งกรรมการด้วย ไม่ใช่แค่มูลค่า"}
+    - {when: pool > 0, tone: info, text: "pool {{pool}} ที่รวมใน pre-money กินส่วนของผู้ถือหุ้นเดิมทั้งหมด ผู้ลงทุนใหม่ไม่โดน ลองตั้งเป็น 0 แล้วเทียบ"}
+    - {tone: ok, text: "สัดส่วนลดเหลือ {{f2}} แต่มีมูลค่า {{worth}} ที่ราคารอบนี้ สิ่งที่ต้องดูคือมูลค่าที่ถือ ไม่ใช่เปอร์เซ็นต์อย่างเดียว"}
+cases:
+  - {values: {f1: 80, f2: 52}, tone: info}
+  - {with: {pool: 0}, values: {f2: 60}, tone: ok}

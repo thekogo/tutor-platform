@@ -1,0 +1,591 @@
+lessons:
+  - concept: storage-engine-tradeoffs
+    body_md: |
+      # Storage engine tradeoffs: B-tree vs. log-structured, WAL and recovery
+
+      A storage engine is the part of a database that lays bytes out on disk and gets them back. Two families dominate: **update-in-place B-trees** and **append-only log-structured** engines. Understanding them explains why some databases are write monsters and others shine at reads.
+
+      ## Key ideas
+
+      **Design constraints.** Disks (and SSDs) are much faster at sequential I/O than random I/O, and work in pages or blocks (4-16 KB). Memory is fast but volatile. A crash can happen between any two writes. Every engine is a set of answers to these facts.
+
+      **B-tree engines** (PostgreSQL, MySQL InnoDB, SQLite): data lives in fixed-size pages organised as a balanced tree. An update finds the page and modifies it **in place**.
+      - Reads: one root-to-leaf path. Predictable and fast. Range scans walk leaves in order.
+      - Writes: random page writes, and a small change rewrites a whole page. Page splits on inserts.
+
+      **Log-structured engines** (Bitcask, LSM trees in RocksDB, Cassandra, LevelDB): never modify in place. Every write is **appended**, and old versions are cleaned up later by compaction.
+      - Writes: sequential appends, very high throughput.
+      - Reads: may need to check several files for the newest version, so they rely on indexes and Bloom filters.
+
+      **Amplification** is the main way to compare engines:
+      - *Write amplification*: bytes written to disk ÷ bytes written by the application. B-trees rewrite whole pages (and the WAL); LSM trees rewrite data during each compaction.
+      - *Read amplification*: disk reads per logical read. Low for B-trees, higher for LSM trees without good filters.
+      - *Space amplification*: disk space ÷ live data size. LSM trees hold obsolete versions until compaction; B-trees waste space in half-full pages.
+
+      **Write-ahead log (WAL).** Before a change is applied to data pages, it is appended to a sequential log and **fsynced**. If the process crashes, recovery **replays** the log from the last checkpoint to redo committed changes (and undo uncommitted ones, depending on the design). This makes commits durable with one sequential write, while the expensive random page writes happen later in the background.
+      - *Checkpoints* flush dirty pages and mark a log position, so recovery only replays from there and old log segments can be deleted.
+      - *Group commit* fsyncs many transactions' log records together, which multiplies throughput on slow fsyncs.
+      - The WAL doubles as the **replication stream** (PostgreSQL streaming replication ships WAL to replicas).
+
+      ## Example
+
+      A transaction updates one row on an 8 KB page in PostgreSQL:
+      1. Append a WAL record (~100 bytes) and fsync at commit. The commit is now durable.
+      2. Modify the page in the shared buffer cache (now "dirty").
+      3. Later, a background writer or checkpoint writes the 8 KB page to the data file.
+      4. If the server crashes after step 1 and before step 3, recovery replays the WAL record and reapplies the change.
+
+      Write amplification here is 8 KB + 100 B for a 100-byte change, about 80×, which is why B-tree engines struggle with very high random-write rates.
+
+      ## Tradeoffs
+
+      | | B-tree | LSM / log-structured |
+      |---|---|---|
+      | Write throughput | moderate | very high |
+      | Read latency | low, predictable | higher, variable |
+      | Range scans | excellent | good (merge across files) |
+      | Space | some fragmentation | obsolete data until compaction |
+      | Background work | vacuum, page splits | compaction (I/O spikes) |
+
+      Pick B-trees for read-heavy OLTP with transactions. Pick LSM engines for write-heavy workloads (time series, messaging, event logs, ingestion).
+
+      ## Common mistakes
+
+      - Disabling fsync for speed, and then losing committed data on power loss.
+      - Assuming "append-only" means no write amplification (compaction rewrites data many times).
+      - Forgetting that recovery time depends on how much WAL has accumulated since the last checkpoint.
+
+      ## In an interview
+
+      When picking a database for a write-heavy service: "an LSM-based store, because appends are sequential; B-trees rewrite pages randomly." When asked about durability: "commit = WAL fsync; pages are flushed later; recovery replays the WAL." One-liner: *B-trees update in place for fast reads, LSMs append for fast writes, and the WAL makes either one crash-safe.*
+
+  - concept: lsm-tree
+    body_md: |
+      # Log-structured storage: Bitcask and LSM trees
+
+      Log-structured engines turn random writes into sequential appends. Bitcask is the simplest version. LSM trees are the general one behind RocksDB, LevelDB, Cassandra, ScyllaDB and HBase.
+
+      ## Key ideas
+
+      **Bitcask** (Riak's original engine):
+      - All writes are appended to an active log file. An **in-memory hash map** stores, for every key, the file and offset of its latest value.
+      - A read is one hash lookup and one disk seek.
+      - Deletes append a *tombstone*. Old files are periodically *merged* to drop overwritten values and tombstones.
+      - Limitation: **every key must fit in RAM**, and there are no range queries (the hash map is unordered). Great for many updates to a moderate number of keys.
+
+      **LSM tree** (log-structured merge tree):
+      1. A write goes to the **WAL** (for durability) and to the **memtable**, an in-memory sorted structure (skip list or balanced tree).
+      2. When the memtable reaches a size limit (for example 64 MB), it is frozen and flushed to disk as an immutable **SSTable** (sorted string table): key-sorted data blocks, a sparse index, and a Bloom filter. The WAL segment can then be dropped.
+      3. A read checks the memtable, then SSTables from **newest to oldest**, stopping at the first hit. For each SSTable, the **Bloom filter** skips files that do not contain the key, and the **sparse index** (every Nth key with its offset) finds the right block to read.
+      4. **Compaction** merges SSTables in the background (a merge sort of sorted files), keeping only the newest version of each key and dropping tombstones once safe.
+
+      **Compaction strategies.**
+      - *Size-tiered* (Cassandra's default): merge several similarly sized SSTables into a bigger one. Lower write amplification, good for write-heavy workloads. But a key can be in many files (read amplification), and big merges temporarily need extra disk space.
+      - *Leveled* (LevelDB, RocksDB default): levels L0, L1, L2... each about 10× larger, with non-overlapping key ranges within a level. A key is in at most one file per level, so reads are cheap and space amplification is low (~10%). The cost is higher write amplification (data is rewritten at each level, often 10-30×).
+
+      **Tombstones.** A delete is a write of a tombstone marker. Reads must skip deleted keys until compaction removes them. Workloads that delete heavily (queues stored in Cassandra) suffer from scans over masses of tombstones.
+
+      ## Example
+
+      Writing keys `k3=c, k1=a, k2=b` with a tiny memtable:
+      - The memtable sorts them: `k1=a, k2=b, k3=c`, and flushes to SSTable-1.
+      - Later `k2=B` and `delete k3` go into SSTable-2 as `k2=B, k3=⊥`.
+      - Reading `k2` checks SSTable-2 first and finds `B`. Reading `k3` finds the tombstone, so "not found".
+      - Compaction merges both files into `k1=a, k2=B` (k3 and its tombstone dropped once no older copy remains).
+
+      ## Tradeoffs
+
+      LSMs give excellent write throughput and good compression (immutable sorted files compress well). In exchange, reads touch several structures, compaction uses I/O and CPU in the background (latency spikes if it falls behind), and deletes linger as tombstones. Tuning is a balance between write, read and space amplification.
+
+      ## Common mistakes
+
+      - Expecting Bitcask to handle billions of keys on a small machine (the key directory must fit in RAM).
+      - Letting compaction fall behind, so L0 files pile up and reads slow down or writes get throttled.
+      - Using an LSM store as a queue with constant deletes (tombstone storms).
+      - Not giving Bloom filters enough memory, so point reads for missing keys hit disk.
+
+      ## In an interview
+
+      Explain the write path (WAL → memtable → SSTable) and the read path (memtable → newest SSTables, filtered by Bloom filters), then name the compaction trade-off. One-liner: *append to a WAL and memtable, flush sorted immutable files, read newest-first with Bloom filters, and compact in the background: size-tiered for writes, leveled for reads.*
+
+  - concept: object-storage-architecture
+    body_md: |
+      # Object storage architecture: metadata, placement, durability and checksums
+
+      Object stores (Amazon S3, Google Cloud Storage, Ceph, MinIO) hold huge numbers of immutable blobs (images, videos, backups, logs), addressed by bucket and key. Their design is a good lesson in separating metadata from data and in engineering for durability.
+
+      ## Key ideas
+
+      **Object storage vs. a database.** Objects are written whole and read whole (or by byte range). They are not updated in place. There are no queries beyond key lookup and prefix listing. That simplicity is what allows near-infinite scale and very low cost per GB. Databases are for structured, queryable, frequently updated records. A common pattern stores the blob in object storage and its metadata (owner, size, key) in a database.
+
+      **Separate metadata from data.**
+      - The *metadata service* maps `bucket/key` → object info: size, checksum, version, and **where the data lives** (which data nodes or which chunks). It is a partitioned, replicated, strongly consistent key-value store (often range-partitioned by key, so prefix listing is efficient).
+      - *Data nodes* store the raw bytes, often as large append-only files containing many small objects, plus a byte-range index (object id → file, offset, length). This avoids millions of tiny files on the filesystem.
+
+      **Placement.** A placement or partition map assigns object data to nodes and spreads replicas across failure domains: different disks, racks and availability zones. A cluster manager tracks node health and re-replicates data from failed disks.
+
+      **Durability techniques.**
+      - *Replication*: 3 full copies in 3 zones. Simple, fast reads and repairs, but 200% storage overhead.
+      - *Erasure coding*: split data into k data fragments plus m parity fragments, where any k of k + m reconstruct it. For example 8 + 4 tolerates any 4 losses at 50% overhead, much cheaper than 3× replication at similar or better durability. The costs are CPU for encoding and slower repairs and small reads (several nodes are involved). Common for large or cold objects.
+      - *End-to-end checksums*: the client sends a checksum (for example Content-MD5 or CRC32C); every layer verifies it on write, and stored checksums are verified on read. This catches corruption from bad NICs, memory bit flips or bugs, not just disk failures.
+      - *Background scrubbing*: periodically read all data and compare checksums, to find **silent corruption** before the other copies fail too.
+
+      **Uploads.** Large objects use *multipart upload*: parts uploaded in parallel and retried independently, then combined by a final "complete" call. The object becomes visible atomically when its metadata entry is committed.
+
+      **Consistency.** Modern S3 provides strong read-after-write consistency for PUTs and listings. Older systems were eventually consistent for overwrites and listings, which surprised many applications.
+
+      ## Example
+
+      Storing 10 PB of user video:
+      - 3× replication needs 30 PB raw.
+      - Erasure coding 10 + 4 needs 14 PB raw, saving 16 PB of disks. It tolerates any 4 fragment losses, and spreading the 14 fragments across zones survives a zone outage, depending on layout.
+      - Hot, small objects (thumbnails) may stay replicated for fast reads. Cold originals are erasure-coded.
+
+      ## Tradeoffs
+
+      Replication: simple and fast, but expensive. Erasure coding: cheap and durable, but CPU-heavy and slower for small reads and repairs. A separate metadata layer scales independently but must itself be highly available and consistent: if it is down, no object can be found.
+
+      ## Common mistakes
+
+      - Storing large blobs inside the relational database.
+      - Replicas in the same rack or zone ("three copies" that fail together).
+      - No checksums, so silent corruption spreads to backups.
+      - Listing a huge bucket on a hot path (listing is a metadata scan).
+
+      ## In an interview
+
+      Draw: API → metadata service (key → placement) and data nodes (bytes), with replication or erasure coding across zones, checksums end to end, and background scrubbing. One-liner: *metadata in a consistent partitioned store, bytes on data nodes spread across failure domains, erasure coding for cheap durability, and checksums everywhere.*
+
+questions:
+  # ── storage-engine-tradeoffs ──
+  - c: storage-engine-tradeoffs
+    d: 1
+    f: concept-check
+    q: |
+      How does a B-tree engine apply an update to an existing row?
+    a: It finds the page containing the row and modifies that page in place
+    x:
+      - It appends a new version to the end of a log file and leaves the old one for later compaction
+      - It rewrites the entire table file
+      - It deletes the row and reinserts it at the end
+    why: |
+      B-tree engines update pages in place (logged in the WAL first). Appending new versions and compacting later is what log-structured engines do.
+  - c: storage-engine-tradeoffs
+    d: 1
+    f: concept-check
+    q: |
+      What does **write amplification** measure?
+    a: Bytes written to disk divided by bytes the application asked to write
+    x:
+      - How many clients can write at the same time
+      - The ratio of writes to reads in a workload, measured over the busiest hour of the day
+      - How much the WAL is compressed
+    why: |
+      Engines write more than the application does: whole pages, WAL records, compaction rewrites. A high write amplification wears SSDs and limits write throughput.
+  - c: storage-engine-tradeoffs
+    d: 1
+    f: concept-check
+    q: |
+      Why does a database write changes to a **write-ahead log** before modifying data pages?
+    a: So a commit is durable after one sequential append, and replay can recover after a crash
+    x:
+      - Because data pages cannot be modified while the database is running
+      - To compress data before it is stored in the table files, so that tables take up less disk space
+      - To make reads faster
+    why: |
+      Appending and fsyncing a small log record is cheap and sequential. Pages can be flushed later, and after a crash the log is replayed to restore committed changes. The WAL is not a compression or read-path feature.
+  - c: storage-engine-tradeoffs
+    d: 1
+    f: tradeoff-choice
+    q: |
+      Which workload most favours an LSM-tree engine over a B-tree engine?
+    a: Ingesting 200,000 sensor events per second
+    x:
+      - A read-heavy catalogue with frequent point lookups and rare updates
+      - A small table of 1,000 configuration values that is read by every request
+      - Complex multi-table transactions with many joins
+    why: |
+      LSM trees turn writes into sequential appends, so they handle very high ingestion rates. Read-heavy, small or join-heavy transactional workloads fit B-tree engines.
+  - c: storage-engine-tradeoffs
+    d: 2
+    f: concept-check
+    q: |
+      What is the purpose of a **checkpoint** in a WAL-based database?
+    a: Flush dirty pages and mark a log position to replay from
+    x:
+      - Take a full backup of the database to remote storage
+      - Pause all writes so that readers see a consistent snapshot of the data
+      - Verify the checksums of every data page
+    why: |
+      Checkpoints bound recovery time and WAL disk usage: everything before the checkpoint is already in the data files. They are not backups and do not block writers.
+  - c: storage-engine-tradeoffs
+    d: 2
+    f: estimation
+    q: |
+      A B-tree engine with 8 KB pages updates a 100-byte row, writing a 100-byte WAL record plus, eventually, the whole page. Ignoring other overheads, what is the approximate write amplification for this update?
+    a: About 80×
+    x: ["About 1×", "About 8×", "About 800×"]
+    why: |
+      (8,192 + 100) bytes written ÷ 100 bytes changed ≈ 83, so about 80×. Batching several updates to the same page before it is flushed lowers the effective amplification, but random single-row updates pay close to this.
+  - c: storage-engine-tradeoffs
+    d: 2
+    f: failure-scenario
+    q: |
+      To speed up writes, a team disables fsync on their database's WAL. Benchmarks improve a lot. A power cut hits the datacenter. What is the likely outcome?
+    a: Recently committed transactions are lost, and the database files may be corrupted
+    x:
+      - Nothing; the WAL is still written, so recovery replays it as usual after the power returns
+      - The database refuses to start until the power is restored twice
+      - Only reads made during the power cut are lost
+    why: |
+      Without fsync, "committed" data may still sit in OS buffers and vanish on power loss. Pages can also be partially written in inconsistent order. Durability depends on the fsync, not just on calling write().
+  - c: storage-engine-tradeoffs
+    d: 2
+    f: concept-check
+    q: |
+      What does **group commit** improve?
+    a: Throughput, by fsyncing many transactions' log records together in one flush
+    x:
+      - Read latency, by grouping reads of the same page together
+      - Consistency, by making every transaction serializable
+      - Disk space, by compressing groups of rows that are committed together into one compressed block
+    why: |
+      fsync is slow, often around a millisecond or more. Flushing many commits' records in one fsync amortises that cost and multiplies commits per second, at the price of a slightly longer wait per commit.
+  - c: storage-engine-tradeoffs
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Which statement compares **read amplification** correctly?
+    a: B-trees read one root-to-leaf path; LSM trees may check several files, so they need Bloom filters
+    x:
+      - LSM trees always read exactly one file per lookup, so their read amplification is lower than B-trees'
+      - Both have identical read amplification
+      - B-trees must scan every page, while LSM trees use a hash map
+    why: |
+      A B-tree lookup touches about one page per level. An LSM lookup may check the memtable plus several SSTables, and Bloom filters and leveled compaction keep that number low.
+  - c: storage-engine-tradeoffs
+    d: 3
+    f: failure-scenario
+    q: |
+      After a crash, a database takes 40 minutes to restart because it replays a huge amount of WAL. Checkpoints were configured to run once every 6 hours. What should change?
+    a: Checkpoint more often, so less WAL accumulates and recovery replays less
+    x:
+      - Disable the WAL to remove the replay step entirely
+      - Move the WAL to the same disk as the data files
+      - Increase the size of each WAL segment file, so that there are fewer files to replay after a crash
+    why: |
+      Recovery replays WAL from the last checkpoint, so infrequent checkpoints mean long replays. More frequent checkpoints trade more background I/O for faster recovery. Disabling the WAL removes crash safety.
+  - c: storage-engine-tradeoffs
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A messaging service writes 1 million small messages per second and mostly reads the latest messages of a conversation. A team proposes PostgreSQL (B-tree) on SSDs versus an LSM-based wide-column store. Which reasoning is best?
+    a: Choose the LSM store: sequential appends absorb this write rate
+    x:
+      - Choose the B-tree database; update-in-place always beats appends on SSDs, so writes will be faster there
+      - Either works equally, because SSDs make random and sequential I/O cost the same
+      - Choose the B-tree database and disable its WAL to reach the write target
+    why: |
+      At a million writes per second, the B-tree's random page writes and write amplification are the bottleneck, while LSM appends are sequential and batched. SSDs narrow the random/sequential gap but do not remove it. Disabling the WAL gives up durability.
+    also: [lsm-tree]
+  - c: storage-engine-tradeoffs
+    d: 3
+    f: concept-check
+    q: |
+      PostgreSQL ships its WAL to standby servers. Why is the WAL a natural replication stream?
+    a: It is an ordered record of every change; replaying it on a replica reproduces the primary's state
+    x:
+      - It contains only committed SELECT queries, which replicas re-run
+      - WAL files are smaller than the data files, so copying them is faster than copying the whole database
+      - The WAL stores a full copy of every table after each transaction commits
+    why: |
+      The WAL already captures every change in commit order for crash recovery. Applying the same records on another machine keeps it in sync. It records page-level changes, not queries or table copies.
+    also: [replication]
+
+  # ── lsm-tree ──
+  - c: lsm-tree
+    d: 1
+    f: concept-check
+    q: |
+      In an LSM tree, where does a new write go first?
+    a: To the WAL for durability, and to the in-memory sorted memtable
+    x:
+      - Directly into the oldest SSTable on disk
+      - Into a B-tree page, which is rewritten in place on disk as soon as the write arrives
+      - To the Bloom filter only
+    why: |
+      Writes are appended to the WAL and inserted into the memtable. When the memtable is full, it is flushed as a new immutable SSTable. SSTables are never modified in place.
+  - c: lsm-tree
+    d: 1
+    f: concept-check
+    q: |
+      What is an **SSTable**?
+    a: An immutable on-disk file of key-sorted entries, with an index and a Bloom filter
+    x:
+      - A mutable in-memory hash table holding the most recent writes before they are flushed to disk
+      - A table of database statistics used by the query planner
+      - A temporary file used only during backups
+    why: |
+      Sorted String Tables are written once from a memtable flush or a compaction, sorted by key, and never modified. Their sort order allows merging, sparse indexes and range scans.
+  - c: lsm-tree
+    d: 1
+    f: concept-check
+    q: |
+      How is a **delete** handled in an LSM tree?
+    a: A tombstone marker is written; compaction later removes the key and its tombstone
+    x:
+      - The key is erased from every SSTable immediately
+      - The whole SSTable containing the key is deleted at once, together with its Bloom filter
+      - Deletes are not supported
+    why: |
+      SSTables are immutable, so deletion is a new write that shadows older values. The data physically disappears only when compaction merges the tombstone with older versions.
+  - c: lsm-tree
+    d: 1
+    f: concept-check
+    q: |
+      What is the main limitation of the **Bitcask** storage model?
+    a: Every key must fit in an in-memory hash map, and range queries are not supported
+    x:
+      - It cannot handle frequent updates to the same key
+      - It stores data in B-tree pages that must be rewritten in place, which limits write throughput
+      - Values must be smaller than 100 bytes
+    why: |
+      Bitcask keeps a hash map of every key's location in RAM, giving one-seek reads, but the key count is limited by memory and the unordered map cannot serve ranges. It handles frequent updates well.
+  - c: lsm-tree
+    d: 2
+    f: design-step
+    q: |
+      A read for key K arrives at an LSM engine with a memtable and 6 SSTables. In what order should it look?
+    a: Memtable first, then SSTables from newest to oldest, stopping at the first match
+    x:
+      - Oldest SSTable first, since it has the most data
+      - All SSTables in parallel, then return the value that appears in the most files
+      - Only the newest SSTable
+    why: |
+      Newer data shadows older data, so the first match (a value or a tombstone), checking from newest to oldest, is the current state. Bloom filters let most SSTables be skipped without disk reads.
+  - c: lsm-tree
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A workload is read-heavy with many point lookups and frequent updates to the same keys, and disk space is tight. Which compaction strategy fits better?
+    a: Leveled compaction: at most one file per key per level, and low space amplification
+    x:
+      - Size-tiered compaction, because it minimises the number of files a read has to check
+      - No compaction, to avoid background I/O
+      - Size-tiered compaction with compaction disabled during the day, so that it never competes with reads
+    why: |
+      Leveled compaction keeps non-overlapping files per level, so reads touch few files and obsolete versions are cleaned promptly, at a higher write amplification. Size-tiered compaction can leave a key in many files and needs space headroom for big merges.
+  - c: lsm-tree
+    d: 2
+    f: failure-scenario
+    q: |
+      A team uses a Cassandra table as a job queue: insert a row per job, delete it when done. Over weeks, reading "the next pending job" becomes extremely slow. Why?
+    a: Deletes leave tombstones, so the read scans masses of them before finding a live row
+    x:
+      - Cassandra limits tables to 10,000 rows
+      - Inserts are throttled by the Bloom filter, which fills up quickly when many rows are deleted
+      - Queue tables cannot have a primary key
+    why: |
+      Every completed job becomes a tombstone that remains until compaction and gc_grace pass, and scanning the queue partition must step over all of them. Delete-heavy queue patterns are a known anti-pattern for LSM stores.
+  - c: lsm-tree
+    d: 2
+    f: concept-check
+    q: |
+      Why can an LSM tree's sparse index (one entry every N keys) still find any key quickly?
+    a: SSTable keys are sorted, so the index finds the right block and only that block is scanned
+    x:
+      - The sparse index stores the exact position of every key, despite its name
+      - Each lookup scans the entire SSTable from the beginning, which is fast because it is sequential
+      - Keys are hashed to fixed positions
+    why: |
+      Sorting is what makes a sparse index work: binary search the index for the last entry ≤ K, then read that one small block. A dense, per-key index would use far more memory.
+  - c: lsm-tree
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A key-value workload has 50 million keys that each update many times per hour, values are small, and no range queries are needed. The server has 64 GB of RAM. Which engine design is a good fit?
+    a: A Bitcask-style log with an in-memory key directory
+    x:
+      - A leveled LSM tree with range-scan optimisations and large Bloom filters on every level
+      - A columnar analytical store
+      - A B-tree with one page per key
+    why: |
+      50 million keys fit easily in RAM for a hash map (a few GB), every update is a sequential append, and every read is one seek. No range queries are needed, which is exactly Bitcask's sweet spot.
+  - c: lsm-tree
+    d: 3
+    f: failure-scenario
+    q: |
+      Write throughput to a RocksDB-based service suddenly drops sharply, and logs show "stalling writes because of too many L0 files". What is happening?
+    a: Compaction is behind, so L0 piles up and writes are throttled
+    x:
+      - The WAL is full and must be deleted manually
+      - The memtable has grown too large and must be disabled so writes go straight to SSTables
+      - Bloom filters are too accurate and must be recomputed
+    why: |
+      Every L0 file overlaps the others and must be checked on reads, so engines slow incoming writes when L0 grows. The fixes are more compaction throughput (threads, I/O) or a lower write rate. The memtable and the WAL are essential parts of the write path.
+  - c: lsm-tree
+    d: 3
+    f: estimation
+    q: |
+      With leveled compaction, each level is 10× larger than the previous one. Each time data is merged down into the next level, it is rewritten together with the overlapping data already there, which costs up to about 10× the incoming bytes (the fanout). If data passes through 5 levels, what is the rough order of magnitude of write amplification?
+    a: Tens of times (around 10-50×)
+    x: ["About 1×", "About 2×", "Thousands of times"]
+    why: |
+      Merging into a level 10× larger can rewrite up to about 10× the incoming data at each step. Across several levels, write amplification of tens is typical for leveled compaction. That is the price paid for its low read and space amplification.
+  - c: lsm-tree
+    d: 3
+    f: tradeoff-choice
+    q: |
+      An LSM store serves mostly point reads, and many reads are for keys that do not exist. Latency is dominated by disk reads of SSTables. Which change helps most?
+    a: Give Bloom filters more memory (more bits per key), so absent keys skip most SSTables
+    x:
+      - Disable Bloom filters to save memory for the block cache, which holds more data blocks in RAM
+      - Switch to size-tiered compaction
+      - Increase the memtable size tenfold
+    why: |
+      For missing keys, every SSTable whose filter says "maybe" costs a disk read. More bits per key lower the false-positive rate, so far fewer files are touched. Size-tiered compaction increases the number of files to check.
+    also: [bloom-filters]
+
+  # ── object-storage-architecture ──
+  - c: object-storage-architecture
+    d: 1
+    f: tradeoff-choice
+    q: |
+      Where should a video-sharing app store the uploaded video files themselves?
+    a: In object storage, with the metadata (owner, title, key) in a database
+    x:
+      - As BLOB columns in the primary relational database, next to the video metadata rows
+      - In the application servers' local disks
+      - In a Redis cache
+    why: |
+      Object storage is cheap, durable and scales to petabytes of immutable blobs, while the database keeps small, queryable metadata. Large BLOBs bloat the database and its backups. Local disks and caches are not durable shared storage.
+  - c: object-storage-architecture
+    d: 1
+    f: concept-check
+    q: |
+      With **erasure coding** 8 + 4 (8 data + 4 parity fragments), how many fragments can be lost while the object remains recoverable?
+    a: Any 4
+    x: ["Any 8", "Only 1", "None, if any data fragment is lost"]
+    why: |
+      Any 8 of the 12 fragments reconstruct the data, so up to 4 can be lost, whether they are data or parity fragments, at only 50% storage overhead.
+  - c: object-storage-architecture
+    d: 1
+    f: concept-check
+    q: |
+      Why do object stores separate the **metadata service** from the **data nodes**?
+    a: Lookups and listings scale and stay consistent independently of the bulk bytes
+    x:
+      - Metadata must be stored on tape, while data is stored on SSDs
+      - To make objects mutable in place, so that small edits do not require rewriting the whole object
+      - So that each data node can be accessed without any authentication
+    why: |
+      The metadata (key → location, version, checksum) is small and needs strong consistency and indexing, while object bytes are huge and need cheap capacity. Splitting them lets each layer scale and be optimised for its job.
+  - c: object-storage-architecture
+    d: 1
+    f: concept-check
+    q: |
+      What do **end-to-end checksums** protect against?
+    a: Silent corruption anywhere on the path (network, memory, disk, software bugs)
+    x:
+      - Unauthorised users reading the object
+      - Disk failures only, because the other layers cannot corrupt data in transit
+      - Slow uploads
+    why: |
+      A checksum computed by the client and verified at each hop and on read catches bit flips that a single layer's error correction misses. Access control is a separate mechanism.
+  - c: object-storage-architecture
+    d: 2
+    f: estimation
+    q: |
+      You must store 6 PB of data. How much raw capacity does 3× replication need compared with erasure coding 6 + 3?
+    a: 18 PB with replication versus 9 PB with erasure coding
+    x:
+      - 6 PB with replication versus 18 PB with erasure coding
+      - 18 PB with replication versus 18 PB with erasure coding
+      - 12 PB with replication versus 7 PB with erasure coding
+    why: |
+      3 copies × 6 PB = 18 PB. Erasure coding 6 + 3 stores 9 fragments for every 6 of data, a 1.5× overhead: 6 × 1.5 = 9 PB. It also tolerates any 3 losses, compared with 2 for three copies.
+  - c: object-storage-architecture
+    d: 2
+    f: failure-scenario
+    q: |
+      A storage cluster keeps 3 replicas of each object, but all three are placed on servers in the same rack. A rack power failure makes thousands of objects unavailable. What was the design flaw?
+    a: Replicas were not spread across failure domains such as racks and zones
+    x:
+      - Three replicas are too few; five in the same rack would have survived the power failure
+      - The objects should have been compressed before they were stored
+      - Erasure coding cannot survive power failures
+    why: |
+      Redundancy only helps if the copies fail independently. Placement must spread replicas or fragments across racks, power domains and availability zones. More copies in the same rack fail together.
+  - c: object-storage-architecture
+    d: 2
+    f: concept-check
+    q: |
+      Why do object stores run **background scrubbing**?
+    a: To find silent corruption by re-reading data and checking checksums before other copies fail
+    x:
+      - To delete objects that have not been read for a year, which frees space for new uploads
+      - To defragment the metadata database
+      - To re-encrypt objects with a new key every night
+    why: |
+      Bit rot is silent until someone reads the data. Scrubbing detects bad copies proactively and repairs them from healthy ones, which keeps the actual redundancy at the designed level.
+  - c: object-storage-architecture
+    d: 2
+    f: design-step
+    q: |
+      Data nodes in an object store must hold billions of small objects (10-100 KB each). Storing each as its own file is overwhelming the filesystem. What is the common design?
+    a: Pack objects into large append-only files with a byte-range index
+    x:
+      - Split every small object into 1 KB chunks, each stored as its own file
+      - Store small objects in the metadata database instead
+      - Reject objects smaller than 1 MB, so that the filesystem never has to deal with them
+    why: |
+      Packing small objects into big files (as Facebook's Haystack and many object stores do) avoids per-file filesystem overhead, and reads use one index lookup plus one byte-range read. Chunking into more files makes the problem worse.
+  - c: object-storage-architecture
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Thumbnails (small, read constantly) and raw video originals (large, rarely read) both live in one object store. Which durability scheme suits each?
+    a: Replication for hot thumbnails; erasure coding for cold originals
+    x:
+      - Erasure coding for thumbnails and replication for the originals
+      - Replication for both, since erasure coding is not durable enough for valuable data
+      - No redundancy for originals
+    why: |
+      Small, hot objects benefit from replication's single-node reads and cheap repairs. Large, cold objects benefit most from erasure coding's lower storage overhead. Erasure coding is as durable as replication or more.
+  - c: object-storage-architecture
+    d: 3
+    f: failure-scenario
+    q: |
+      An object store's data nodes are healthy, but the metadata service's database cluster goes down. What do clients experience?
+    a: No reads or writes, since no key can be resolved to a location
+    x:
+      - Nothing; data nodes serve objects directly by their key
+      - Only listings fail; reads and writes continue normally
+      - Writes continue, because data nodes accept new objects on their own, but reads fail
+    why: |
+      Every read needs key → location, and every write needs a committed metadata entry. That makes the metadata layer critical, so it must be replicated and highly available. Healthy data nodes cannot help if nobody knows where objects are.
+  - c: object-storage-architecture
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A storage system needs efficient "list all keys with prefix photos/2026/05/" queries over billions of keys. How should the metadata be partitioned?
+    a: Range-partitioned by key, so a prefix is a contiguous range on few partitions
+    x:
+      - Hash-partitioned by key, so that keys with the same prefix are spread evenly across all partitions
+      - Not partitioned at all, stored on one machine
+      - Partitioned by object size
+    why: |
+      Prefix listing is a range scan over sorted keys. Range partitioning keeps adjacent keys together and supports splitting hot ranges. Hashing scatters a prefix across every partition, which turns every listing into a scatter-gather.
+    also: [consistent-hashing]
+  - c: object-storage-architecture
+    d: 3
+    f: failure-scenario
+    q: |
+      Months after a migration, restores of some backups fail with corrupted data. All replicas of the affected objects hold the same corrupted bytes, and the migration tool copied the data without verifying anything. What would have prevented this?
+    a: End-to-end checksums verified on every copy, failing the copy on any mismatch
+    x:
+      - More replicas of each object, created after the migration finished
+      - Erasure coding instead of replication
+      - Faster disks in the destination cluster, so that the copy finished before errors could occur
+    why: |
+      Corruption introduced during the copy was faithfully replicated. Only checksums carried from the source and checked at the destination detect it. Redundancy schemes protect against losing copies, not against copying bad bytes.

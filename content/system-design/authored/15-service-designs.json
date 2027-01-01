@@ -1,0 +1,1618 @@
+{
+ "lessons": [
+  {
+   "concept": "design-url-shortener",
+   "body_md": "# Design a URL shortener\n\nThe classic warm-up design: turn a long URL into a short code (`sho.rt/aZ3kQ9`) and redirect visitors. It is small enough to finish in an interview, but it touches ID generation, caching, read-heavy scaling and async analytics.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: create a short link (optionally with a custom alias and expiry), redirect a code to its URL, show click statistics to the owner, disable abusive links.\n- Non-functional: redirects are **very read-heavy** and latency-sensitive (p99 < 50 ms), highly available (a dead link breaks every place it was posted), and links must never be reassigned to a different URL.\n- Out of scope (state it): link editing, QR codes, user management details.\n\n**2. API.**\n```\nPOST /v1/links {url, alias?, expires_at?} → 201 {code, short_url}   (409 if alias taken)\nGET  /{code} → 301/302 Location: url   (404 / 410 if missing or disabled)\nGET  /v1/links/{code}/stats → {clicks_by_day, ...}\n```\n**301 vs. 302**: 301 (permanent) lets browsers cache the redirect, which saves load but means later clicks never reach you, so analytics and disabling stop working for that browser. 302 (or 307) keeps every click visible. Most shorteners with analytics use 302.\n\n**3. Data model.** `links(code PK, url, owner_id, created_at, expires_at, disabled)`. Clicks are not stored on this row; they go to an event stream.\n\n**4. Generating codes.**\n- *Counter + base62*: take a unique 64-bit ID (from a ticket server, ID blocks, or Snowflake) and encode it in base62 (`[0-9a-zA-Z]`). 7 characters give 62⁷ ≈ 3.5 × 10¹² codes. Never collides. Sequential IDs make codes guessable, though, so scramble the ID (a bijective shuffle or a block cipher) if that matters.\n- *Random*: generate 7 random base62 characters and insert with a uniqueness constraint; on collision, retry. Unguessable. Collisions are rare while the space is mostly empty, and rise as it fills.\n- *Hash of the URL* (truncated MD5/SHA): the same URL gives the same code (dedupe), but collisions must still be handled, and different users may need different links for the same URL.\n- Custom aliases: insert with a uniqueness constraint; 409 on conflict.\n\n**5. High-level design.** Clients → load balancer → stateless API servers. Redirect path: look up the code in a **cache** (Redis, plus a small in-process LRU for the hottest codes), fall back to the database, and emit a **click event** to a queue/stream *without waiting*. Write path: generate the code, insert into the database, return. An analytics consumer aggregates clicks into per-link time buckets.\n\n**6. Deep dives.** The read path (cache hit ratio; links are immutable, so caching is easy, and disables need invalidation); database choice (a key-value access pattern, so a sharded key-value store or partitioned SQL by code); expiry (lazy check on read plus a background cleanup); abuse (malware URL scanning on create, rate limits per user, fast disable that invalidates the cache).\n\n## Example\n\nAssume 200M new links/month and a 100:1 read:write ratio.\n- Writes: 200M ÷ 2.6M s ≈ **77/s**. Reads: ≈ **7,700/s** average, maybe 40,000/s at peak.\n- Storage: 500 bytes per link × 200M × 12 × 5 years = 12 billion links × 500 B ≈ **6 TB**. Fits a small sharded cluster.\n- Codes: 12 billion over 5 years, so 7 base62 characters (3.5 trillion) give ample room.\n- Cache: if 20% of links get 80% of traffic, caching the hot recent links (tens of GB) gives a very high hit ratio.\n\n## Tradeoffs\n\nCounter-based codes are compact and collision-free but guessable unless scrambled. Random codes are private but need collision checks. 301 reduces load, 302 preserves analytics. Synchronous click counting is simple but puts a write on every redirect, so make it async.\n\n## Common mistakes\n\n- Writing a click row synchronously before redirecting.\n- Choosing 301 and then wondering why analytics undercount.\n- Check-then-insert for aliases (race), instead of a unique constraint.\n- Forgetting to invalidate cached entries when a link is disabled.\n\n## In an interview\n\nMove through: requirements → estimates (read-heavy) → API with 302 → `links` table → code generation choice → cache in front, async clicks → abuse and expiry. One-liner: *unique ID to base62 (or random plus uniqueness), cache-first redirects with 302, clicks off the hot path.*\n"
+  },
+  {
+   "concept": "design-object-store",
+   "body_md": "# Design an object store (S3-like)\n\nDesign a service that stores and serves arbitrary blobs (bytes to terabytes) by bucket and key, durably and at huge scale. It combines a metadata system, a data plane, placement and durability.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: create buckets; `PUT`, `GET` (including byte ranges), `DELETE` objects; list keys by prefix; multipart upload for large objects; optional versioning.\n- Non-functional: extreme durability (designed for 11 nines: losing data is the worst failure), high availability, very high aggregate throughput, low cost per GB, strong read-after-write consistency for new objects (a modern expectation).\n\n**2. API.**\n```\nPUT    /{bucket}/{key}            (body; Content-MD5)  → 200 ETag\nGET    /{bucket}/{key}  Range: bytes=0-1048575          → 206\nDELETE /{bucket}/{key}\nGET    /{bucket}?prefix=photos/2026/&continuation-token=…\nPOST   /{bucket}/{key}?uploads → uploadId;  PUT …?partNumber=N&uploadId=…;  POST …?uploadId=… (complete)\n```\n\n**3. Architecture.**\n- *Front-end / API layer*: stateless. Authenticates (signed requests), authorises, streams data.\n- *Metadata service*: `(bucket, key, version) → {size, checksum, created, placement: [chunk IDs and locations]}`. A partitioned, replicated, strongly consistent key-value store, **range-partitioned by (bucket, key)** so prefix listing is a range scan and hot ranges can split.\n- *Data nodes*: store chunks inside large append-only files, with a local index (chunk ID → file, offset, length). Many disks per node.\n- *Placement service / cluster manager*: tracks node health and capacity, decides where new chunks go across racks and zones, and re-replicates or reconstructs chunks after failures.\n\n**4. Write path.** The client streams to the front end, which splits the object into chunks (for example 8-64 MB), writes them to data nodes chosen by placement (replicated 3× across zones, or erasure-coded, for example 8 + 4), verifies the checksums, and only after the data is durable **commits the metadata entry**. The object becomes visible atomically at that commit. That is what gives read-after-write consistency.\n\n**5. Read path.** Look up the metadata, then fetch chunks from data nodes (any replica, or any k of the k + m fragments), verify checksums, and stream. Range reads touch only the needed chunks.\n\n**6. Deep dives.**\n- *Durability*: replication vs. erasure coding, placement across failure domains, end-to-end checksums, background scrubbing, fast repair (a smaller repair window means lower loss probability).\n- *Deletes and garbage collection*: delete metadata first, then reclaim chunk space asynchronously (compacting append-only files).\n- *Multipart*: parts stored as chunks; \"complete\" writes one metadata entry listing all parts. Abandoned uploads are expired by lifecycle rules.\n- *Hot objects*: cache popular objects at the front end or a CDN.\n- *Versioning*: the metadata keeps multiple versions per key, and a delete adds a \"delete marker\".\n\n## Example\n\n100 PB of logical data, average object 1 MB, so 10¹¹ objects.\n- Metadata: about 1 KB per object (key, placement, checksums) ≈ **100 TB** of metadata. It needs its own sharded, replicated cluster.\n- Raw capacity with erasure coding 8 + 4 (1.5×): **150 PB**. With 3× replication it would be 300 PB.\n- With 20 TB disks, 150 PB is about 7,500 disks. At a ~1% annual failure rate, about 75 disk failures per year, roughly 1-2 per week, so automated repair is routine.\n\n## Tradeoffs\n\nErasure coding cuts storage cost but makes small reads and repairs costlier, while replication is simpler and faster. Strongly consistent metadata needs consensus-backed partitions (latency, complexity), and eventual consistency is cheaper but surprises users. Large chunks mean less metadata but coarser range reads.\n\n## Common mistakes\n\n- Making an object visible before its data is durable.\n- Storing metadata on the same nodes as the data without separate scaling.\n- Hash-partitioning metadata, so prefix listing becomes a full scatter.\n- Replicas in one rack or zone.\n- No scrubbing, so silent corruption is discovered only on read.\n\n## In an interview\n\n\"Stateless front ends; a range-partitioned, strongly consistent metadata store; data nodes with append-only chunk files; placement across zones with erasure coding; checksums end to end; commit metadata last for atomic visibility; multipart for large objects.\" One-liner: *separate metadata from bytes, commit metadata only after the data is durable, and design every layer for failure.*\n"
+  },
+  {
+   "concept": "design-distributed-log",
+   "body_md": "# Design a partitioned log (Kafka-like)\n\nA distributed log is an append-only, replicated, partitioned sequence of records that many consumers read at their own pace. It is the backbone of event-driven systems, CDC pipelines and stream processing.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: producers append records to a *topic*; consumers read records in order from a position (offset); many independent consumer groups; retention by time or size; optional key-based compaction.\n- Non-functional: very high throughput (millions of records/s), durability (acknowledged records survive broker failures), per-key ordering, horizontal scalability, low end-to-end latency (milliseconds to tens of ms).\n\n**2. Core abstractions.**\n- A **topic** is split into **partitions**. Each partition is an ordered, append-only log, and records get increasing **offsets**.\n- **Producers** choose the partition: `hash(key) mod partitions` (so the same key keeps its order), or round-robin for unkeyed records.\n- A **consumer group** divides the partitions among its members (each partition is read by one member) and stores its **committed offset** per partition.\n\n**3. Storage on a broker.** A partition is a directory of **segment files** (for example 1 GB each) plus a sparse **offset index** (offset → file position) and a time index. Appends go to the active segment. Reads are sequential and served largely from the OS page cache, with zero-copy transfer (`sendfile`) to the network. Retention deletes whole old segments (cheap). **Log compaction** keeps only the latest record per key (for changelog/state topics).\n\n**4. Replication.** Each partition has a **leader** and followers on other brokers (replication factor 3). Producers write to the leader, and followers fetch from it. The **in-sync replica (ISR)** set holds the followers that are caught up. With `acks=all` and `min.insync.replicas=2`, a record is acknowledged only once it is on at least 2 in-sync replicas, so a single broker failure loses nothing. Consumers only see records up to the *high watermark* (replicated to all ISRs). Leader election and cluster metadata are handled by a controller using consensus (ZooKeeper in older Kafka, KRaft (Raft) in newer versions).\n\n**5. Throughput techniques.** Batching (the producer groups records per partition), compression per batch, sequential disk I/O, page cache, zero-copy, and parallelism through partitions.\n\n**6. Delivery semantics.** At-least-once by default (the consumer commits after processing). Idempotent producers (sequence numbers per producer and partition) remove duplicate appends on retries. Transactions let a processor read, process and write atomically across topics for exactly-once processing inside the log.\n\n**7. Deep dives.** Choosing the partition count (consumer parallelism ≤ partitions; too many partitions cost metadata and failover time); hot keys skewing partitions; rebalancing consumers; tiered storage (old segments offloaded to object storage for long retention); consumer lag monitoring.\n\n## Example\n\nIngest 2 million events/s at 500 bytes = 1 GB/s.\n- With replication factor 3, the cluster writes 3 GB/s to disk. If each broker sustains ~200 MB/s of writes, that needs about 15 brokers, before headroom for consumer reads and failures.\n- Retention of 7 days: 1 GB/s × 604,800 s ≈ 605 TB, × 3 replicas ≈ **1.8 PB**, a strong case for tiered storage of older segments.\n- A consumer group needing 2M events/s at 20,000 events/s per consumer needs 100 consumers, so at least 100 partitions.\n\n## Tradeoffs\n\n`acks=all` gives durability at higher latency, and `acks=1` is faster but can lose recent records on leader failure. More partitions give more parallelism, at the cost of more open files, longer elections and coarser ordering (order is per partition only). Long retention allows replay and costs storage. Compaction saves space but keeps only the latest value per key.\n\n## Common mistakes\n\n- Expecting global ordering across partitions.\n- Too few partitions (consumers cannot scale) or a hot partition key.\n- `acks=1` for data that must not be lost.\n- Unmonitored consumer lag.\n- Treating the log as a database for random lookups by key.\n\n## In an interview\n\n\"Topics split into partitions of append-only segment files with offset indexes; key-hash partitioning for per-key order; leader + ISR replication with acks=all and min ISR 2; consumer groups track offsets; batching, page cache and zero-copy for throughput; retention or compaction; tiered storage.\" One-liner: *partitioned, replicated, append-only segments read sequentially by offset.*\n"
+  },
+  {
+   "concept": "design-collaborative-editor",
+   "body_md": "# Design a collaborative editor\n\nSeveral people edit the same document at once (Google Docs-style) and see each other's changes and cursors in near real time. Nobody's edits may be lost, and everyone must converge on the same text.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: create and open documents; concurrent editing with live updates (< ~200 ms between users in the same region); presence and cursors; version history; offline edits that sync later; comments.\n- Non-functional: **convergence** (all replicas end up identical), intention preservation (an edit applies where the user meant it), durability of every acknowledged edit, documents of moderate size with tens to hundreds of concurrent editors, and millions of documents overall.\n\n**2. Why naive approaches fail.** Sending the whole document on every change with last-writer-wins loses concurrent edits. Locking paragraphs is clunky. Sending raw operations (\"insert 'x' at position 5\") breaks when two users' operations are applied in different orders, because positions shift.\n\n**3. Operational Transformation (OT).** A central server orders all operations per document. When an operation arrives that was based on an older revision, the server **transforms** it against the operations applied since then (shifting positions), so its effect is preserved. Clients do the same for operations they receive while they have local unacknowledged ones. It is used by Google Docs. It is simpler with a central authority, and transformation functions are subtle to get right.\n\n**4. CRDTs** (conflict-free replicated data types). Every character gets a unique, ordered identifier (for example, based on a site ID and a counter), and operations are designed to **commute**: replicas can apply them in any order and still converge. No central ordering is needed, so CRDTs suit peer-to-peer use and offline edits. The cost is metadata overhead per character (tombstones for deletes), which needs compaction. Examples: Yjs, Automerge.\n\n**5. Architecture (central-server OT or CRDT relay).**\n- Clients connect via **WebSocket** to a *document session server*. All editors of a given document are routed to the **same** server (consistent hashing on the document ID, plus a registry), which holds the document's live state in memory and orders or relays operations.\n- Each accepted operation is appended durably to an **operation log** (per-document, ordered by revision) before it is acknowledged and broadcast.\n- Periodic **snapshots** (the full document at revision N) bound load time: open = latest snapshot + replay of operations since.\n- **Presence and cursors** are ephemeral: broadcast them but do not persist them.\n- **Version history** = snapshots plus the operation log (named versions are saved snapshots).\n- **Offline**: the client buffers operations with its base revision and sends them on reconnect; OT transforms them, CRDTs merge them.\n- If the session server dies, clients reconnect to a new owner, which loads the snapshot and log. The durable log means nothing acknowledged is lost.\n\n## Example\n\nSizing: 10 million documents edited per day, peak 1 million open documents, 3 editors each on average, typing ~2 operations/s while active (with batching of keystrokes into small operations every ~100 ms).\n- Peak ≈ 1M × 3 × 2 = **6 million operations/s** cluster-wide. Each must be persisted and fanned out to the other 2 editors (~12M deliveries/s).\n- Operations are small (~100 B), so 6M × 100 B = 600 MB/s of log writes, spread over session servers that batch-append to a partitioned log or database.\n- Snapshot every ~1,000 operations to keep the replay on open short.\n\n## Tradeoffs\n\nOT: compact operations and a natural central authority, but complex transforms and a server required. CRDT: decentralised, offline-friendly and mathematically convergent, but larger metadata and garbage collection is needed. Routing a document to one server simplifies ordering but makes that server a hot spot for very popular documents.\n\n## Common mistakes\n\n- Whole-document last-writer-wins.\n- Broadcasting operations before they are durably stored.\n- Persisting cursor movements as if they were edits.\n- Spreading one document's editors across servers without a single ordering point (for OT).\n- No snapshots, so opening an old, busy document replays millions of operations.\n\n## In an interview\n\n\"WebSocket to a session server owning the document (consistent hashing); OT with server-side ordering, or CRDTs; operations appended to a durable log before ack and broadcast; snapshots plus log for loading and history; presence is ephemeral; offline edits rebased or merged on reconnect.\" One-liner: *send operations, not documents; order or merge them so everyone converges; persist before you broadcast.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "Why do URL shorteners with click analytics usually redirect with **302** rather than **301**?",
+   "explanation_md": "Answer: D. A 301 tells the browser the move is permanent, so it may go straight to the destination next time. That saves load but blinds analytics and makes disabling a link ineffective for that browser.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "301 redirects only work over HTTP, not HTTPS",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Search engines refuse to follow 301 redirects to other domains",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "302 responses are smaller than 301 responses",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Browsers cache 301s, so later clicks are not counted",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-url-shortener"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How many distinct codes do 7 base62 characters ([0-9a-zA-Z]) provide?",
+   "explanation_md": "Answer: D. 62⁷ ≈ 3.52 × 10¹², enough for many billions of links with room to spare. 62⁶ is about 57 billion.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 3.5 quadrillion",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 62 thousand",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 3.5 million",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 3.5 trillion",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-url-shortener"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 1,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where should the click event be recorded in the redirect path?",
+   "explanation_md": "Answer: B. The redirect is the latency-critical hot path, and analytics can lag by seconds. A fire-and-forget event keeps redirects fast and lets analytics fail without breaking redirects.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Nowhere; shorteners do not need analytics",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Emitted asynchronously to a queue/stream; the redirect returns without waiting",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "In the browser, uploaded once a day",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Written to the links table row inside the redirect request, before the response is sent",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener",
+    "queues-vs-streams"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 1,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the downside of generating codes by base62-encoding a sequential counter?",
+   "explanation_md": "Answer: C. Sequential IDs are collision-free and compact but guessable, which exposes private links. Scrambling the ID with a bijective permutation keeps uniqueness while hiding the order.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It needs a hash function on every redirect",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Codes can collide, which requires a retry loop on every insert to find a free one",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Codes are predictable, so anyone can enumerate links by trying neighbours",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Codes become very long after a few thousand links",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A shortener creates 100 million links per month, with a 50:1 read:write ratio. Roughly what is the average redirect rate?",
+   "explanation_md": "Answer: C. Writes: 10⁸ ÷ 2.6 × 10⁶ s ≈ 38/s. Reads are 50× that, about 1,900/s on average, with peaks several times higher. 38/s is the write rate.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 190,000 per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 19 per second",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1,900 per second",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 38 per second",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Codes are 7 random base62 characters. How should creation guarantee that two links never get the same code?",
+   "explanation_md": "Answer: D. An atomic insert with a uniqueness constraint makes collisions safe to detect and retry, whatever the concurrency. Check-then-insert has a race window, collisions grow as the space fills, and per-server memory does not see other servers' codes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Check whether the code exists with a SELECT, then insert it if the SELECT finds nothing",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Rely on randomness; collisions are impossible with 7 characters",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Keep a list of used codes in each API server's memory and check it before inserting",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Insert under a unique constraint on code; on conflict, generate a new code and retry",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-url-shortener",
+    "transactions-isolation"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An operator disables a phishing link, but it keeps redirecting for hours because redirect servers cache code → URL for 24 hours. What should the design include?",
+   "explanation_md": "Answer: B. Links are immutable except for disables, so explicit invalidation keeps caching effective while making takedowns fast. Dropping the cache throws away the main scaling lever.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Never cache redirects, querying the database on every click instead",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Invalidate the cached entry on disable, with a short TTL as backup",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Ask users not to click suspicious links",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Increase the cache TTL so that entries are refreshed less often",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener",
+    "caching-layers"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "The links table is accessed almost only by `code` (exact match), with billions of rows. Which storage fits?",
+   "explanation_md": "Answer: A. The access pattern is a point lookup by key, which suits key-value stores or SQL partitioned by code, with a cache absorbing the hot keys. Graph and columnar stores are built for other workloads.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A key-value store partitioned by code, behind a cache",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A single unpartitioned SQL table with ten secondary indexes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A graph database with an edge from every code to its URL",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A columnar analytics warehouse optimised for scans",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener",
+    "nosql-choice"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Over 5 years, a shortener stores 6 billion links at about 500 bytes each, including indexes. Roughly how much storage is that before replication?",
+   "explanation_md": "Answer: B. 6 × 10⁹ × 500 B = 3 × 10¹² B = 3 TB, which is modest and fits a small sharded cluster even with 3× replication. The data size is not the hard part; the read rate is.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 30 GB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 3 TB",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 3 PB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 300 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "The shortener runs on 30 API servers, which need unique numeric IDs for counter-based codes without a database round trip on every create. What fits best?",
+   "explanation_md": "Answer: C. Block allocation keeps IDs unique across servers with one central call per 10,000 links. Local counters collide, timestamps collide within a second, and MAX + 1 races and adds a query to every create.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each server takes the current Unix time in seconds as the ID for the link it is creating",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Each server uses its local auto-increment counter, starting at 1",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each server leases a block of IDs (e.g. 10,000) from a ticket service and uses them locally",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Each server asks the database for MAX(id) + 1 on every create",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener",
+    "distributed-ids"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A viral link gets 200,000 redirects/s. The Redis shard holding its key saturates its network, and redirects for other codes on that shard slow down too. What is the best fix?",
+   "explanation_md": "Answer: A. A local cache with a short TTL absorbs hot-key reads before they reach Redis. 301 for everything breaks analytics and disables. A single key cannot be split across shards, though you can replicate it under several names.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A small in-process LRU cache of the hottest codes on each redirect server",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Move the viral link's row to a faster database server, so that cache misses are cheaper",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Re-shard Redis so that this one key is split across several shards",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Switch the redirect to 301 for all links",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener",
+    "distributed-cache"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Users can create links that expire after a chosen date. Expired links must stop redirecting at once, but storage cleanup can lag. Which design fits?",
+   "explanation_md": "Answer: A. A lazy check at read time gives exact expiry semantics, while background cleanup reclaims space later. A nightly job alone lets links work for up to a day after expiry. Cache TTLs alone miss database reads and clock edge cases.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Check expiry on every redirect; delete expired rows in the background",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Rebuild the whole links table every hour without the expired links",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Set the cache TTL to the time remaining until expiry and never check expires_at elsewhere",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Rely only on a nightly job that deletes expired rows, so lookups never need to check dates",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-url-shortener"
+   ],
+   "primary_concept": "design-url-shortener",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In an object store, when does a newly uploaded object become visible to readers?",
+   "explanation_md": "Answer: C. Committing metadata last makes visibility atomic: readers never see a key whose data is incomplete or not yet durable. That is also what gives read-after-write consistency for new objects.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "When the client closes its connection",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "As soon as the first byte reaches a data node",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "When its metadata entry is committed, after its data is durably stored",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "After the next nightly batch job indexes all of the new objects that arrived that day",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is the metadata service of an object store usually **range-partitioned** by (bucket, key)?",
+   "explanation_md": "Answer: B. LIST with a prefix is a core operation, and sorted ranges serve it efficiently. Hash partitioning would scatter each listing across every partition.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Range partitioning spreads every key evenly at random across all the metadata partitions",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Prefix listing becomes a range scan on few partitions, and hot ranges can split",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It removes the need to replicate metadata",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It makes objects smaller",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store",
+    "object-storage-architecture"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does an object store support uploading a 50 GB file reliably?",
+   "explanation_md": "Answer: A. Multipart upload makes large uploads parallel and resumable. The final \"complete\" call creates one object whose metadata lists the parts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Multipart upload: parts uploaded in parallel and retried independently, then combined",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Splitting it into 50 separate objects that the user must reassemble after downloading",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Compressing the file to under 5 GB first",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A single PUT request with no timeout",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store",
+    "media-upload-cdn"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why does an object store verify **checksums** on write and on read?",
+   "explanation_md": "Answer: B. End-to-end checksums (client-supplied, verified at each step, stored and rechecked on read and during scrubbing) are how silent corruption is caught.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To compress objects",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To detect corruption anywhere on the path before it spreads",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "To decide which data node stores the object, based on the value of its checksum",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "To authenticate the user who is making the request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An object store holds 50 PB of logical data. How much raw capacity is needed with erasure coding 10 + 4?",
+   "explanation_md": "Answer: B. 10 + 4 stores 14 fragments per 10 of data, a 1.4× overhead: 50 × 1.4 = 70 PB. 150 PB is what 3× replication would need.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "200 PB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "70 PB",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "150 PB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "50 PB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A cluster has 10,000 disks with a 2% annual failure rate. About how many disk failures per week should repair automation expect?",
+   "explanation_md": "Answer: C. 10,000 × 2% = 200 failures per year, ÷ 52 ≈ 3.8 per week. At scale, disk failure is a routine weekly event, so re-replication must be automatic and fast.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 200 per week",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 4 per year",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 4 per week",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 1 per month",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Data nodes must store billions of chunks without one filesystem file per chunk. What is the usual layout?",
+   "explanation_md": "Answer: A. Packing chunks into big append-only files avoids per-file filesystem overhead and makes writes sequential. The index enables a single seek per read, and compaction later reclaims deleted space.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Large append-only files holding many chunks, with an index of chunk ID → file, offset, length",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Store chunks only in RAM",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "One file per chunk, in nested directories",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Store all chunks in a single relational database table, with one row and one BLOB per chunk",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A client uploads an object and immediately lists the bucket, but the new key is missing for a few seconds. The listing reads from asynchronously updated metadata replicas. Which change gives read-after-write consistency for listings?",
+   "explanation_md": "Answer: D. Stale replicas cause the gap. Reading from the partition's consistent source (a leader or quorum) makes a committed key visible to the very next listing. Delays and caches make it worse or only hide it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ask clients to wait 10 seconds before every listing request",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Cache listings in the CDN for an hour to make them consistent",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Store listings in the data nodes instead",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Serve listings from the consistent leader or quorum, not replicas",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-object-store",
+    "consistency-cap"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user deletes 10 million objects. How should the store process the deletion?",
+   "explanation_md": "Answer: D. Deleting metadata makes the objects inaccessible right away. Space is then reclaimed lazily by compacting append-only files. Deleting chunks first could leave metadata pointing at missing data.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Keep both the metadata and the data forever",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Erase every chunk synchronously before acknowledging the delete request, even if it takes hours",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Delete chunks first, and remove metadata only when every chunk is gone",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Remove metadata entries first (objects vanish), then reclaim chunk space with background GC",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why might an object store keep **small, frequently read** objects replicated 3× while erasure-coding large objects?",
+   "explanation_md": "Answer: C. Reading or repairing an erasure-coded object involves k nodes, which costs a lot for small, hot objects. For large objects, the storage saved (for example 1.5× instead of 3×) dominates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Replication is more durable than erasure coding in every configuration",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Erasure coding cannot store objects smaller than 1 GB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Small objects read from one node; erasure coding pays off on big data",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Small objects are never read",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An object store loses a disk holding 10 TB of chunks. Repair re-replicates them at 100 MB/s from a single source node, and takes over a day. During that time, other failures risk data loss. What improves this?",
+   "explanation_md": "Answer: D. With chunks scattered across many nodes, each holding a piece of the lost disk's data, hundreds of nodes repair in parallel. Hours become minutes, and the probability of a second loss during the window drops sharply.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use larger disks, so that fewer disks fail in total and there are fewer repairs to run",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Disable repair during business hours",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Wait for a replacement disk and copy the data onto it",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Spread chunks so that many nodes repair the lost data in parallel",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An object store holds 200 billion objects with about 500 bytes of metadata each, replicated 3×. Roughly how much storage does the metadata layer need?",
+   "explanation_md": "Answer: A. 2 × 10¹¹ × 500 B = 10¹⁴ B = 100 TB, and × 3 replicas = 300 TB. The metadata layer is itself a large distributed database. 100 TB forgets the replication.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 300 TB",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 300 GB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 100 TB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 3 PB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-object-store"
+   ],
+   "primary_concept": "design-object-store",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How is a topic's data stored on a broker in a Kafka-like log?",
+   "explanation_md": "Answer: C. Segments make appends sequential and retention cheap (delete whole old segments). A sparse index maps offsets to file positions for fast seeks.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "As rows in a relational table with a primary key on offset",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Only in memory, with no disk storage",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Per partition, as append-only segment files with an offset index",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "As one huge file per topic that is rewritten on every append",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "With `acks=all` and `min.insync.replicas=2` on a replication-factor-3 topic, when is a produce request acknowledged?",
+   "explanation_md": "Answer: D. The leader waits for the in-sync replicas, and at least 2 must be in sync for the write to be accepted. Acknowledged records then survive the loss of any single broker.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Only when all 3 replicas have written it to disk, even if one of them is down",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "When the consumer reads it",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "As soon as the leader receives it in memory",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "When the record is on the leader and at least one other in-sync replica",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do producers send records with the same key to the same partition?",
+   "explanation_md": "Answer: B. hash(key) mod N keeps each key's records in one ordered log. The cost is that a hot key concentrates load on one partition.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It spreads the load evenly regardless of key skew, even when one key is extremely hot",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Order is guaranteed only within a partition, so same-key records stay ordered",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It makes compression impossible",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Partitions can only store one key each",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **log compaction** do to a topic?",
+   "explanation_md": "Answer: A. Compaction turns a topic into a durable \"latest state per key\" changelog, useful for restoring state stores or caches. Time-based retention deletes old segments regardless of key.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Keeps only the latest record per key, dropping older ones",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Merges all partitions into one",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Compresses each record with gzip, keeping all versions of every key in the topic",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Deletes the whole topic after 7 days",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A cluster ingests 500 MB/s with replication factor 3 and keeps data for 3 days. Roughly how much disk is needed?",
+   "explanation_md": "Answer: A. 500 MB/s × 259,200 s ≈ 130 TB, and × 3 replicas ≈ 390 TB. 130 TB forgets replication.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 390 TB",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 3.9 PB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 39 TB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 130 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A consumer group must process 300,000 records/s, and each consumer instance handles 10,000 records/s. What is the minimum number of partitions?",
+   "explanation_md": "Answer: B. 300,000 ÷ 10,000 = 30 consumers are needed, and each partition is read by at most one consumer in a group, so at least 30 partitions are required, plus headroom for growth.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "300",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "30",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "3",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "10",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why can log brokers serve consumers at very high throughput with modest CPU?",
+   "explanation_md": "Answer: B. Appends and reads are sequential, recent data is served from the page cache, and sendfile moves bytes from the cache to the network without user-space copies. Batches amortise the overhead.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "They keep every record in a relational index that is queried for each consumer's next batch",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Sequential disk I/O, the OS page cache, batching and zero-copy transfer to sockets",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "They decode and re-encode every record for each consumer",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "They only work with tiny clusters",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A producer uses `acks=1` (leader only). The leader acknowledges a batch, then crashes before followers fetch it, and a follower becomes leader. What happens to the batch?",
+   "explanation_md": "Answer: A. With acks=1, acknowledgement only means the leader has the record. Durability across failover needs acks=all with min ISR ≥ 2.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It is lost; the new leader never had it",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The new leader waits for the old leader to restart before accepting any new writes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It is recovered from the producer's disk automatically, because producers keep copies",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Consumers receive it twice",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team wants to keep 1 year of events for replays, but local broker disks would cost a fortune. What is the common approach?",
+   "explanation_md": "Answer: D. Object storage is far cheaper per GB and already durable. Brokers keep the hot tail locally and fetch old segments on demand. Compaction changes the semantics, and replication factor 1 risks data loss.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Reduce the replication factor to 1",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Compact all topics, so that only the latest value per key is kept for the full year",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Raise the broker disk sizes tenfold",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Tiered storage: offload old segments to object storage",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Producers retry on timeouts, and duplicates appear in the log when the first attempt actually succeeded. What log-side feature prevents duplicate appends?",
+   "explanation_md": "Answer: D. With a producer ID and sequence numbers, the leader recognises a retried batch it already appended and acknowledges it without writing again. Disabling retries loses data, and locks do not solve the ambiguity.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Disabling retries entirely",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A global lock held by the producer while it is writing each batch to the partition leader",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Consumers deleting duplicates from the log",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Idempotent producers: producer ID plus per-partition sequence numbers, deduped by the broker",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-distributed-log",
+    "retries-idempotency"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team creates topics with 5,000 partitions each \"for future scale\", although the throughput needs about 50. What problems can this cause?",
+   "explanation_md": "Answer: C. Each partition costs file handles, memory and replication traffic, and adds work for the controller during failover and to consumers during rebalancing. Size partitions for realistic growth, not for maximum numbers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ordering becomes global",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Records become larger, because every record has to carry the full list of partitions",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "More metadata and open files, and slower failover and rebalances",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Retention stops working",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the **high watermark** in a replicated log partition?",
+   "explanation_md": "Answer: C. Exposing only fully replicated records means a consumer never reads a record that a leader failover could erase. That keeps consumers consistent across failovers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The highest consumer lag observed",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The maximum partition size before deletion",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The offset up to which every in-sync replica has the records",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The newest offset written to the leader, whether or not any follower has copied it",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-distributed-log",
+    "replication"
+   ],
+   "primary_concept": "design-distributed-log",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why does \"send the whole document on every change, last writer wins\" fail for collaborative editing?",
+   "explanation_md": "Answer: A. When two people edit at once, whichever full copy arrives last wins, and the other person's work vanishes. Operation-based sync (OT/CRDT) preserves both.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Concurrent edits overwrite each other, so one user's changes are silently lost",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It uses too little bandwidth",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Browsers cannot send documents over WebSocket connections, only over plain HTTP requests",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Documents are too small for this approach",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In **Operational Transformation**, what happens to an operation based on an older document revision?",
+   "explanation_md": "Answer: B. OT shifts positions and adjusts operations according to what happened concurrently, so applying them in the server's order converges on the intended result.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It is applied as-is, at its original position in the document, even if the text has shifted since",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The server transforms it against operations applied since, preserving its intent",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It is rejected, and the user must retype the change",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It is merged by timestamp",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What key property do CRDTs provide for collaborative editing?",
+   "explanation_md": "Answer: C. With unique, ordered identifiers per element, CRDT operations can be merged in any order and still give identical results. That suits offline and peer-to-peer use, at the cost of metadata overhead.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Concurrent edits are always rejected, so conflicts can never happen in the first place",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Operations are smaller than with any other technique",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Operations commute: replicas apply them in any order and still converge",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "A central server must order every operation",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should cursor positions and \"who's online\" presence be handled?",
+   "explanation_md": "Answer: C. Presence changes constantly and has no long-term value, so persisting it would bloat the log and storage. It is broadcast best-effort over the session.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Saved in the database on every mouse movement",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Not shown at all",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Broadcast as ephemeral messages, not written to the durable document log",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Stored in the operation log alongside every edit, so that history replays cursor movements",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Editors of the same document connect to many WebSocket servers. With OT, which routing rule is essential?",
+   "explanation_md": "Answer: A. OT needs one ordering point per document. Co-locating a document's sessions on its owner server makes ordering and broadcast local. Independent ordering on several servers diverges.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Route all of a document's editors to the server that owns it",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Route editors randomly, and let each server order operations independently",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Route by the user's country",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Route each editor to the least-loaded server, whichever document they open",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A session server broadcasts each operation to other editors and writes it to the log afterwards. It crashes; users saw edits on screen that are gone when the document reopens. What should change?",
+   "explanation_md": "Answer: C. Persist-then-acknowledge means anything a user has seen confirmed is durable, so the next owner reconstructs the state from the snapshot and the log. Daily snapshots alone lose a day of edits.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Snapshot the document once a day",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store the document only in the clients' browsers, so a server crash cannot lose any edits",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Persist each operation to the durable log before acknowledging and broadcasting it",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Broadcast operations twice for safety",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Opening a busy 2-year-old document is slow, because the server replays 40 million operations. What fixes load time?",
+   "explanation_md": "Answer: D. Snapshots bound the replay to recent operations. The log remains for version history, or can be compacted against snapshots. Deleting operations without a snapshot loses the document.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Delete operations older than a week, together with the document's version history",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Load the operations in parallel on the client",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use a faster network",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Periodic snapshots: load the latest snapshot and replay only later operations",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "At peak, 500,000 documents are open with 4 active editors each, and each editor sends 2 operations/s. Each operation is broadcast to the other 3 editors. Roughly how many deliveries per second is that?",
+   "explanation_md": "Answer: D. Operations: 500,000 × 4 × 2 = 4M/s. Deliveries: 4M × 3 = 12M/s across the session servers. 4 million counts only the incoming operations.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 1 million",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 120 million",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 4 million",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 12 million",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user edits offline on a plane for an hour, then reconnects. With an OT-based design, what happens to their buffered operations?",
+   "explanation_md": "Answer: A. Each buffered operation carries the revision it was based on, so the server transforms it against everything that happened in the meantime and broadcasts the result. Long offline sessions are where CRDTs' merge-anywhere property shines.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "They're sent with their base revision; the server transforms them against intervening ops",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "They overwrite the server's version of the document",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "They are discarded, and the user must reapply the changes manually after reconnecting",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "They are saved as a separate document",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A product needs collaborative notes that work fully offline on phones and laptops, sync peer-to-peer on a local network, and merge later with no central server always reachable. Which approach fits?",
+   "explanation_md": "Answer: D. Without a reachable central authority, OT's server-side ordering is not available. CRDTs converge regardless of delivery order, which fits offline-first and peer-to-peer. LWW loses edits, and locks need a server.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Pessimistic locking of paragraphs through a central lock server",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "OT with a single central server that orders every operation",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Whole-document last-writer-wins sync",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "CRDTs, which merge operations in any order on any replica",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor",
+    "clocks-ordering"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "The session server that owns a popular document dies. Clients reconnect and are routed to a new owner. What must the new owner do before accepting edits?",
+   "explanation_md": "Answer: B. The durable snapshot plus operation log is the source of truth. Rebuilding the state to the latest committed revision lets clients rebase their unacknowledged operations onto it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Accept edits immediately and rebuild the document later in the background",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Load the latest snapshot plus all logged operations since, then resume from that revision",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Start from an empty document and wait for the clients to resend their whole local copies",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Ask the client with the most recent edit to become the server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A CRDT-based editor's documents grow to 20× the size of their visible text after months of editing. Why, and what helps?",
+   "explanation_md": "Answer: B. CRDTs keep identifiers and tombstones so concurrent operations can still be merged. Over time this metadata dominates, so systems compact it, for example once all replicas have seen a version or by encoding runs of characters efficiently.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "CRDTs duplicate the document on every keystroke, so each edit adds a full copy",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Tombstones and per-character IDs pile up; compact them",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The documents contain hidden images",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The WebSocket protocol adds padding",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-collaborative-editor"
+   ],
+   "primary_concept": "design-collaborative-editor",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  }
+ ]
+}

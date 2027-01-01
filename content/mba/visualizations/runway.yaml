@@ -1,0 +1,26 @@
+type: calculator
+title: "ลองปรับ: เงินสดหมดเดือนไหน"
+description: >-
+  เงินสดคงเหลือรายเดือนของบริการที่มีลูกค้า 1,000 รายและเงินสด 5.04 ล้านบาท ปรับค่าใช้จ่ายคงที่ การจ้างเพิ่ม และจำนวนลูกค้า แล้วดู runway
+config:
+  inputs:
+    - {id: cust, kind: range, label: จำนวนลูกค้า, min: 500, max: 2500, step: 100, default: 1000, unit: " ราย"}
+    - {id: fixed, kind: range, label: ค่าใช้จ่ายคงที่ต่อเดือน, min: 500000, max: 1500000, step: 50000, default: 900000, unit: " บาท"}
+    - {id: hire, kind: toggle, label: "จ้างเพิ่มสองคน เดือนละ 180,000 บาท"}
+  values:
+    - {id: burn, label: net burn ต่อเดือน, formula: fixed + 180000 * hire - 480 * cust, unit: " บาท"}
+    - {id: run, label: runway, formula: "if(burn > 0, 5040000 / burn, 0 / 0)", digits: 1, unit: " เดือน", none: ไม่เผาเงินแล้ว}
+    - {id: need, label: ลูกค้าที่ต้องมีจึงหยุดเผาเงิน, formula: ceil((fixed + 180000 * hire) / 480), unit: " ราย"}
+  chart:
+    kind: line
+    x: {label: เดือนที่, min: 0, max: 24}
+    y: {label: เงินสดคงเหลือ, unit: " บาท", min: 0, max: 8000000}
+    series: [{label: เงินสดคงเหลือ, formula: "if(5040000 - burn * x >= 0, 5040000 - burn * x, 0 / 0)"}]
+    marks: [{x: run, y: 0, label: เงินหมด}]
+  messages:
+    - {when: burn <= 0, tone: ok, text: "contribution จากลูกค้าคุมค่าใช้จ่ายคงที่ได้แล้ว การระดมทุนกลายเป็นทางเลือก ไม่ใช่ความจำเป็น"}
+    - {when: run < 9, tone: error, text: "เหลือ {{run}} การระดมทุนมักใช้เวลาราวครึ่งปี ต้องเริ่มหรือลดค่าใช้จ่ายตั้งแต่ตอนนี้"}
+    - {tone: info, text: "เหลือ {{run}} ถ้าจะหยุดเผาเงินเองต้องมีลูกค้า {{need}}"}
+cases:
+  - {values: {burn: 420000, run: 12, need: 1875}, tone: info}
+  - {with: {hire: true}, values: {burn: 600000, run: 8.4}, tone: error}

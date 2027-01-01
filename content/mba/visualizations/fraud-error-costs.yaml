@@ -1,0 +1,30 @@
+type: calculator
+title: "ลองปรับต้นทุนความผิดพลาด: ระบบไหนดีกว่า"
+description: >-
+  ระบบตรวจทุจริต ก จับได้มากแต่เตือนผิดมาก ระบบ ข เตือนผิดน้อยแต่หลุดมาก ปรับความเสียหายต่อทุจริตที่หลุดและต้นทุนต่อการเตือนผิด แล้วเทียบต้นทุนรวม
+config:
+  inputs:
+    - {id: fn, kind: range, label: เสียหายต่อทุจริตที่หลุดหนึ่งราย, min: 500, max: 10000, step: 500, default: 5000, unit: " บาท"}
+    - {id: fp, kind: range, label: ต้นทุนต่อการเตือนผิดหนึ่งราย, min: 50, max: 1000, step: 50, default: 100, unit: " บาท"}
+  values:
+    - {id: a, label: ระบบ ก รวม, formula: 20 * fn + 400 * fp, unit: " บาท"}
+    - {id: b, label: ระบบ ข รวม, formula: 40 * fn + 50 * fp, unit: " บาท"}
+    - {id: none_cost, label: ไม่ตรวจเลย (accuracy 99%), formula: 100 * fn, unit: " บาท"}
+    - {id: best, formula: "min(a, b, none_cost)"}
+  chart:
+    kind: bar
+    label: ต้นทุนรวมจากความผิดพลาด
+    unit: " บาท"
+    highlight: ต่ำสุด
+    bars:
+      - {label: ระบบ ก (precision 16.7%), to: a, highlight: a == best}
+      - {label: ระบบ ข (precision 54.5%), to: b, highlight: b == best}
+      - {label: ไม่ตรวจเลย, to: none_cost, highlight: none_cost == best}
+  messages:
+    - {when: none_cost == best, tone: error, text: "ต้นทุนเตือนผิดสูงเทียบกับความเสียหาย จนใช้ระบบใดก็ไม่ดีกว่าไม่ตรวจเลย"}
+    - {when: a < b, tone: info, text: "ระบบ ก ถูกกว่าแม้ precision ต่ำกว่า เพราะทุจริตที่หลุดแพงกว่าการเตือนผิดมาก"}
+    - {when: b < a, tone: info, text: "เมื่อเตือนผิดแพงขึ้น ระบบ ข กลับดีกว่า โมเดลเดียวกันแต่ต้นทุนธุรกิจต่างกัน คำตอบจึงต่างกัน"}
+    - {tone: info, text: "สองระบบต้นทุนเท่ากัน"}
+cases:
+  - {values: {a: 140000, b: 205000}, tone: info}
+  - {with: {fp: 500}, values: {a: 300000, b: 225000}, tone: info}

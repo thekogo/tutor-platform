@@ -1,0 +1,33 @@
+type: calculator
+title: "ลองเพิ่มฟีเจอร์: ช่องว่าง WTP กับต้นทุนกว้างขึ้นจริงไหม"
+description: >-
+  บริษัท ก ในตัวอย่างเพิ่มฟีเจอร์ที่ทำให้ WTP และต้นทุนสูงขึ้น ปรับสองค่านี้ แล้วเทียบมูลค่าที่สร้างกับบริษัท ข และ ค
+config:
+  inputs:
+    - {id: dw, kind: range, label: WTP ที่เพิ่ม, min: 0, max: 2000, step: 100, default: 500, unit: " บาท"}
+    - {id: dc, kind: range, label: ต้นทุนที่เพิ่ม, min: 0, max: 2000, step: 100, default: 800, unit: " บาท"}
+  values:
+    - {id: gap, label: มูลค่าที่ ก สร้าง, formula: 3000 + dw - dc, unit: " บาทต่อเครื่อง"}
+    - {id: change, label: เปลี่ยนจากเดิม, formula: dw - dc, unit: " บาท"}
+    - {id: vs, label: ห่างจาก ข, formula: gap - 3500, unit: " บาท"}
+  chart:
+    kind: bar
+    label: ช่องว่างระหว่างต้นทุนกับ WTP
+    unit: " บาท"
+    min: 0
+    max: 7500
+    highlight: บริษัท ก หลังเพิ่มฟีเจอร์
+    bars:
+      - {label: ก เดิม, from: 2000, to: 5000}
+      - {label: ก ใหม่, from: 2000 + dc, to: 5000 + dw, highlight: 1}
+      - {label: ข, from: 3000, to: 6500}
+      - {label: ค, from: 1600, to: 4200}
+  messages:
+    - {when: dw == 0 and dc == 0, tone: info, text: "ยังไม่เปลี่ยนอะไร ก สร้างมูลค่า {{gap}} เป็นรอง ข"}
+    - {when: change < 0, tone: error, text: "ลูกค้าเห็นค่าของฟีเจอร์น้อยกว่าที่มันแพงขึ้น ช่องว่างแคบลง นี่ไม่ใช่ความแตกต่างแต่เป็นต้นทุน"}
+    - {when: change == 0, tone: info, text: "WTP เพิ่มเท่าต้นทุน สินค้าหรูขึ้นแต่ไม่ได้เปรียบขึ้น"}
+    - {when: vs > 0, tone: ok, text: "ช่องว่างกว้างกว่า ข แล้ว มีที่ให้เลือกว่าจะเก็บเป็นกำไรหรือตั้งราคาให้ลูกค้าคุ้มกว่า"}
+    - {tone: ok, text: "ช่องว่างกว้างขึ้น {{change}} ฟีเจอร์นี้สร้างมูลค่าจริง แม้ยังไม่แซง ข"}
+cases:
+  - {values: {gap: 2700, change: -300, vs: -800}, tone: error}
+  - {with: {dw: 1500, dc: 500}, values: {gap: 4000, vs: 500}, tone: ok}

@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับ: สั่งครั้งละเท่าไรจึงถูกสุด"
+description: >-
+  ต้นทุนสั่ง ต้นทุนถือครอง และต้นทุนรวมต่อปีตามปริมาณสั่งต่อครั้งของร้านวัสดุก่อสร้าง ปรับปริมาณสั่ง ต้นทุนสั่งต่อครั้ง และต้นทุนถือครอง
+config:
+  inputs:
+    - {id: q, kind: range, label: สั่งครั้งละ, min: 100, max: 2000, step: 50, default: 1000, unit: " ท่อ"}
+    - {id: s, kind: range, label: ต้นทุนต่อการสั่งหนึ่งครั้ง, min: 50, max: 1000, step: 50, default: 450, unit: " บาท"}
+    - {id: h, kind: range, label: ต้นทุนถือครองต่อท่อต่อปี, min: 10, max: 60, step: 5, default: 30, unit: " บาท"}
+  values:
+    - {id: eoq, label: EOQ, formula: sqrt(24000 * s / h), unit: " ท่อ"}
+    - {id: order, label: ต้นทุนสั่ง, formula: 12000 / q * s, unit: " บาทต่อปี"}
+    - {id: hold, label: ต้นทุนถือครอง, formula: q / 2 * h, unit: " บาทต่อปี"}
+    - {id: total, label: รวม, formula: order + hold, unit: " บาทต่อปี"}
+    - {id: extra, label: แพงกว่าจุดต่ำสุด, formula: (total / sqrt(24000 * s * h) - 1) * 100, digits: 1, unit: "%"}
+  chart:
+    kind: line
+    x: {label: ปริมาณสั่งต่อครั้ง, unit: " ท่อ", min: 100, max: 2000}
+    y: {label: ต้นทุนต่อปี, unit: " บาท", min: 0, max: 60000}
+    series:
+      - {label: รวม, formula: 12000 / x * s + x / 2 * h}
+      - {label: ต้นทุนสั่ง, formula: 12000 / x * s}
+      - {label: ต้นทุนถือครอง, formula: x / 2 * h}
+    marks: [{x: q, y: total, label: ที่เลือก}, {x: eoq, label: EOQ}]
+  messages:
+    - {when: extra < 0.5, tone: ok, text: "อยู่ที่ EOQ หรือใกล้มาก ต้นทุนสั่งกับต้นทุนถือครองเท่ากันพอดีที่จุดนี้"}
+    - {when: extra < 10, tone: ok, text: "ห่างจาก EOQ แต่แพงขึ้นแค่ {{extra}} ก้นกราฟแบน จึงปัดให้ลงตัวกับขนาดลังหรือคันรถได้"}
+    - {when: q > eoq, tone: info, text: "สั่งครั้งละมาก สินค้าค้างเยอะ ต้นทุนถือครองนำ แพงกว่าจุดต่ำสุด {{extra}}"}
+    - {tone: info, text: "สั่งครั้งละน้อย ต้องสั่งบ่อย ต้นทุนสั่งนำ แพงกว่าจุดต่ำสุด {{extra}}"}
+cases:
+  - {with: {q: 600}, values: {eoq: 600, order: 9000, hold: 9000, total: 18000, extra: 0}, tone: ok}
+  - {values: {total: 20400, extra: 13.3}, tone: info}

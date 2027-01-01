@@ -1,0 +1,35 @@
+type: calculator
+title: "ลองปรับ: ผลต่างนี้จริงหรือบังเอิญ"
+description: >-
+  ผลต่างอัตราซื้อของปุ่มแบบใหม่กับแบบเดิมพร้อมช่วงความเชื่อมั่น 95% ปรับอัตราซื้อของแต่ละกลุ่มและจำนวนคนต่อกลุ่ม
+  ถ้าขอบล่างของช่วงอยู่เหนือศูนย์ ผลต่างมีนัยสำคัญ
+config:
+  inputs:
+    - {id: a, kind: range, label: อัตราซื้อกลุ่มควบคุม, min: 1, max: 10, step: 0.1, default: 4, unit: "%"}
+    - {id: b, kind: range, label: อัตราซื้อกลุ่มทดลอง, min: 1, max: 10, step: 0.1, default: 4.6, unit: "%"}
+    - {id: n, kind: range, label: จำนวนคนต่อกลุ่ม, min: 1000, max: 40000, step: 1000, default: 20000, unit: " คน"}
+  values:
+    - {id: v, formula: a * (100 - a) + b * (100 - b)}
+    - {id: d, label: lift สัมบูรณ์, formula: b - a, digits: 1, unit: " จุด"}
+    - {id: rel, label: lift สัมพัทธ์, formula: d / a * 100, digits: 1, unit: "%"}
+    - {id: se, formula: sqrt(v / n)}
+    - {id: lo, label: ขอบล่าง CI 95%, formula: d - 1.96 * se, digits: 2, unit: " จุด"}
+    - {id: hi, label: ขอบบน CI 95%, formula: d + 1.96 * se, digits: 2, unit: " จุด"}
+    - {id: z, label: z, formula: d / se, digits: 2}
+  chart:
+    kind: line
+    x: {label: จำนวนคนต่อกลุ่ม, unit: " คน", min: 1000, max: 40000}
+    y: {label: ผลต่างอัตราซื้อ, unit: " จุดเปอร์เซ็นต์", digits: 2}
+    series:
+      - {label: ขอบบน CI, formula: d + 1.96 * sqrt(v / x)}
+      - {label: ขอบล่าง CI, formula: d - 1.96 * sqrt(v / x)}
+    marks: [{x: n, label: ที่เลือก}]
+    references: [{at: d, label: ผลต่างที่วัดได้}]
+  messages:
+    - {when: lo > 0, tone: ok, text: "ช่วง {{lo}} ถึง {{hi}} ไม่คร่อมศูนย์ จึงมีนัยสำคัญ คำถามต่อไปคือขอบล่างคุ้มค่าทางธุรกิจหรือไม่"}
+    - {when: hi < 0, tone: error, text: "ช่วง {{lo}} ถึง {{hi}} อยู่ใต้ศูนย์ทั้งช่วง แบบใหม่แย่กว่าเดิมอย่างมีนัยสำคัญ"}
+    - {tone: info, text: "ช่วง {{lo}} ถึง {{hi}} คร่อมศูนย์ ยังสรุปไม่ได้ว่าต่างกันจริง ผลต่างเล็กต้องใช้คนมากขึ้นจึงจะเห็น"}
+cases:
+  - {values: {d: 0.6, rel: 15, lo: 0.2, hi: 1, z: 2.96}, tone: ok}
+  - {with: {n: 5000}, values: {z: 1.48}, tone: info}
+  - {with: {b: 3}, values: {d: -1}, tone: error}

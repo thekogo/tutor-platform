@@ -1,0 +1,29 @@
+type: calculator
+title: "ลองปรับ: ส่งออกหรือไปตั้งโรงงาน"
+description: >-
+  ต้นทุนรวมต่อปีของการส่งออกจากไทยกับการผลิตในประเทศเป้าหมาย ปรับยอดขาย ภาษีนำเข้า และค่าขนส่ง แล้วดูจุดที่สองทางเท่ากัน
+config:
+  inputs:
+    - {id: q, kind: range, label: ยอดขายต่อปี, min: 100, max: 1500, step: 50, default: 300, unit: " พันชิ้น"}
+    - {id: tariff, kind: range, label: ภาษีนำเข้า, min: 0, max: 40, step: 5, default: 20, unit: "%"}
+    - {id: ship, kind: range, label: ค่าขนส่งต่อชิ้น, min: 0, max: 30, step: 5, default: 10, unit: " บาท"}
+  values:
+    - {id: unit_cost, label: ต้นทุนส่งออกต่อชิ้น, formula: 100 + ship + tariff, unit: " บาท"}
+    - {id: be, label: จุดคุ้มทุน, formula: "if(unit_cost > 112, 9000 / (unit_cost - 112), 0 / 0)", unit: " พันชิ้นต่อปี", none: ส่งออกถูกกว่าเสมอ}
+    - {id: save, label: ตั้งโรงงานประหยัดกว่า, formula: (q * unit_cost - 9000 - q * 112) / 1000, digits: 1, unit: " ล้านบาทต่อปี"}
+  chart:
+    kind: line
+    x: {label: ยอดขายต่อปี, unit: " พันชิ้น", min: 0, max: 1500}
+    y: {label: ต้นทุนรวม, unit: " ล้านบาท", min: 0, max: 250}
+    series:
+      - {label: ส่งออก, formula: unit_cost * x / 1000}
+      - {label: ผลิตที่นั่น, formula: 9 + 112 * x / 1000}
+    marks: [{x: q, label: คาดว่าขาย}, {x: be, y: unit_cost * be / 1000, label: เท่ากัน}]
+  messages:
+    - {when: unit_cost <= 112, tone: ok, text: "ส่งออกชิ้นละ {{unit_cost}} ไม่แพงกว่าผลิตที่นั่น (112 บาท) ไม่มียอดขายใดที่ทำให้โรงงานคุ้ม"}
+    - {when: save < 0, tone: info, text: "ยอดยังต่ำกว่าจุดคุ้มทุน {{be}} ส่งออกถูกกว่า และถอยออกง่ายกว่าถ้าตลาดไม่เป็นไปตามคาด"}
+    - {tone: ok, text: "ยอดเกินจุดคุ้มทุน {{be}} ตั้งโรงงานประหยัด {{save}} แต่ต้องมั่นใจว่ายอดจะอยู่ระดับนี้จริง เพราะต้นทุนคงที่ถอนไม่ได้"}
+cases:
+  - {values: {unit_cost: 130, be: 500, save: -3.6}, tone: info}
+  - {with: {q: 800}, values: {save: 5.4}, tone: ok}
+  - {with: {tariff: 0}, values: {be: none}, tone: ok}

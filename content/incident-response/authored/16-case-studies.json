@@ -1,0 +1,1260 @@
+{
+ "lessons": [
+  {
+   "concept": "case-solarwinds",
+   "body_md": "# Case study: SolarWinds SUNBURST\n\n## แนวคิดหลัก\n\nSUNBURST คือ backdoor ที่ถูกฝังเข้าไปใน update ของซอฟต์แวร์ IT monitoring ชื่อ SolarWinds Orion เป็นตัวอย่างคลาสสิกของการโจมตีห่วงโซ่อุปทาน (supply-chain compromise) ที่ทำให้คำถามของ incident responder เปลี่ยนจาก \"เครื่องไหนติด\" เป็น \"เราไว้ใจอะไรได้บ้าง\"\n\nข้อเท็จจริงที่ควรจำ (จาก FireEye/Mandiant และ CISA):\n\n- FireEye เผยแพร่การวิเคราะห์ SUNBURST เมื่อ 13 ธันวาคม 2020 และตั้งชื่อกลุ่มผู้โจมตีว่า UNC2452 (ภายหลัง Mandiant รวมกลุ่มนี้เข้ากับ APT29)\n- CISA ระบุว่ากิจกรรมเริ่ม \"อย่างน้อยตั้งแต่มีนาคม 2020\" update ที่ถูกแก้ไขถูกเผยแพร่ผ่านเว็บไซต์ update ของ SolarWinds ช่วงมีนาคมถึงพฤษภาคม 2020\n- ไฟล์อันตรายคือ `SolarWinds.Orion.Core.BusinessLayer.dll` ที่ถูกแทรกใน build pipeline และ **ถูก sign ด้วย code-signing certificate จริงของ SolarWinds** การตรวจ digital signature จึงไม่ช่วยอะไร\n- หลังติดตั้ง backdoor จะ \"หลับ\" (dormant) ราวสองสัปดาห์ แล้วจึงติดต่อ C2 ผ่าน DNS ด้วย subdomain ที่สร้างจากอัลกอริทึม และเลียนแบบ protocol ของ Orion Improvement Program เพื่อให้ traffic ดูปกติ\n- SUNBURST มีรายชื่อ process/service ของเครื่องมือ forensic และ antivirus เพื่อหลบเลี่ยง ในอย่างน้อยหนึ่งกรณีพบ TEARDROP ซึ่งเป็น dropper ที่ทำงานในหน่วยความจำและติดตั้ง Cobalt Strike BEACON\n- ผู้โจมตีชอบใช้ credential และ remote access ที่ถูกต้องมากกว่ามัลแวร์: ตั้ง hostname ของเครื่อง C2 ให้ตรงกับชื่อเครื่องในองค์กรเหยื่อ ใช้ VPS ที่ IP อยู่ในประเทศเดียวกับเหยื่อ ใช้ credential สำหรับ lateral movement คนละชุดกับที่ใช้ remote access และถอด backdoor ออกเมื่อได้สิทธิ์เข้าถึงแบบ \"ถูกต้อง\" แล้ว\n- CISA (AA20-352A) พบการขโมย SAML token-signing certificate เพื่อปลอม token และการเพิ่ม federation trust ใหม่ รวมถึงพบช่องทางเข้าอื่นที่ไม่เกี่ยวกับ SolarWinds เช่น password spraying\n\n## ตัวอย่าง\n\nไทม์ไลน์ย่อของการตรวจพบและตอบสนอง:\n\n| ช่วงเวลา | เหตุการณ์ |\n|---|---|\n| มี.ค.-พ.ค. 2020 | update ที่มี backdoor ถูก sign และเผยแพร่ |\n| ปลาย 2020 | ที่ FireEye มีการลงทะเบียนอุปกรณ์ MFA เครื่องที่สองบนบัญชีพนักงาน จนเป็นจุดเริ่มการสืบสวน (Kevin Mandia ยืนยันในการให้การต่อวุฒิสภาสหรัฐ 23 ก.พ. 2021) |\n| ระหว่างสืบสวน | ทีมราวหนึ่งร้อยคนไล่ lead จนหมด พบว่าหลักฐานเก่าที่สุดอยู่ที่ SolarWinds server จึง decompile update ที่มีไฟล์ราว 18,000 ไฟล์ |\n| 13 ธ.ค. 2020 | FireEye เผยแพร่ SUNBURST พร้อม countermeasure; CISA ออก Emergency Directive 21-01 สั่งหน่วยงานรัฐตัดการเชื่อมต่อ Orion ที่ได้รับผลกระทบ |\n| 17 ธ.ค. 2020 | CISA ออก AA20-352A แนะนำให้ถือว่า identity trust store ทั้งหมดถูกยึด หากพบการใช้ credential ผู้ดูแลหรือ SAML ในทางมิชอบ |\n\nMandia ให้การว่า implant ไปถึงองค์กรจำนวนหลักหมื่น แต่การโจมตีขั้นที่สองเกิดกับองค์กรจำนวนน้อยกว่ามาก (หลักสิบถึงราวหนึ่งร้อย ตามตัวเลขที่ Microsoft และรัฐบาลรายงาน) นี่คือเหตุผลที่การมี Orion รุ่นที่ได้รับผลกระทบ ยังไม่ได้แปลว่าผู้โจมตีลงมือในองค์กรนั้นแล้ว\n\nการตัดสินใจสำคัญที่ Mandiant แนะนำ: แยก Orion server และบล็อก egress, จำกัดการเชื่อมต่อไปยัง Tier 0, หมุนรหัสผ่านบัญชีที่เข้าถึง Orion และ **เก็บหลักฐานก่อน upgrade** เพราะการ upgrade ทับอาจทำลายหลักฐานและไม่ได้ลบ backdoor อื่นที่ผู้โจมตีวางไว้\n\n## สมมติฐานและการตรวจสอบ\n\n- **H1: มีเพียง backdoor ขั้นแรก** (ติดตั้ง update และส่ง DNS beacon) แต่ยังไม่มีการลงมือต่อ หลักฐานที่ช่วยยืนยันหรือหักล้าง: การเชื่อมต่อจาก Orion server ไปยัง C2 ขั้นที่สอง, การ logon ผิดปกติจาก ASN ที่ไม่เคยเห็น, ร่องรอย TEARDROP/BEACON ในหน่วยความจำ\n- **H2: ผู้โจมตีย้ายไปใช้ identity แล้ว** ตรวจ federation trust ที่ถูกเพิ่ม, การเปลี่ยน token-signing certificate, token ที่ไม่มี logon event คู่กันที่ IdP และการลงทะเบียนอุปกรณ์ MFA ใหม่\n- **Blind spot:** การไม่มี Orion ไม่ได้พิสูจน์ว่าปลอดภัย เพราะ CISA พบช่องทางเข้าอื่น การล้าง Orion server ก็ไม่ได้พิสูจน์ว่าผู้โจมตีออกไปแล้ว เพราะผู้โจมตีถอด backdoor ออกเองเมื่อได้ credential ที่ถูกต้อง\n- **การเลียนแบบ hostname** ทำให้ allowlist ตามชื่อเครื่องใช้ไม่ได้ ให้ดู IP, ASN และ impossible travel แทน แล้วไล่ดูทุก login จาก ASN ที่น่าสงสัย\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เชื่อ update เพราะ signature ถูกต้อง ทั้งที่ signature บอกแค่ว่าใครเป็นผู้ build ไม่ได้บอกว่าโค้ดสะอาด\n- upgrade Orion ทันทีโดยไม่เก็บ image และหน่วยความจำ ทำให้เสียหลักฐานที่จะใช้ scope\n- reset รหัสผ่านทีละบัญชี ขณะที่ token-signing certificate ถูกขโมยไปแล้ว ผู้โจมตีจึงยังปลอม token ได้ต่อ\n- ประสานงาน IR ผ่านอีเมลขององค์กรที่ผู้โจมตีอ่านได้อยู่ (CISA แนะนำการสื่อสารแบบ out-of-band)\n- ไล่ปิด foothold ทีละจุดเมื่อพบ แทนที่จะ scope ให้ครบแล้วขับไล่พร้อมกัน\n\n## ในงานจริง\n\nเมื่อ vendor แจ้งว่าซอฟต์แวร์ถูกฝัง backdoor: ระบุเครื่องที่ติดตั้งรุ่นที่ได้รับผลกระทบ เก็บหลักฐาน แยกเครื่อง แล้ว scope แยกสองชั้น คือชั้น implant และชั้น identity โดยใช้ DNS log, proxy log, IdP sign-in log และ log การเปลี่ยนแปลง federation ถ้าพบการใช้ SAML ในทางมิชอบ ให้วางแผนสร้าง identity และ trust ใหม่ทั้งหมด (หมุน token-signing certificate, reset KRBTGT สองครั้ง, หมุน secret) ไม่ใช่แก้ทีละบัญชี\n\n**สรุปบรรทัดเดียว:** signature ที่ถูกต้องไม่ได้แปลว่าไว้ใจได้ และเมื่อผู้โจมตีได้ identity ไปแล้ว ขอบเขตของเหตุการณ์คือ trust ทั้งระบบ ไม่ใช่แค่เครื่องที่ติดมัลแวร์\n\n### แหล่งอ้างอิง\n\n- https://cloud.google.com/blog/topics/threat-intelligence/evasive-attacker-leverages-solarwinds-supply-chain-compromises-with-sunburst-backdoor\n- https://www.cisa.gov/news-events/cybersecurity-advisories/aa20-352a\n- https://www.govinfo.gov/content/pkg/CHRG-117shrg45485/html/CHRG-117shrg45485.htm\n"
+  },
+  {
+   "concept": "case-colonial-pipeline",
+   "body_md": "# Case study: Colonial Pipeline ransomware\n\n## แนวคิดหลัก\n\nColonial Pipeline เดินระบบท่อส่งน้ำมันยาวกว่า 5,500 ไมล์ ซึ่งส่งเชื้อเพลิงเกือบครึ่งหนึ่งที่ใช้บนชายฝั่งตะวันออกของสหรัฐ เหตุการณ์เดือนพฤษภาคม 2021 สอนเรื่องสำคัญว่า **การควบคุมความเสียหาย (containment) เป็นการตัดสินใจทางธุรกิจ** และเมื่อระบบ IT กับ OT (operational technology) แยกกันไม่ชัด การตัดสินใจหยุดเชิงป้องกันอาจกระทบกว้างกว่าตัวมัลแวร์เอง\n\nข้อเท็จจริงจากคำให้การของ CEO Joseph Blount ต่อคณะกรรมาธิการวุฒิสภาสหรัฐ (8 มิ.ย. 2021) และ CISA:\n\n- ผู้โจมตีเข้ามาทาง **VPN profile เก่า (legacy) ที่ไม่ควรถูกใช้งานแล้ว และใช้การยืนยันตัวตนแบบ single-factor** Blount ระบุว่ารหัสผ่านไม่ได้เดาง่าย ส่วนวิธีที่ผู้โจมตีได้รหัสผ่านไปยังอยู่ระหว่างสืบสวนตอนที่ให้การ\n- การบุกรุกถูกพบบนเครือข่าย IT ข้อความเรียกค่าไถ่ (ransom note) ระบุว่าข้อมูลถูกขโมยออกไปด้วย ไม่ใช่แค่ถูกเข้ารหัส\n- บริษัทตัดสินใจหยุดระบบท่อทั้งหมด Blount ให้เหตุผลว่า ถ้ามีโอกาสแม้หนึ่งเปอร์เซ็นต์ที่ระบบ OT ถูกยึด ก็คุ้มที่จะหยุดท่อ CISA (AA21-131A) ระบุว่าบริษัทตัดการเชื่อมต่อระบบ OT บางส่วนเชิงรุกเพื่อความปลอดภัย และไม่มีสิ่งบ่งชี้ว่าผู้โจมตีเคลื่อนเข้าไปใน OT\n- FBI และ CISA ระบุว่าผู้อยู่เบื้องหลังคือ DarkSide ซึ่งเป็น ransomware-as-a-service (RaaS) ที่ผู้พัฒนาแบ่งรายได้กับ affiliate ผู้ลงมือ และใช้ double extortion (เข้ารหัสและขู่เปิดเผยข้อมูล)\n\n## ตัวอย่าง\n\n| วัน | เหตุการณ์และการตัดสินใจ |\n|---|---|\n| ศุกร์ 7 พ.ค. 2021 | พนักงานพบ ransom note บนระบบ IT บริษัทหยุดท่อทั้งระบบ ติดต่อ FBI ภายในไม่กี่ชั่วโมง CISA เข้าร่วมการประชุมกับ FBI ในวันเดียวกัน Mandiant เป็นผู้นำการสืบสวน forensic |\n| 8 พ.ค. | Blount ตัดสินใจจ่ายค่าไถ่ราว 75 bitcoin (ประมาณ 4.4 ล้านดอลลาร์ในขณะนั้น) |\n| 11 พ.ค. | CISA และ FBI ออก AA21-131A เรื่อง DarkSide |\n| บ่ายวันพุธ 12 พ.ค. | ระบบท่อเริ่มกลับมาทำงาน (Blount: หยุดตั้งแต่วันศุกร์ถึงบ่ายวันพุธถัดไป) การฟื้นฟูเต็มรูปแบบใช้เวลาอีกหลายเดือน |\n| 7 มิ.ย. | กระทรวงยุติธรรมสหรัฐยึดคืน 63.7 bitcoin (มูลค่ากว่า 2.3 ล้านดอลลาร์ในขณะนั้น) โดยการติดตามธุรกรรม |\n\nBlount ให้การว่าเครื่องมือถอดรหัสที่ได้จากผู้โจมตี \"ช่วยได้แต่ไม่สมบูรณ์\" บทเรียนคือการจ่ายเงินไม่ได้ทำให้ไม่ต้องกู้คืนจาก backup และการแจ้งหน่วยงานบังคับใช้กฎหมายตั้งแต่ต้นทำให้ติดตามเงินได้บางส่วน\n\n## สมมติฐานและการตรวจสอบ\n\n- **H: ผู้โจมตีเข้าถึง OT** หลักฐานที่ช่วยวินิจฉัยได้ดีคือ log ของ firewall/DMZ ระหว่าง IT กับ OT, การ authenticate ไปยัง jump host และ HMI, และการตรวจความถูกต้องของ OT asset ในช่วงเวลาของการบุกรุก **Blind spot:** ถ้า log ที่ขอบ IT/OT เก็บไว้สั้นกว่าระยะเวลาที่ผู้โจมตีอยู่ในระบบ การ \"ไม่พบ\" ใน log นั้นไม่ได้หักล้างสมมติฐาน\n- **H: ข้อมูลถูกขโมยจริงตามที่ note อ้าง** ดูปริมาณ egress จาก file server, การบีบอัดไฟล์เพื่อเตรียมส่งออก (staging) และการอัปโหลดไปยัง cloud storage ตัว note เองไม่ใช่หลักฐาน\n- **H: entry point คือ VPN** ตรวจ VPN log หา login ที่สำเร็จบน profile ที่เงียบมานาน แล้วไล่หาบัญชี remote access อื่นที่ไม่มี MFA log บอกว่ามีการ login สำเร็จ แต่ไม่ได้บอกว่ารหัสผ่านหลุดไปอย่างไร\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- รอให้มีหลักฐานว่า OT ติดก่อนจึงจะแยกระบบ ในสภาพแวดล้อมที่กระทบความปลอดภัยของคนและไม่รู้ขอบเขต segmentation\n- restore ระบบก่อนปิดช่องทางเข้า (VPN profile เก่ายังเปิดอยู่) ผู้โจมตีจึงกลับเข้ามาได้อีก\n- ใช้ decryptor บนข้อมูลจริงโดยไม่สำรองไฟล์ที่ถูกเข้ารหัสไว้ก่อน\n- เชื่อคำอ้างใน ransom note โดยไม่ตรวจหลักฐาน egress\n- ไม่มีแผนให้ OT ทำงานต่อได้เมื่อ IT ล่ม ทำให้ต้องหยุดทั้งธุรกิจ\n\n## ในงานจริง\n\nCISA แนะนำใน AA21-131A ให้แยก IT กับ OT ด้วย DMZ, บังคับ MFA สำหรับ remote access, ทำให้ OT ทำงานในระดับที่จำเป็นได้แม้ IT ถูกยึด, ทดสอบการควบคุมแบบ manual เป็นประจำ และเก็บ backup แบบ offline ที่ทดสอบแล้ว ใน tabletop exercise ให้ฝึกคำถาม \"ถ้า IT ล่ม เราจะหยุด OT หรือไม่ และใครเป็นผู้ตัดสินใจ\" ล่วงหน้า\n\n**สรุปบรรทัดเดียว:** บัญชี remote access ที่ถูกลืมและไม่มี MFA เพียงบัญชีเดียวเปิดทางได้ และการตัดสินใจ containment ที่ดีต้องชั่งความเสี่ยงด้านความปลอดภัยกับผลกระทบทางธุรกิจ บนข้อเท็จจริงที่รู้ในขณะนั้น\n\n### แหล่งอ้างอิง\n\n- https://www.govinfo.gov/content/pkg/CHRG-117shrg46569/html/CHRG-117shrg46569.htm\n- https://www.cisa.gov/news-events/cybersecurity-advisories/aa21-131a\n- https://www.justice.gov/usao-ndca/pr/department-justice-seizes-23-million-cryptocurrency-paid-ransomware-extortionists\n- https://www.cisa.gov/news-events/news/attack-colonial-pipeline-what-weve-learned-what-weve-done-over-past-two-years\n"
+  },
+  {
+   "concept": "case-notpetya-maersk",
+   "body_md": "# Case study: NotPetya at Maersk\n\n## แนวคิดหลัก\n\nNotPetya (27 มิถุนายน 2017) ดูเหมือน ransomware เพราะแสดงหน้าจอเรียกค่าไถ่ แต่ CISA สรุปว่ามันทำตัวเหมือน **มัลแวร์ทำลายล้าง (destructive malware/wiper)** มากกว่า: key ไม่มีความเชื่อมโยงที่พิสูจน์ได้กับ ID ที่แสดงให้เหยื่อ การจ่ายเงินจึงไม่น่าจะกู้ไฟล์คืนได้ และอีเมลสำหรับติดต่อจ่ายเงินก็ถูกปิดไปแล้ว\n\nข้อเท็จจริงที่ควรจำ:\n\n- **ช่องทางแรก:** update ของซอฟต์แวร์บัญชีภาษีของยูเครนชื่อ M.E.Doc ซึ่งผู้โจมตีมี backdoor ในสภาพแวดล้อมพัฒนาตั้งแต่ 14 เมษายน 2017 (CISA)\n- **การแพร่กระจาย:** ขโมย credential ด้วย Mimikatz ที่ดัดแปลง แล้วใช้ WMIC หรือ PsExec เพื่อ lateral movement (CISA ระบุว่าวิธีนี้ได้ผลที่สุดในกรณีส่วนใหญ่) และใช้ช่องโหว่ SMBv1 EternalBlue/EternalRomance ซึ่งแพตช์ MS17-010 แก้ไว้ตั้งแต่ 14 มีนาคม 2017\n- **ผลกระทบ:** เมื่อมีสิทธิ์ admin จะเข้ารหัส MBR และ MFT ทำให้เครื่องใช้งานไม่ได้\n- CISA อัปเดตเมื่อกุมภาพันธ์ 2018 ระบุว่า NotPetya เป็นฝีมือกองทัพรัสเซีย\n\nMaersk ไม่ใช่เป้าหมายหลักแต่ได้รับความเสียหายหนัก ในรายงานไตรมาส 2 ปี 2017 CEO Søren Skou คาดว่าผลกระทบต่อผลประกอบการอยู่ที่ราว 200-300 ล้านดอลลาร์ และปริมาณธุรกิจได้รับผลกระทบราวสองสัปดาห์ในเดือนกรกฎาคม\n\n## ตัวอย่าง\n\nไทม์ไลน์ตามที่ผู้บริหาร Maersk เล่าต่อสาธารณะ:\n\n| ช่วงเวลา | เหตุการณ์และการตัดสินใจ |\n|---|---|\n| วันเกิดเหตุ ช่วงสาย | ทีม monitoring รายงานว่าเครือข่ายบางส่วน \"เงียบผิดปกติ\" Maersk ตัดสินใจปิดทุกอย่าง ซึ่งใช้เวลาราวเจ็ดชั่วโมง |\n| วันแรก | เมื่อการกู้แบบถอดรหัสใช้ไม่ได้ จึงเลือก **rebuild แทน restore** Adam Banks (CTIO) ให้เหตุผลว่า เมื่อติดเกือบทั้งหมด จะ restore สิ่งที่เพิ่งถูกทำลายไปทำไม |\n| วันที่ 4-9 | สร้าง build ใหม่ของ client และ server แล้วแจกจ่ายไปยังสาขา |\n| ราววันที่ 14 | ระบบธุรกิจพื้นฐานกลับมาในปริมาณงานที่ลดลง |\n\nจุดวิกฤตคือ Active Directory: domain controller ที่ sync กันแบบออนไลน์ถูกทำลายไปพร้อมกัน สิ่งที่ช่วยไว้ได้คือสำเนา AD ในสำนักงานแห่งหนึ่งในแอฟริกาตะวันตก ซึ่ง **ออฟไลน์อยู่เพราะไฟดับ** ขณะถูกโจมตี (แหล่งข่าวระบุเมืองไม่ตรงกัน) ความสำเร็จนี้มาจากโชค ไม่ใช่จากการออกแบบ\n\nที่ Davos เดือนมกราคม 2018 ประธาน Jim Hagemann Snabe เล่าว่า Maersk ต้องติดตั้ง server ใหม่ 4,000 เครื่อง PC ใหม่ 45,000 เครื่อง และแอปพลิเคชัน 2,500 ตัว ภายในราวสิบวัน ระหว่างนั้นธุรกิจเดินด้วยกระบวนการ manual และปริมาณงานลดลงราว 20%\n\n## สมมติฐานและการตรวจสอบ\n\n- **H1: ransomware ที่จ่ายแล้วกู้คืนได้ vs. H2: wiper ที่ปลอมตัว** หลักฐานที่วินิจฉัยได้ดีที่สุดคือผลวิเคราะห์ว่า ID บนหน้าจอเชื่อมโยงกับ key ได้หรือไม่ และ MBR/MFT ถูกเขียนทับแบบกู้คืนได้หรือไม่ ไม่ใช่ข้อความบนหน้าจอ\n- **H: \"เราไม่ได้ใช้ซอฟต์แวร์ตัวที่ถูกฝัง จึงไม่เสี่ยง\"** ถูกหักล้างได้ถ้าสาขาใดสาขาหนึ่งใช้ซอฟต์แวร์นั้นบนเครือข่ายแบน (flat network) ที่ใช้ domain admin ร่วมกัน เพราะการแพร่ใช้ credential และ SMB\n- **Blind spot:** แพตช์ MS17-010 ครบแล้วไม่ได้หักล้างการแพร่ เพราะ WMIC/PsExec ด้วย credential ที่ถูกต้องไม่ต้องใช้ช่องโหว่\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- คิดว่า \"ถ้าจ่ายก็ได้ไฟล์คืน\" เพราะหน้าจอดูเหมือน ransomware\n- คิดว่ามี domain controller หลายตัวคือมี backup แต่ replication ส่งต่อความเสียหายไปทุกตัวพร้อมกัน\n- เชื่อมต่อ DC ที่รอดเข้ากับเครือข่ายที่ยังติดเชื้อทันที ทำให้เสียสำเนาสุดท้าย\n- restore system image เดิม (พร้อม config และช่องโหว่เดิม) แทนการ rebuild จาก build ที่สะอาด\n- กู้แอปธุรกิจก่อน AD, DNS และ DHCP ทั้งที่แอปทุกตัวพึ่งบริการเหล่านี้\n\n## ในงานจริง\n\nAndy Powell (CISO ของ Maersk) สรุปบทเรียนว่าให้ถือว่าระบบจะถูกทำลายได้ และออกแบบทุกอย่างรอบการกู้คืน บริการเครือข่ายหลัก (Active Directory, DHCP, DNS) ต้องกู้เป็นลำดับแรก ลดสิทธิ์ privileged access ลงอย่างมาก และให้ความสำคัญกับ visibility สิ่งที่ควรมีในงานจริง: backup ของ AD ที่ออฟไลน์หรือแยกขาดจาก domain credential, การซ้อม forest recovery, gold image สำหรับ rebuild และแผนดำเนินธุรกิจแบบ manual\n\n**สรุปบรรทัดเดียว:** เมื่อเจอ wiper ให้วางแผน rebuild ไม่ใช่รอถอดรหัส และ identity infrastructure ต้องมีสำเนาที่ออฟไลน์ ไม่ใช่รอให้ไฟดับช่วย\n\n### แหล่งอ้างอิง\n\n- https://www.cisa.gov/news-events/alerts/2017/07/01/petya-ransomware\n- https://investor.maersk.com/news-releases/news-release-details/interim-report-q2-2017\n- https://www.itpro.com/cyber-attacks/30393/maersk-rebuilt-hefty-it-infrastructure-a-mere-10-days-after-notpetya-attack\n- https://www.csoonline.com/article/3444620/rebuilding-after-notpetya-how-maersk-moved-forward.html\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "ในกรณี SolarWinds SUNBURST ทำไมการตรวจ digital signature ของไฟล์ DLL จึงไม่ช่วยแยก update ที่มี backdoor ออกจาก update ปกติ",
+   "explanation_md": "Answer: D. update ที่มี backdoor ถูกสร้างจาก build pipeline ของ vendor เองและ sign ด้วย code-signing certificate จริง signature จึงยืนยันได้แค่ผู้ build ไม่ได้ยืนยันว่าโค้ดสะอาด ส่วนคำตอบที่บอกว่าผู้โจมตีปิดการตรวจ signature บนเครื่องเหยื่อนั้นผิด เพราะไม่จำเป็นต้องปิดเลย ไฟล์ผ่านการตรวจได้ตามปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผู้โจมตีปิดการตรวจ signature บนเครื่องเหยื่อทุกเครื่องก่อนที่จะติดตั้ง update ตัวที่ถูกฝัง backdoor",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "certificate ที่ใช้ sign หมดอายุแล้ว จึงไม่มีเครื่องมือใดตรวจได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "DLL ไม่มี signature เลย แต่ Windows ยอมให้โหลดได้เพราะเป็น service",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DLL ถูกแทรกใน build pipeline และถูก sign ด้วย certificate จริงของ vendor",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "threat-intel-for-ir"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตามที่ FireEye ยืนยันต่อวุฒิสภาสหรัฐ สัญญาณใดที่จุดชนวนการสืบสวนจนนำไปสู่การค้นพบ SUNBURST",
+   "explanation_md": "Answer: C. จุดเริ่มคือมีอุปกรณ์เครื่องที่สองถูกลงทะเบียนสำหรับ MFA บนบัญชีพนักงาน ซึ่งเป็นสัญญาณด้าน identity ไม่ใช่สัญญาณจากมัลแวร์ การสืบสวนต่อจากจุดนั้นจึงพบว่าหลักฐานเก่าที่สุดอยู่ที่ SolarWinds server ส่วนคำตอบว่า SolarWinds แจ้งลูกค้าก่อนนั้นกลับลำดับเหตุการณ์ เพราะ FireEye เป็นผู้ค้นพบ backdoor",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปริมาณ DNS ไปยังโดเมนแปลกพุ่งสูงจน IDS แจ้งเตือน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "SolarWinds แจ้งลูกค้าว่า build server ของตนถูกเจาะ และขอให้ลูกค้าตรวจสอบ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การลงทะเบียนอุปกรณ์ MFA เครื่องที่สองบนบัญชีพนักงาน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "antivirus แจ้งเตือนไฟล์ DLL ของ Orion ว่าเป็นมัลแวร์",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตามการวิเคราะห์ของ FireEye/Mandiant หลังติดตั้ง update ที่มี SUNBURST แล้ว backdoor ทำงานอย่างไรในช่วงแรก",
+   "explanation_md": "Answer: B. SUNBURST มีช่วง dormant ราวสองสัปดาห์ก่อนติดต่อ C2 และเลียนแบบ protocol ของ Orion Improvement Program เพื่อกลมกลืนกับ traffic ปกติ ทำให้การตรวจจับยากขึ้น ส่วนการแพร่ผ่าน SMB ภายในไม่กี่นาทีเป็นพฤติกรรมของ worm อย่าง NotPetya ไม่ใช่ backdoor ที่เน้นความเงียบแบบนี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "แพร่ไปยังทุกเครื่องในโดเมนผ่าน SMB ภายในไม่กี่นาทีหลังติดตั้ง ก่อนจะส่งข้อมูลกลับ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เงียบอยู่ราวสองสัปดาห์ แล้วจึงติดต่อ C2 แบบเลียนแบบ traffic ของ Orion",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ติดต่อ C2 ทันทีและเริ่มเข้ารหัสไฟล์บนเครื่อง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "รอจนผู้ดูแลระบบ login แล้วจึงขโมยรหัสผ่านจากหน้าจอ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "CISA (AA20-352A) แนะนำอย่างไร เมื่อพบว่าผู้โจมตีใช้ credential ผู้ดูแลระบบหรือ SAML token ในทางมิชอบ",
+   "explanation_md": "Answer: A. CISA ระบุว่าเมื่อพบการใช้ credential ผู้ดูแลหรือ SAML ในทางมิชอบ การแก้ทีละบัญชีหรือทีละเครื่องไม่น่าจะไล่ผู้โจมตีออกได้ ต้องวางแผนสร้าง identity และ trust ใหม่ทั้งหมด การลบ Orion server ไม่พอ เพราะผู้โจมตีที่ถือ token-signing certificate ปลอม token ได้โดยไม่ต้องใช้ backdoor",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ถือว่า identity trust store ทั้งหมดถูกยึด และวางแผนสร้าง identity ใหม่",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "reset รหัสผ่านเฉพาะบัญชีที่พบว่าถูกใช้ แล้วเฝ้าดูต่ออีกหนึ่งสัปดาห์",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ลบ Orion server ออก เพราะเมื่อไม่มี backdoor ผู้โจมตีก็ไม่มีช่องทางกลับเข้ามา",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "บังคับ MFA ให้ทุกบัญชี แล้วปิดเหตุการณ์ได้ทันที",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "ad-compromise-response"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัท สยามโลจิสติกส์ จำกัด พบว่า monitoring server ของตนรันซอฟต์แวร์รุ่นที่ vendor ประกาศว่ามี backdoor ฝังอยู่ ทีม IT เสนอให้ upgrade เป็นรุ่นแก้ไขทันทีเพื่อปิดความเสี่ยง ยังไม่มีการเก็บหลักฐานใด ๆ และยังไม่รู้ว่ามีกิจกรรมต่อยอดหรือไม่ ควรทำอะไรต่อ",
+   "explanation_md": "Answer: D. การแยกเครื่องและบล็อก egress หยุดการสื่อสารกับ C2 ได้เท่ากับการ upgrade โดยไม่ทำลายหลักฐาน และ image ที่เก็บไว้คือสิ่งที่ใช้ scope ว่ามีขั้นที่สองหรือไม่ การ upgrade ทันทีเขียนทับหลักฐานและไม่ได้ลบ backdoor อื่นที่ผู้โจมตีอาจวางไว้ ซึ่ง Mandiant เตือนไว้ตรง ๆ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ติดตั้ง OS ใหม่ทั้งเครื่องแล้วค่อยติดตั้งซอฟต์แวร์รุ่นใหม่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "upgrade ทันที เพราะยิ่งช้า backdoor ยิ่งมีเวลาทำงาน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ลบไฟล์ DLL ที่ถูกฝังออกด้วยมือ แล้วรีสตาร์ต service ให้ทำงานต่อตามปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "แยก server และบล็อก egress แล้วเก็บ memory และ disk image ก่อน upgrade",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "disk-imaging",
+    "memory-acquisition"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรหนึ่งยืนยันว่าติดตั้งซอฟต์แวร์รุ่นที่มี backdoor และ DNS log แสดงว่า server ส่ง DNS beacon ออกไป ทีมมีสองสมมติฐาน H1: มีเพียง backdoor ขั้นแรกที่ beacon แต่ผู้โจมตียังไม่ลงมือต่อ H2: ผู้โจมตีลงมือต่อแบบ hands-on-keyboard แล้ว หลักฐานใดช่วยแยกสองสมมติฐานนี้ได้ดีที่สุด",
+   "explanation_md": "Answer: C. ทั้งสองสมมติฐานทำนายว่าจะเห็น DNS beacon และ DLL ที่มี signature ถูกต้อง หลักฐานเหล่านี้จึงแยกไม่ได้ สิ่งที่ H2 ทำนายแต่ H1 ไม่ทำนายคือการสื่อสารไปยัง C2 ขั้นที่สองและ logon หรือ lateral movement ที่ตามมา จึงเป็นหลักฐานที่วินิจฉัยได้ จำนวน DNS query เพียงยืนยันขั้นแรกซ้ำ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "จำนวน DNS query ไปยังโดเมน beacon ที่นับได้ต่อวัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ผลตรวจ signature ของ DLL ว่าตรงกับ certificate ของ vendor หรือไม่ ในทุกเครื่องที่ติดตั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การเชื่อมต่อจาก server ไปยัง C2 ขั้นที่สอง และ logon ผิดปกติที่ตามมา",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "วันที่ติดตั้ง update ตัวที่มี backdoor บน server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "hypothesis-formulation",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่าง hunt ใน บริษัท สยามโลจิสติกส์ จำกัด พบ log ของ VPN gateway ดังนี้ (เวลา UTC)\n\n```\n2024-03-12T02:14:07Z user=s.narong  src_ip=198.51.100.23  client_host=FIN-WS-0142  asn=VPS-HOSTING  result=success\n2024-03-12T02:15:31Z user=s.narong  src_ip=10.20.5.42     client_host=FIN-WS-0142  asn=internal     result=success\n```\n\nเครื่อง FIN-WS-0142 จริงตั้งอยู่ในสำนักงาน และ s.narong ไม่เคยใช้ VPN จาก ASN นี้ log นี้บ่งชี้อะไรมากที่สุด",
+   "explanation_md": "Answer: B. การ login จาก IP ของ VPS ที่ใช้ hostname เดียวกับเครื่องจริงในสำนักงานในเวลาใกล้กัน ตรงกับเทคนิคที่ Mandiant รายงานว่าผู้โจมตีตั้งชื่อเครื่องให้ตรงกับเครื่องของเหยื่อ ขั้นต่อไปคือไล่ดูทุก login จาก ASN นั้น การสรุปว่าเครื่องจริงติดมัลแวร์แล้วรีบ reimage ไม่มีหลักฐานรองรับ เพราะ hostname ใน log กำหนดได้โดยฝั่ง client และการ reimage ยังทำลายหลักฐานด้วย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "พนักงานทำงานจากบ้านผ่าน VPN ตามปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "มีผู้ตั้ง hostname เลียนแบบเครื่องภายในเพื่อกลมกลืน ควรไล่ทุก login จาก ASN นี้",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เครื่อง FIN-WS-0142 ติดมัลแวร์แล้ว จึงต้อง reimage เครื่องนั้นทันที",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นปัญหา DHCP ที่ทำให้เครื่องเดียวได้ IP สองชุด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "m365-entra-ir"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR พบว่ามี federation trust ใหม่ถูกเพิ่มเข้ามาโดยไม่มีใครอนุมัติ และมี SAML token ที่ถูกใช้โดยไม่มี sign-in event คู่กันที่ IdP ผู้จัดการเสนอให้ reset รหัสผ่านของสามบัญชีที่พบว่าถูกใช้ ควรตอบอย่างไร",
+   "explanation_md": "Answer: C. token ที่ไม่มี sign-in คู่กันบ่งชี้ว่าถูกปลอมด้วย token-signing certificate ที่ถูกขโมย ผู้โจมตีจึงออก token ใหม่ได้ต่อไม่ว่ารหัสผ่านจะเปลี่ยนกี่ครั้ง ต้องลบ trust ที่ไม่รู้จัก หมุน certificate และทำตามที่ CISA แนะนำคือถือว่า identity ทั้งระบบถูกยึด การ reset รหัสผ่านทุกบัญชีดูครอบคลุมกว่าแต่ไม่แตะต้นเหตุเดียวกันนี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพียงพอ เพราะ token ที่ปลอมจะหมดอายุเองเมื่อรหัสผ่านของบัญชีนั้นถูกเปลี่ยน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "reset รหัสผ่านทุกบัญชีในองค์กรครั้งเดียวแล้วปิดเหตุการณ์",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ไม่พอ ต้องลบ trust ที่ไม่รู้จัก หมุน token-signing cert และวางแผนสร้าง identity ใหม่",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ปิด MFA ชั่วคราวเพื่อลดภาระ helpdesk ระหว่าง reset",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "ad-compromise-response",
+    "m365-entra-ir"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลังข่าว SUNBURST ทีมของ บริษัท ตัวอย่าง จำกัด ตรวจแล้วพบว่าองค์กรไม่เคยใช้ SolarWinds Orion เลย หัวหน้าทีมจึงสรุปว่า \"เราไม่ได้รับผลกระทบจากผู้โจมตีกลุ่มนี้\" ข้อสรุปนี้มีปัญหาอย่างไร",
+   "explanation_md": "Answer: B. CISA รายงานว่ากลุ่มเดียวกันใช้ช่องทางอื่นด้วย เช่น password spraying และ credential ผู้ดูแลที่เข้าถึงผ่าน remote access ภายนอกได้ และพบการใช้ SAML ในทางมิชอบในองค์กรที่ไม่มี Orion รุ่นที่ได้รับผลกระทบ การยึดช่องทางเดียวที่เป็นข่าวเป็น anchoring bias ส่วนการบอกว่าทุกองค์กรต้องถือว่าถูกเจาะโดยไม่มีหลักฐานก็ผิดคนละทาง เพราะสิ่งที่ควรทำคือทดสอบสมมติฐานด้วย log ด้าน identity",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่มีปัญหา เพราะกลุ่มนี้ใช้ Orion เป็นช่องทางเข้าเพียงช่องทางเดียว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "CISA พบช่องทางเข้าอื่นของกลุ่มเดียวกัน การไม่มี Orion จึงไม่หักล้างการบุกรุก",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ข้อสรุปผิดเพราะทุกองค์กรในสหรัฐต้องถือว่าถูกเจาะแล้ว ไม่ว่าจะมีหลักฐานใด ๆ หรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อสรุปถูกต้อง แต่ควรรอ vendor ยืนยันอีกครั้ง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "cognitive-bias-ir"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรหนึ่งแยกและล้าง Orion server ที่มี backdoor ไปแล้วเมื่อสามสัปดาห์ก่อน ไม่พบ traffic ไปยัง C2 อีกเลย แต่ log ของ M365 ยังแสดงการอ่าน mailbox ของผู้บริหารด้วย token ที่ถูกต้อง จาก IP ของ VPS ในประเทศเดียวกับองค์กร สมมติฐานใดได้รับการสนับสนุนมากที่สุด และควรทำอะไรต่อ",
+   "explanation_md": "Answer: D. การเข้าถึงยังเกิดต่อหลังล้าง backdoor และไม่มี traffic ไปยัง C2 ตรงกับสมมติฐานว่าผู้โจมตีย้ายไปใช้ credential หรือ token ที่ถูกต้อง ซึ่ง Mandiant ระบุว่ากลุ่มนี้ทำและถอด backdoor ออกเองเมื่อได้สิทธิ์เข้าถึงแบบนั้นแล้ว การล้าง Orion อีกรอบไม่อธิบายว่าทำไมไม่มี traffic ไปยัง C2 และไม่แตะช่องทางที่ใช้อยู่ ขั้นต่อไปคือ scope ฝั่ง identity: ตรวจ token, app consent, federation และ IP/ASN ของการ sign-in",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผู้บริหารใช้ VPN ส่วนตัว ให้ปิดเหตุการณ์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น false positive เพราะ backdoor ถูกลบไปแล้วและไม่มี traffic ไปยัง C2 เหลืออยู่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยังมี backdoor ตัวเดิมซ่อนอยู่บน Orion server ให้ล้างเครื่องอีกรอบ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ผู้โจมตีย้ายไปใช้ credential/token ที่ถูกต้องแล้ว ต้อง scope ฝั่ง identity",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "competing-hypotheses",
+    "incident-scoping"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรหนึ่งยืนยันว่ามี backdoor บน Orion server มีกิจกรรมขั้นที่สองแล้ว และพบ SAML token ที่ถูกปลอม ทีมยังใช้อีเมลขององค์กรประสานงานอยู่ ลำดับใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. เมื่อผู้โจมตีอาจอ่านอีเมลได้ ต้องย้ายการประสานงานออกนอกระบบก่อน ไม่เช่นนั้นแผนทุกขั้นจะรั่ว จากนั้นจึงแยก Orion พร้อมเก็บหลักฐาน แล้ว scope ให้ครบก่อนจะขับไล่ผู้โจมตีและสร้าง trust ใหม่พร้อมกันในครั้งเดียว การ reset ทีละบัญชีเตือนผู้โจมตีให้ย้ายที่ และการ upgrade ก่อนเก็บหลักฐานทำลายสิ่งที่ใช้ scope",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ย้ายไปช่องทาง out-of-band → แยก Orion และเก็บหลักฐาน → scope identity → ขับไล่และสร้าง trust ใหม่พร้อมกัน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "แยก Orion และเก็บหลักฐาน → reset บัญชีที่เจอทีละบัญชี → scope identity → ย้ายไป out-of-band",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "สร้าง trust ใหม่ → แยก Orion และเก็บหลักฐาน → scope identity → ย้ายไปช่องทาง out-of-band",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "scope identity → upgrade Orion ทันที → ย้ายไปช่องทาง out-of-band → สร้าง trust ใหม่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "containment-strategies",
+    "eradication"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR ของ บริษัท สยามโลจิสติกส์ จำกัด พบ foothold ของผู้โจมตีแล้วสองจุด และหลักฐานชี้ว่าผู้โจมตีอ่าน mailbox ของทีม IT ได้ ผู้โจมตีใช้ credential หลายชุดและการ scope ยังไม่เสร็จ วิศวกรคนหนึ่งเสนอให้ปิด foothold ทั้งสองจุดทันทีและแจ้งความคืบหน้าทางอีเมลทุกครั้ง ทางเลือกใดดีที่สุด",
+   "explanation_md": "Answer: A. ข้อเท็จจริงสองข้อตัดสิน: ผู้โจมตีอ่าน mailbox ของทีม IT ได้ และมี credential หลายชุดกับขอบเขตที่ยังไม่ครบ การปิดสองจุดที่รู้แล้วแจ้งทางอีเมลจึงบอกผู้โจมตีให้ย้ายไปใช้ช่องทางอื่นที่ยังไม่รู้ CISA แนะนำการสื่อสารแบบ out-of-band ส่วนการขับไล่พร้อมกันหลัง scope เสร็จลดโอกาสที่ผู้โจมตีจะเหลือช่องทางกลับเข้ามา",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ย้ายการสื่อสารไป out-of-band, scope ให้ครบ แล้วขับไล่ทุกจุดพร้อมกัน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "รอจนผู้โจมตีหยุดเคลื่อนไหวเองจึงค่อยเริ่มปิด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปิด foothold ทั้งสองจุดทันทีและแจ้งทางอีเมล เพราะการลดความเสียหายต้องมาก่อนเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ปิดอีเมลทั้งองค์กรถาวรจนกว่าเหตุการณ์จะจบ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-solarwinds",
+    "incident-communication",
+    "containment-strategies"
+   ],
+   "primary_concept": "case-solarwinds",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตามคำให้การของ CEO Colonial Pipeline ต่อวุฒิสภาสหรัฐ ผู้โจมตีเข้าสู่เครือข่ายผ่านช่องทางใด",
+   "explanation_md": "Answer: D. Blount ให้การว่าผู้โจมตีเข้ามาทาง VPN profile เก่าที่ไม่ได้ตั้งใจให้ใช้งานแล้วและมีเพียงรหัสผ่าน ไม่มี MFA บทเรียนคือบัญชี remote access ที่ถูกลืมคือช่องทางเข้า ช่องโหว่บนระบบ SCADA ไม่ถูกต้อง เพราะการบุกรุกถูกพบบนเครือข่าย IT และ CISA ระบุว่าไม่มีสิ่งบ่งชี้ว่าผู้โจมตีเข้าถึง OT",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "update ของซอฟต์แวร์ที่ถูกฝัง backdoor จาก vendor ภายนอก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ช่องโหว่ zero-day บนระบบ SCADA ที่เปิดออกอินเทอร์เน็ต",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "อีเมล phishing ที่แนบไฟล์ Excel มี macro ส่งถึงพนักงานบัญชี",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "VPN profile เก่าที่ไม่ควรถูกใช้แล้ว และยืนยันตัวตนแบบ single-factor",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ransomware ในกรณี Colonial Pipeline ถูกพบบนเครือข่าย IT แต่บริษัทหยุดระบบท่อส่งน้ำมันทั้งหมด CEO ให้เหตุผลของการตัดสินใจนี้อย่างไร",
+   "explanation_md": "Answer: D. Blount อธิบายว่าถ้ามีโอกาสแม้หนึ่งเปอร์เซ็นต์ที่ระบบ OT ถูกยึด ก็คุ้มที่จะหยุดท่อ จึงเป็นการ containment เชิงป้องกันภายใต้ความไม่แน่นอน ไม่ใช่เพราะ OT ถูกเข้ารหัสแล้ว CISA เองระบุว่าไม่มีสิ่งบ่งชี้ว่าผู้โจมตีเคลื่อนเข้าไปใน OT",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "หน่วยงานรัฐสั่งให้หยุดท่อทันที",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ผู้โจมตีขู่ว่าจะทำลายระบบท่อหากบริษัทไม่หยุดเดินระบบเอง และเรียกค่าไถ่เพิ่ม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ransomware เข้ารหัสระบบควบคุมท่อจนเปิดวาล์วไม่ได้แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยังตัดความเป็นไปได้ที่ OT ถูกยึดไม่ได้ จึงหยุดเชิงป้องกัน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "containment-strategies"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตาม CISA AA21-131A ข้อใดอธิบาย DarkSide ได้ถูกต้อง",
+   "explanation_md": "Answer: C. CISA อธิบาย DarkSide ว่าเป็น RaaS ที่ผู้พัฒนาได้ส่วนแบ่งจาก affiliate ผู้ลงมือ และใช้ double extortion คือทั้งเข้ารหัสและขโมยข้อมูลไปขู่เปิดเผย คำตอบว่าเป็น wiper ที่ถอดรหัสไม่ได้เป็นลักษณะของ NotPetya ไม่ใช่ DarkSide ซึ่งเครื่องมือถอดรหัสที่ได้หลังจ่ายเงินใช้งานได้บางส่วน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นกลุ่มที่เข้ารหัสอย่างเดียวและไม่ขโมยข้อมูล",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นมัลแวร์ที่ออกแบบมาโจมตี PLC โดยเฉพาะ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น ransomware-as-a-service ที่ผู้พัฒนาแบ่งรายได้กับ affiliate ผู้ลงมือ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น wiper ที่ทำลายข้อมูลโดยไม่มีทางถอดรหัสได้เลย แม้ผู้โจมตีเองก็ตาม",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "ransomware-response"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลังเหตุการณ์ Colonial Pipeline คำแนะนำใดของ CISA (AA21-131A) ตอบปัญหาที่ทำให้ต้องหยุดการดำเนินงานทั้งที่การโจมตีเกิดบน IT ได้ตรงที่สุด",
+   "explanation_md": "Answer: C. CISA แนะนำให้ระบุการพึ่งพากันระหว่าง IT กับ OT ทำให้ OT ทำงานในระดับที่จำเป็นได้แม้ IT ถูกยึด และทดสอบการควบคุมแบบ manual เป็นประจำ ซึ่งตรงกับปัญหาที่ธุรกิจต้องหยุดเพราะ IT ถูกโจมตี การเชื่อม OT กับ IT ให้แน่นขึ้นสวนทางกับคำแนะนำเรื่อง segmentation และ DMZ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "จ่ายค่าไถ่ให้เร็วที่สุดเพื่อลดเวลาหยุดชะงัก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เชื่อม OT กับ IT ให้แน่นขึ้นเพื่อให้ monitor ได้จากที่เดียว ลดจุดบอดของ SOC",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ทำให้ OT ทำงานในระดับที่จำเป็นได้แม้ IT ถูกยึด และทดสอบ manual control",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ย้ายระบบ OT ทั้งหมดไปไว้บน cloud",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "recovery-validation"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัท สยามพลังงาน จำกัด (สมมติ) ดำเนินคลังและท่อส่งเชื้อเพลิง พนักงานพบ ransom note บน file server ของเครือข่าย IT เมื่อเช้านี้ เอกสาร segmentation ระหว่าง IT กับ OT ไม่ครบและยังไม่มีใครยืนยันได้ว่ามีเส้นทางเชื่อมกันหรือไม่ ผู้บริหารยอมรับการหยุดดำเนินงานระยะสั้นได้หากจำเป็นเพื่อความปลอดภัย ควรทำอะไรต่อ",
+   "explanation_md": "Answer: C. ข้อเท็จจริงที่ตัดสินคือ segmentation ไม่ชัด ระบบกระทบความปลอดภัย และผู้บริหารยอมรับ downtime สั้น ๆ ได้ การแยกหรือหยุดเชิงป้องกันขณะ scope จึงเป็นการตัดสินใจที่สมเหตุสมผลแบบเดียวกับที่ Colonial ทำ การรอหลักฐานว่า OT ถูกเข้ารหัสก่อนหมายถึงยอมเสี่ยงต่อความปลอดภัยเพื่อเลี่ยงต้นทุนที่ผู้บริหารยอมรับไว้แล้ว ส่วนการล้างเครื่องทันทีทำลายหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ติดต่อผู้โจมตีเพื่อจ่ายเงินก่อนจะเริ่มสืบสวน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เดินระบบ OT ต่อจนกว่าจะพบหลักฐานว่าถูกเข้ารหัส เพราะการหยุดมีต้นทุนสูงและยังไม่มีข้อมูลยืนยัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตัดการเชื่อมต่อ IT-OT หรือหยุด OT อย่างปลอดภัยเชิงป้องกัน ขณะ scope",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ล้าง file server ที่ติดทันทีเพื่อหยุดการแพร่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "containment-strategies",
+    "severity-prioritization"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ransom note ที่พบบน file server อ้างว่าผู้โจมตีขโมยข้อมูลออกไปแล้วก่อนเข้ารหัส ทีมต้องการทดสอบสมมติฐานว่า \"ข้อมูลถูกขโมยออกไปจริง\" หลักฐานใดวินิจฉัยได้ดีที่สุด",
+   "explanation_md": "Answer: A. การขโมยข้อมูลทิ้งร่องรอยที่ network และ host: ปริมาณ egress ที่ผิดปกติ ไฟล์บีบอัดที่เตรียมส่งออก และการอัปโหลดไปยังบริการ cloud หลักฐานเหล่านี้จึงยืนยันหรือหักล้างสมมติฐานได้ ชื่อโฟลเดอร์ใน note บอกแค่ว่าผู้โจมตีเห็นไฟล์ ซึ่งการเข้ารหัสก็ต้องเห็นอยู่แล้ว และประวัติของกลุ่มบอกเพียงความน่าจะเป็นล่วงหน้า ไม่ใช่สิ่งที่เกิดขึ้นในเหตุการณ์นี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปริมาณ egress จาก file server, ไฟล์บีบอัด staging และการอัปโหลดไป cloud ในช่วงนั้น",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "จำนวนไฟล์ที่ถูกเข้ารหัสบน file server ทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ชื่อกลุ่มที่ปรากฏใน note และประวัติการขโมยข้อมูลของกลุ่มนั้น ตามรายงาน threat intel ล่าสุด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อความใน ransom note ที่ระบุชื่อโฟลเดอร์ภายในได้ถูกต้อง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "c2-exfil-detection",
+    "hypothesis-formulation"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR ดึง log ของ VPN concentrator ที่เกี่ยวข้องกับเหตุการณ์ ได้ดังนี้\n\n```\n2024-04-28 22:41:09 +07:00 profile=LEGACY-RA  user=svc_remote01  auth=password  mfa=none  src=203.0.113.77  status=connected\nlast_successful_login(svc_remote01)=2023-09-02\n```\n\nlog นี้แสดงอะไร และยังไม่ได้พิสูจน์อะไร",
+   "explanation_md": "Answer: B. log แสดงการเชื่อมต่อสำเร็จด้วยรหัสผ่านอย่างเดียวบน profile ที่ไม่มีการใช้มาหลายเดือน จาก IP ภายนอก ซึ่งเป็น lead ที่ดีของ initial access แต่ไม่มี record ของความพยายาม login ที่ล้มเหลว จึงสรุปว่าเป็น brute force ไม่ได้ รหัสผ่านอาจหลุดจากที่อื่น ส่วนการบอกว่าพิสูจน์การเข้าถึง OT นั้นเกินกว่าสิ่งที่ log บอก เพราะต้องดู log ที่ขอบ IT/OT เพิ่ม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "แสดงแค่ว่าระบบ VPN ทำงานผิดปกติ ไม่เกี่ยวกับเหตุการณ์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "มี login สำเร็จแบบไม่มี MFA บน profile ที่เงียบมานาน แต่ไม่บอกว่ารหัสหลุดอย่างไร",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "พิสูจน์ว่ารหัสผ่านถูกเดาด้วย brute force",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "พิสูจน์ว่าผู้โจมตีเข้าถึง OT ได้ผ่าน VPN profile นี้ เพราะ profile ชื่อ LEGACY-RA ใช้กับ remote access",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "incident-scoping"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้บริหารของ บริษัท ตัวอย่าง จำกัด ตัดสินใจจ่ายค่าไถ่หลังปรึกษาฝ่ายกฎหมายแล้ว และได้เครื่องมือถอดรหัสจากผู้โจมตี ทีม IT เสนอให้รันเครื่องมือนี้บน server จริงทุกเครื่องทันทีเพื่อให้กลับมาเร็วที่สุด ควรทำอย่างไร",
+   "explanation_md": "Answer: B. เครื่องมือถอดรหัสจากผู้โจมตีอาจทำงานไม่สมบูรณ์และทำไฟล์เสียถาวร CEO Colonial ให้การว่าเครื่องมือที่ได้ \"ช่วยได้แต่ไม่สมบูรณ์\" จึงต้องเก็บสำเนาไฟล์ที่ถูกเข้ารหัสไว้ ทดสอบบนสำเนาก่อน และกู้จาก backup ที่สะอาดคู่กันไป การเชื่อว่าจ่ายเงินแล้วจะได้เครื่องมือที่สมบูรณ์คือความเสี่ยงที่ทำให้เสียข้อมูลเพิ่ม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รันบน server จริงทันที เพราะจ่ายเงินแล้วเครื่องมือย่อมทำงานได้สมบูรณ์",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "สำรองไฟล์ที่ถูกเข้ารหัสไว้ก่อน ทดสอบเครื่องมือบนสำเนา และกู้จาก backup คู่ขนาน",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "รันบน domain controller ก่อนเป็นลำดับแรก เพราะเป็นระบบที่สำคัญที่สุดและทุกระบบพึ่งพา",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่ใช้เครื่องมือเลย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "ransomware-response",
+    "recovery-validation"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ransomware ถูกพบบนเครือข่าย IT ของผู้ดำเนินท่อส่งเชื้อเพลิงรายหนึ่ง และบริษัทหยุด OT เชิงป้องกันไปแล้ว ทีมต้องการทดสอบสมมติฐานว่า \"ผู้โจมตีเข้าถึงเครือข่าย OT\" หลักฐานใดวินิจฉัยได้ดีที่สุด",
+   "explanation_md": "Answer: B. สมมติฐานว่าผู้โจมตีเข้าถึง OT ทำนายว่าจะมี session ข้ามขอบ IT/OT และ authentication ไปยัง jump host หรือ HMI ในช่วงการบุกรุก log เหล่านี้จึงยืนยันหรือหักล้างได้ตรงที่สุด การหยุด OT เป็นการตัดสินใจเชิงป้องกันภายใต้ความไม่แน่นอน ไม่ใช่หลักฐานว่า OT ถูกเข้าถึง และจำนวนเครื่อง IT ที่ติดบอกขอบเขตบน IT ไม่ได้บอกการข้ามไปยัง OT",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อความใน ransom note ว่ากล่าวถึง OT หรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "log ของ firewall/DMZ ระหว่าง IT กับ OT และการ login ไป jump host/HMI ช่วงนั้น",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "การที่บริษัทตัดสินใจหยุด OT ซึ่งแสดงว่ามีความเสี่ยงจริง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "จำนวนเครื่องบน IT ที่ถูกเข้ารหัส ยิ่งมากยิ่งแสดงว่าผู้โจมตีน่าจะเข้าถึง OT ได้ด้วย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "hypothesis-formulation",
+    "network-evidence"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้ดำเนินท่อส่งเชื้อเพลิงรายหนึ่งหยุด OT เชิงป้องกันแล้ว ทีม IR ยืนยันว่าช่องทางเข้าคือ VPN profile เก่าที่ไม่มี MFA ซึ่ง **ยังเปิดใช้อยู่** และมี backup แบบ offline ที่ทดสอบแล้ว ลำดับใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. ช่องทางเข้ายังเปิดอยู่ ถ้า restore ก่อน ผู้โจมตีก็กลับเข้ามาเข้ารหัสระบบที่เพิ่งกู้ได้อีก จึงต้องปิด profile และบังคับ MFA ให้ remote access ก่อน แล้ว hunt หา persistence อื่นที่อาจวางไว้ จึง restore จาก backup ที่สะอาด และเปิด OT เมื่อยืนยันแล้วว่าปลอดภัย การ hunt ก่อนแต่เลื่อนการปิด profile ออกไปทิ้งประตูเปิดไว้ระหว่างกู้ระบบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปิด profile และบังคับ MFA → hunt persistence อื่น → restore จาก backup → เปิด OT หลังยืนยัน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "เปิด OT → restore จาก backup → hunt persistence อื่น → ปิด profile และบังคับ MFA",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "hunt persistence อื่น → restore จาก backup → เปิด OT → ปิด profile ในรอบบำรุงรักษาถัดไป",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "restore จาก backup → เปิด OT → ปิด profile และบังคับ MFA → hunt persistence อื่น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "eradication",
+    "recovery-validation"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ก่อนเปิด OT กลับ ทีมตรวจ log ของ firewall ที่ขอบ IT/OT และไม่พบ session ใดจาก IT ไป OT เลย แต่ firewall เก็บ log ไว้เพียง 7 วัน ขณะที่ VPN log แสดงว่าผู้โจมตี login ครั้งแรกเมื่อ 3 สัปดาห์ก่อน ผู้จัดการต้องการประกาศว่า \"OT สะอาด\" ข้อสรุปใดสมเหตุสมผลที่สุด",
+   "explanation_md": "Answer: D. ผลจากการไม่พบใน log พิสูจน์ได้เฉพาะช่วงที่ log ครอบคลุม ซึ่งที่นี่คือ 7 วันสุดท้าย ขณะที่ผู้โจมตีอยู่ในระบบมา 3 สัปดาห์ ช่วงแรกจึงเป็นจุดบอด ต้องหาหลักฐานจากแหล่งอื่น เช่น log บน OT host, historian หรือการตรวจความถูกต้องของ asset ก่อนจะสรุป การสรุปว่าถูกยึดแน่นอนก็ผิดอีกทาง เพราะระยะเวลาที่อยู่ในระบบไม่ใช่หลักฐานของการข้ามไป OT",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "OT ถูกยึดแน่นอน เพราะผู้โจมตีอยู่ในระบบนานพอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "OT สะอาด เพราะไม่พบ session จาก IT ไป OT ใน log ของ firewall",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ให้ลบ log ที่เหลือเพื่อเริ่มต้นใหม่ แล้วเปิด OT ทันที เพราะไม่มีข้อมูลใดชี้ว่ามีปัญหา",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยังสรุปไม่ได้ log ไม่ครอบคลุมช่วงแรก ต้องใช้แหล่งอื่น เช่น log บน OT host",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "competing-hypotheses",
+    "cognitive-bias-ir"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัท สยามพลังงาน จำกัด (สมมติ) ถูก ransomware และผู้บริหารตัดสินใจจ่ายค่าไถ่หลังฝ่ายกฎหมายตรวจแล้วว่าทำได้ ผู้บริหารบางคนเสนอให้ \"รอแจ้งหน่วยงานบังคับใช้กฎหมายจนกว่าจะกู้ระบบเสร็จ เพื่อไม่ให้เป็นข่าว\" ข้อมูลการชำระเงิน (wallet address และ transaction) มีอยู่แล้ว ทางเลือกใดดีที่สุด",
+   "explanation_md": "Answer: A. ในกรณี Colonial Pipeline บริษัทติดต่อ FBI ภายในไม่กี่ชั่วโมง และกระทรวงยุติธรรมสหรัฐติดตามธุรกรรมจนยึดคืนได้ 63.7 bitcoin จากที่จ่ายไปราว 75 bitcoin ข้อมูลการชำระเงินที่ส่งให้เร็วช่วยให้ติดตามเงินได้ก่อนถูกโยกย้าย การรอจนกู้ระบบเสร็จทำให้เสียโอกาสนั้น และการแจ้งไม่ได้ทำให้ทีมกู้ระบบช้าลง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "แจ้งหน่วยงานตั้งแต่ต้นพร้อมข้อมูลการชำระเงิน เพื่อให้ติดตามเงินได้",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "รอจนกู้ระบบเสร็จจึงแจ้ง เพราะการแจ้งระหว่างเหตุการณ์จะทำให้การกู้ช้าลง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "แจ้งเฉพาะเมื่อมีสื่อสอบถาม",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่แจ้งเลย เพราะจ่ายเงินไปแล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-colonial-pipeline",
+    "incident-communication",
+    "legal-regulatory-thai"
+   ],
+   "primary_concept": "case-colonial-pipeline",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทำไม CISA จึงสรุปว่า NotPetya ทำตัวเหมือนมัลแวร์ทำลายล้างมากกว่า ransomware",
+   "explanation_md": "Answer: A. CISA ระบุว่า key ที่ใช้เข้ารหัสไม่มีความเชื่อมโยงที่พิสูจน์ได้กับ ID ที่แสดงให้เหยื่อ และอีเมลรับการติดต่อจ่ายเงินถูกปิด ไฟล์จึงอาจกู้คืนไม่ได้แม้จ่ายเงิน NotPetya แสดงหน้าจอเรียกค่าไถ่จริง ซึ่งเป็นการปลอมตัวที่ทำให้หลายองค์กรเข้าใจผิดตั้งแต่ต้น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "key ไม่เชื่อมโยงกับ ID บนหน้าจอ การจ่ายเงินจึงไม่น่าจะกู้ไฟล์ได้",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ไม่มีหน้าจอเรียกค่าไถ่ปรากฏบนเครื่องที่ติดเลย",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "มันลบตัวเองออกจากเครื่องหลังเข้ารหัสเสร็จ จนนักวิเคราะห์หาตัวอย่างมาศึกษาไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "มันโจมตีเฉพาะระบบ OT ของโรงงาน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "ransomware-response"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตามข้อมูลของ CISA ช่องทางแรกที่ใช้ปล่อย NotPetya คืออะไร",
+   "explanation_md": "Answer: D. CISA ระบุว่าช่องทางส่งคือซอฟต์แวร์ M.E.Doc ซึ่งผู้โจมตีมี backdoor ในสภาพแวดล้อมพัฒนาตั้งแต่ 14 เมษายน 2017 จึงเป็นการโจมตีห่วงโซ่อุปทานเช่นเดียวกับ SolarWinds หลังเข้ามาแล้ว NotPetya แพร่ภายในด้วย credential และ SMB ไม่ได้อาศัยช่องโหว่ของ VPN gateway",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "อีเมล phishing ที่ส่งไปยังบริษัทขนส่งทั่วโลก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ช่องโหว่ของ VPN gateway ที่ไม่ได้แพตช์ในหลายองค์กร ซึ่งเปิดให้เข้าจากอินเทอร์เน็ต",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "USB drive ที่แจกในงานสัมมนา",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "update ของซอฟต์แวร์บัญชีภาษี M.E.Doc ของยูเครนที่ถูกฝัง backdoor",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "case-solarwinds"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Maersk กู้ Active Directory กลับมาได้อย่างไรหลัง NotPetya ทำลาย domain controller ที่ออนไลน์อยู่",
+   "explanation_md": "Answer: B. domain controller ที่ sync กันแบบออนไลน์ถูกทำลายไปพร้อมกัน สิ่งที่ช่วยได้คือสำเนา AD ในสำนักงานแห่งหนึ่งที่ออฟไลน์เพราะไฟดับขณะถูกโจมตี ซึ่งเป็นโชค ไม่ใช่การออกแบบ DC ที่ sync ออนไลน์ไม่ใช่ backup เพราะความเสียหายส่งต่อถึงกันได้ทั้งหมด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ถอดรหัส domain controller ด้วย key ที่ได้หลังจ่ายค่าไถ่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ใช้สำเนา AD ของสำนักงานหนึ่งที่ออฟไลน์อยู่เพราะไฟดับขณะถูกโจมตี",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ดึง backup จาก domain controller ตัวอื่นที่ sync ออนไลน์อยู่ตลอดเวลา",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สร้าง forest ใหม่จากศูนย์ และให้ผู้ใช้ทุกคนตั้งบัญชีใหม่เองหลังระบบกลับมา",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "ad-compromise-response"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "CISO ของ Maersk สรุปบทเรียนหลัง NotPetya ว่าบริการกลุ่มใดต้องกู้เป็นลำดับแรก",
+   "explanation_md": "Answer: B. Andy Powell ระบุว่า Active Directory, DHCP และ DNS ต้องกู้เป็นอันดับแรก เพราะทุกแอปพลิเคชันพึ่งบริการเหล่านี้ การกู้แอปที่สร้างรายได้ก่อนฟังดูสมเหตุสมผลทางธุรกิจ แต่แอปจะยัง authenticate หรือ resolve ชื่อไม่ได้ถ้าบริการหลักยังไม่กลับมา",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องของผู้บริหารระดับสูง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "บริการเครือข่ายหลัก ได้แก่ Active Directory, DHCP และ DNS",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เว็บไซต์ของบริษัทและระบบอีเมลภายนอก",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "แอปพลิเคชันธุรกิจที่สร้างรายได้มากที่สุด เพื่อลดความเสียหายทางการเงินให้เร็วที่สุด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "recovery-validation",
+    "lessons-learned"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่างเหตุการณ์ที่มัลแวร์แพร่เร็ว ทีมพบ Sysmon Event ID 1 บนหลายเครื่องที่แพตช์ MS17-010 ครบแล้ว\n\n```\nParentImage: C:\\Windows\\System32\\wbem\\WmiPrvSE.exe\nImage:       C:\\Windows\\System32\\rundll32.exe\nCommandLine: rundll32.exe C:\\Windows\\upd_svc.dat,#1\nUser:        CORP\\adm-backup\n```\n\nข้อมูลนี้บ่งชี้อะไร",
+   "explanation_md": "Answer: C. parent เป็น WmiPrvSE.exe และรันภายใต้บัญชี admin ของโดเมน แสดงว่าเป็นการสั่งรันจากระยะไกลผ่าน WMI ด้วย credential ที่ถูกต้อง ซึ่ง CISA ระบุว่าเป็นวิธีแพร่ที่ได้ผลที่สุดของ NotPetya และไม่ต้องใช้ช่องโหว่ จึงต้อง contain ฝั่ง credential และ segmentation ด้วย ข้อสรุปว่าแพตช์ไม่ทำงานจึงผิด และ Sysmon Event ID 1 คือ process creation ซึ่งยืนยันว่ามีการรัน ไม่ใช่แค่ว่ามีไฟล์อยู่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "แสดงแค่ว่ามีไฟล์อยู่บนดิสก์ ไม่ได้แสดงว่ามีการรัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นงาน backup ตามปกติของบัญชี adm-backup",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "มีการสั่งรันผ่าน WMI ด้วย credential admin ที่ถูกต้อง การแพตช์ SMBv1 จึงไม่หยุดได้",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นการโจมตีผ่านช่องโหว่ SMBv1 ซึ่งแสดงว่าแพตช์ที่ติดตั้งไว้ไม่ทำงาน ต้องติดตั้งซ้ำ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "lateral-movement",
+    "execution-artifacts"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัท สยามโลจิสติกส์ จำกัด ถูกมัลแวร์ทำลาย MBR/MFT ของเครื่องเกือบทั้งหมดในโดเมน การวิเคราะห์ยืนยันว่าถอดรหัสไม่ได้ มี system image ของ server ที่ถ่ายไว้ก่อนเหตุการณ์ (config เดิมและแพตช์ไม่ครบ) และมี backup ข้อมูลธุรกิจแบบ offline ที่ทดสอบแล้ว ควรกู้อย่างไร",
+   "explanation_md": "Answer: D. image เดิมมีช่องโหว่และ config เดิมที่ทำให้แพร่ได้ การ restore จึงพาความเสี่ยงเดิมกลับมา Maersk เลือก rebuild แทน restore ด้วยเหตุผลว่าจะ restore สิ่งที่เพิ่งถูกทำลายไปทำไม ส่วนข้อมูลธุรกิจกู้จาก backup แบบ offline ที่ทดสอบแล้วได้ การจ่ายค่าไถ่หรือรอเครื่องมือถอดรหัสไม่มีประโยชน์เมื่อยืนยันแล้วว่าถอดรหัสไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "restore system image เดิมทั้งหมด เพราะเร็วที่สุดและไม่ต้องตั้งค่าใหม่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "จ่ายค่าไถ่และรอ key จากผู้โจมตี ระหว่างนั้นให้ธุรกิจหยุดทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รอเครื่องมือถอดรหัส",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "rebuild จาก build ใหม่ที่สะอาดและแพตช์แล้ว แล้ว restore ข้อมูลจาก offline backup",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "recovery-validation",
+    "eradication"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เครื่องจำนวนมากแสดงหน้าจอเรียกค่าไถ่ bitcoin พร้อม \"installation key\" ผู้บริหารถามว่าจ่ายแล้วจะได้ข้อมูลคืนหรือไม่ ทีมมีสองสมมติฐาน H1: ransomware ที่ถอดรหัสได้เมื่อจ่าย H2: wiper ที่ปลอมเป็น ransomware ข้อสังเกตใดสนับสนุน H2 มากที่สุด",
+   "explanation_md": "Answer: A. ถ้า key ที่แสดงไม่เชื่อมโยงกับ key ที่ใช้เข้ารหัส แม้ผู้โจมตีเองก็ถอดรหัสให้ไม่ได้ ข้อสังเกตนี้จึงสอดคล้องกับ H2 และขัดกับ H1 โดยตรง ซึ่งคือสิ่งที่ CISA สรุปเรื่อง NotPetya ส่วนการสะกดผิดหรือจำนวนเครื่องที่ติดมากเข้ากันได้กับทั้งสองสมมติฐาน จึงไม่ช่วยแยก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "นักวิเคราะห์พบว่า key บนหน้าจอไม่เชื่อมโยงกับ key ที่ใช้เข้ารหัส",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ค่าไถ่ที่เรียกต่อเครื่องมีมูลค่าต่ำ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "จำนวนเครื่องที่ติดมีมาก",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "หน้าจอเรียกค่าไถ่ใช้ภาษาอังกฤษที่สะกดผิดหลายคำ ซึ่งดูไม่เป็นมืออาชีพเหมือนกลุ่มอื่น ๆ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "competing-hypotheses",
+    "malware-triage"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่างกู้ระบบหลัง wiper ทำลาย domain controller ทุกตัวที่ออนไลน์อยู่ ทีมพบ DC หนึ่งตัวในสาขาต่างประเทศที่ปิดอยู่ตลอดช่วงการโจมตี และเครือข่ายหลักยังมีเครื่องติดเชื้อที่ยังไม่ได้ล้าง ควรทำอย่างไรกับ DC ตัวนี้",
+   "explanation_md": "Answer: A. DC ที่รอดคือสำเนา identity ชุดสุดท้าย ถ้าต่อเข้าเครือข่ายที่ยังมีเครื่องติดเชื้อก็อาจถูกทำลายเหมือนตัวอื่น จึงต้องเก็บสำเนาไว้ก่อน ตรวจในเครือข่ายแยก แล้วใช้เป็นฐานสร้าง AD ใหม่ การล้างทิ้งทำให้เสียแหล่ง AD เดียวที่เหลือ ซึ่ง Maersk ใช้สำเนาแบบนี้กู้กลับมาได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เก็บสำเนาไว้ก่อน แล้วเปิดในเครือข่ายแยกที่สะอาดเพื่อตรวจและใช้เป็นฐาน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ใช้ DC ตัวนี้ต่อไปในสาขาเดิมตามปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เปิดและต่อเข้าเครือข่ายหลักทันทีเพื่อให้ replicate ไปยัง DC ใหม่ ซึ่งจะเร็วกว่าการตั้งเครือข่ายแยก",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ล้าง DC ตัวนี้ทิ้ง เพราะอาจติดเชื้อเหมือนตัวอื่น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "ad-compromise-response",
+    "recovery-validation"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลัง rebuild infrastructure จากศูนย์ ทีมต้องเรียงลำดับการกู้ระบบ ลำดับใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: C. แอปพลิเคชันและเครื่องผู้ใช้ต้องพึ่ง authentication และ name resolution จึงต้องกู้ AD, DNS และ DHCP ก่อน ตามที่ CISO ของ Maersk สรุปไว้ จากนั้นจึงกู้แอปที่สำคัญที่สุดต่อธุรกิจ เครื่องผู้ใช้ และแอปที่เหลือ การกู้แอปธุรกิจก่อนบริการหลักดูเหมือนลดความเสียหายได้เร็ว แต่แอปจะยังใช้งานไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องผู้ใช้ปลายทาง → แอปธุรกิจสำคัญ → AD/DNS/DHCP → แอปที่เหลือ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "แอปที่เหลือ → เครื่องผู้ใช้ปลายทาง → แอปธุรกิจสำคัญ → AD/DNS/DHCP",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "AD/DNS/DHCP → แอปธุรกิจสำคัญ → เครื่องผู้ใช้ปลายทาง → แอปที่เหลือ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "แอปธุรกิจสำคัญ → AD/DNS/DHCP → แอปที่เหลือ → เครื่องผู้ใช้ปลายทาง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "recovery-validation"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัท สยามโลจิสติกส์ จำกัด สำนักงานใหญ่ไม่ได้ใช้ซอฟต์แวร์บัญชีที่มีข่าวว่า update ถูกฝังมัลแวร์ แต่สาขาหนึ่งในต่างประเทศใช้ซอฟต์แวร์นั้น ทุกสาขาอยู่บนเครือข่ายเดียวกันแบบ flat และใช้บัญชี domain admin ร่วมกัน หัวหน้าทีมสรุปว่า \"สำนักงานใหญ่ไม่มีความเสี่ยง\" ข้อสรุปใดดีที่สุด",
+   "explanation_md": "Answer: D. update ที่ถูกฝังเป็นแค่ช่องทางแรก จากนั้นมัลแวร์ขโมย credential แล้วแพร่ด้วย WMIC/PsExec และช่องโหว่ SMB เมื่อเครือข่ายเป็น flat และใช้ domain admin ร่วมกัน สาขาที่ติดจึงพามัลแวร์มาถึงสำนักงานใหญ่ได้ แพตช์ MS17-010 ปิดได้เพียงเส้นทางช่องโหว่ แต่ไม่ปิดเส้นทาง credential ที่ถูกต้อง ข้อสรุปจึงยังไม่ปลอดภัยแม้แพตช์ครบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อสรุปผิด เพราะซอฟต์แวร์จะติดตั้งตัวเองไปทุกสาขา",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ข้อสรุปถูก ถ้าสำนักงานใหญ่แพตช์ MS17-010 ครบแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ข้อสรุปถูก เพราะมัลแวร์ติดได้เฉพาะเครื่องที่ติดตั้ง update ตัวที่ถูกฝังมัลแวร์เท่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อสรุปผิด มัลแวร์แพร่ด้วย credential และ SMB ข้ามสาขาบน flat network ได้",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "incident-scoping",
+    "lateral-movement"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ช่วงสายของวันทำงาน ทีม monitoring ของ บริษัท สยามโลจิสติกส์ จำกัด เห็นเครือข่ายหลายส่วนเงียบผิดปกติ ไม่กี่นาทีต่อมาพบว่ามัลแวร์ทำลาย MBR แพร่ข้ามสาขาด้วย credential ของโดเมน เครื่องที่ติดใช้งานไม่ได้และถอดรหัสไม่ได้ บางส่วนของเครือข่ายยังไม่ติด นักวิเคราะห์ขอให้รอเก็บ memory ของทุกเครื่องที่ติดก่อนจะทำอะไร ทางเลือกใดดีที่สุด",
+   "explanation_md": "Answer: B. ข้อเท็จจริงที่ตัดสินคือมัลแวร์ทำลายแบบกู้ไม่ได้และแพร่ในไม่กี่นาที ทุกนาทีที่รอหมายถึงเครื่องที่ยังดีถูกทำลายเพิ่ม การตัดเครือข่ายและปิดระบบจึงมาก่อน ซึ่ง Maersk เองก็ตัดสินใจปิดทุกอย่าง การเก็บตัวอย่างบางส่วนพอสำหรับการวิเคราะห์ order of volatility สำคัญ แต่ไม่ได้อยู่เหนือการหยุดความเสียหายที่ย้อนคืนไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปล่อยให้ระบบทำงานต่อเพื่อดูว่ามัลแวร์จะทำอะไรต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ตัดเครือข่ายและปิดระบบที่ยังไม่ติดทันที แล้วเก็บตัวอย่างจากบางเครื่อง",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "รอเก็บ memory ของทุกเครื่องที่ติดให้ครบก่อน เพื่อรักษาหลักฐานตาม order of volatility",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "reset รหัสผ่านของบัญชี admin ที่พบทีละบัญชี ระหว่างที่ระบบยังเชื่อมต่อกันอยู่ทั้งหมด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "containment-strategies",
+    "order-of-volatility"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ในการประชุม lessons learned ของบริษัทที่ผ่านเหตุการณ์คล้าย NotPetya พบว่า domain controller ทุกตัวถูกทำลายพร้อมกัน และที่กู้ได้เพราะ DC ในสาขาหนึ่งบังเอิญออฟไลน์ ฝ่าย IT เสนอให้ \"เพิ่ม DC อีกหลายตัวในหลายภูมิภาค\" มาตรการใดแก้จุดอ่อนนี้ได้ตรงที่สุด",
+   "explanation_md": "Answer: C. จุดอ่อนคือทุกสำเนาของ AD ออนไลน์และเชื่อมกันด้วย credential เดียวกัน การเพิ่ม DC ที่ replicate แบบ real-time จึงเพิ่มจำนวนสิ่งที่ถูกทำลายพร้อมกันได้ ไม่ใช่ backup ที่รอด backup แบบ offline ที่ผู้โจมตีที่ถือ domain admin เข้าไม่ถึง และการซ้อม forest recovery คือการแทนที่โชคด้วยการออกแบบ ซึ่งตรงกับบทเรียนของ Maersk ที่ให้ถือว่าระบบจะถูกทำลายและสร้างทุกอย่างรอบการกู้คืน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพิ่ม DC อีกหลายตัวในหลายภูมิภาค ให้ replicate กันแบบ real-time เพื่อให้มีสำเนามากขึ้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เปลี่ยนรหัสผ่าน domain admin ทุกเดือน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ backup ของ AD แบบ offline ที่แยกจาก domain credential และซ้อม forest recovery",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ซื้อ antivirus ตัวใหม่สำหรับ DC",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-notpetya-maersk",
+    "lessons-learned",
+    "forensic-readiness"
+   ],
+   "primary_concept": "case-notpetya-maersk",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  }
+ ]
+}

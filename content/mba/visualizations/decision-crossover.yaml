@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับ: ความน่าจะเป็นเท่าไรจึงเปลี่ยนคำตอบ"
+description: >-
+  มูลค่าคาดหวัง (EV) ของโรงงานใหญ่และโรงงานเล็กตามโอกาสที่ความต้องการจะสูง ปรับโอกาสและเงินลงทุนของโรงงานใหญ่
+  แล้วดูว่าควรเลือกแบบใดและควรจ่ายค่าข้อมูลได้สูงสุดเท่าไร (EVPI)
+config:
+  inputs:
+    - {id: p, kind: range, label: โอกาสที่ความต้องการสูง, min: 0, max: 100, step: 5, default: 60, unit: "%"}
+    - {id: cost, kind: range, label: เงินลงทุนโรงงานใหญ่, min: 15, max: 35, step: 1, default: 20, unit: " ล้านบาท"}
+  values:
+    - {id: q, formula: p / 100}
+    - {id: big, label: EV โรงงานใหญ่, formula: q * 50 + (1 - q) * 15 - cost, digits: 1, unit: " ล้านบาท"}
+    - {id: small, label: EV โรงงานเล็ก, formula: q * 25 + (1 - q) * 12 - 8, digits: 1, unit: " ล้านบาท"}
+    - {id: cross, label: จุดที่สองแบบเท่ากัน, formula: (cost - 11) / 22 * 100, digits: 1, unit: "%"}
+    - {id: evpi, label: EVPI, formula: "q * max(50 - cost, 17) + (1 - q) * max(15 - cost, 4) - max(big, small)", digits: 1, unit: " ล้านบาท"}
+  chart:
+    kind: line
+    x: {label: โอกาสที่ความต้องการสูง, unit: "%", min: 0, max: 100}
+    y: {label: EV, unit: " ล้านบาท", digits: 1, min: -20, max: 40}
+    series:
+      - {label: โรงงานใหญ่, formula: x / 100 * 50 + (1 - x / 100) * 15 - cost}
+      - {label: โรงงานเล็ก, formula: x / 100 * 25 + (1 - x / 100) * 12 - 8}
+    marks:
+      - {x: p, label: ที่เชื่อตอนนี้}
+      - {x: cross, y: 4 + 13 * cross / 100, label: เท่ากัน}
+  messages:
+    - {when: abs(big - small) < 1, tone: info, text: "สองแบบแทบเท่ากัน คำตอบขึ้นกับความน่าจะเป็นที่ไม่แน่ใจ ข้อมูลเพิ่มจึงมีค่ามากสุดแถวนี้ (EVPI {{evpi}})"}
+    - {when: big > small, tone: ok, text: "เลือกโรงงานใหญ่ ตราบใดที่โอกาสความต้องการสูงเกิน {{cross}} และไม่ควรจ่ายค่าวิจัยตลาดเกิน {{evpi}}"}
+    - {tone: ok, text: "เลือกโรงงานเล็ก โรงงานใหญ่จะคุ้มกว่าเมื่อโอกาสความต้องการสูงเกิน {{cross}}"}
+cases:
+  - {values: {big: 16, small: 11.8, evpi: 3.6, cross: 40.9}, tone: ok}
+  - {with: {p: 0}, values: {big: -5, small: 4, evpi: 0}}

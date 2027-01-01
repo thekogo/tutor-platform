@@ -1,0 +1,27 @@
+type: calculator
+title: "ลองปรับ: โตแบบทบต้นกับโตแบบบวกเท่าเดิม"
+description: >-
+  เทียบรายได้ 100 ล้านบาทที่โตทบต้นทุกปีกับที่โตจากฐานปีแรกอย่างเดียว ปรับอัตราเติบโตและจำนวนปี
+  แล้วดูว่าการหารการเติบโตรวมด้วยจำนวนปีคลาดจาก CAGR เท่าไร
+config:
+  inputs:
+    - {id: g, kind: range, label: เติบโตต่อปี, min: 1, max: 30, step: 1, default: 10, unit: "%"}
+    - {id: n, kind: range, label: จำนวนปี, min: 2, max: 20, step: 1, default: 3, unit: " ปี"}
+  values:
+    - {id: final, label: รายได้ปีสุดท้าย, formula: 100 * (1 + g / 100)^n, digits: 1, unit: " ล้านบาท"}
+    - {id: total, label: เติบโตรวม, formula: final - 100, digits: 1, unit: "%"}
+    - {id: cagr, label: CAGR, formula: "((final / 100)^(1 / n) - 1) * 100", digits: 1, unit: "%"}
+    - {id: naive, label: เติบโตรวม ÷ จำนวนปี (ผิด), formula: total / n, digits: 1, unit: "%"}
+  chart:
+    kind: line
+    x: {label: ปีที่, min: 0, max: n, whole: true}
+    y: {label: รายได้, unit: " ล้านบาท", min: 100}
+    series:
+      - {label: ทบต้น, formula: 100 * (1 + g / 100)^x}
+      - {label: บวกจากฐานปีแรก, formula: 100 + g * x}
+  messages:
+    - {when: naive - cagr < 2, tone: info, text: "ช่วงสั้นหรือโตช้า สองวิธีต่างกันไม่มาก แต่ {{naive}} ก็ยังไม่ใช่อัตราต่อปีจริง อัตราจริงคือ {{cagr}}"}
+    - {tone: error, text: "ถ้าหารตรง ๆ จะรายงานว่าโตปีละ {{naive}} ทั้งที่จริงคือ {{cagr}} ยิ่งนานและยิ่งโตเร็ว ความผิดพลาดยิ่งมาก"}
+cases:
+  - {values: {final: 133.1, total: 33.1, cagr: 10, naive: 11}, tone: info}
+  - {with: {n: 10}, values: {final: 259.4, naive: 15.9}, tone: error}

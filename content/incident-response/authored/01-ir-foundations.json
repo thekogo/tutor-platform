@@ -1,0 +1,1608 @@
+{
+ "lessons": [
+  {
+   "concept": "ir-terminology",
+   "body_md": "# Events, alerts, incidents and breaches\n\nคำศัพท์ชุดแรกที่ incident responder ต้องแยกให้ขาดคือ event, alert, incident และ breach เพราะ \"ป้ายที่ติดให้สิ่งที่เห็น\" เป็นตัวตัดสินว่ากระบวนการไหนจะเริ่มทำงาน ใครต้องถูกเรียก และนาฬิกาทางกฎหมายเริ่มเดินเมื่อไร\n\n## แนวคิดหลัก\n\n**Event (เหตุการณ์)** คือสิ่งที่สังเกตได้ใด ๆ ในระบบหรือเครือข่าย (NIST SP 800-61 Rev. 2 นิยามว่า \"any observable occurrence\") เช่น ผู้ใช้ login สำเร็จ ไฟล์ถูกสร้าง firewall อนุญาต connection หนึ่ง เกือบทั้งหมดเป็นเรื่องปกติ ส่วน **adverse event** คือ event ที่มีผลเสีย เช่น ระบบล่ม หรือมีการใช้สิทธิ์โดยไม่ได้รับอนุญาต\n\n**Alert (การแจ้งเตือน)** คือ event หรือกลุ่มของ event ที่ detection rule, SIEM หรือ EDR ยกขึ้นมาให้คนดู alert เป็นเพียง \"คำกล่าวอ้าง\" ของเครื่องมือว่าอาจมีบางอย่างผิดปกติ ยังไม่ใช่ข้อเท็จจริงว่ามีการโจมตี\n\n**Incident (เหตุการณ์ด้านความมั่นคงปลอดภัย)** ใน Rev. 2 คือการละเมิด หรือภัยคุกคามที่ใกล้จะละเมิด นโยบายความปลอดภัย นโยบายการใช้งานที่ยอมรับได้ หรือแนวปฏิบัติด้านความปลอดภัยมาตรฐาน Rev. 3 (เมษายน 2025) ใช้นิยามที่กว้างขึ้นตามกฎหมาย FISMA คือเหตุที่กระทบหรือใกล้จะกระทบ confidentiality, integrity หรือ availability ของข้อมูลหรือระบบโดยไม่มีอำนาจตามกฎหมาย หรือเป็นการละเมิดกฎหมาย นโยบาย หรือขั้นตอนด้านความปลอดภัย ประเด็นสำคัญคือ incident ต้องถูก **ประกาศ (declare)** ตามเกณฑ์ที่องค์กรเขียนไว้ล่วงหน้า ไม่ใช่ตามความรู้สึก\n\n**Breach (การรั่วไหล)** คือ incident ที่ **ยืนยันแล้ว** ว่าข้อมูลถูกเปิดเผยต่อผู้ไม่มีสิทธิ์ (Verizon DBIR ใช้คำว่า confirmed disclosure ไม่ใช่แค่ potential exposure) ในบริบทไทย personal data breach ภายใต้ PDPA มีหน้าที่แจ้ง สคส. ภายใน 72 ชั่วโมงนับแต่ทราบเหตุ (เว้นแต่ไม่มีความเสี่ยง) ดังนั้นการตัดสินว่า \"เป็น breach หรือยัง\" มีผลทางกฎหมายจริง\n\nผลของการคัดแยก alert มีสี่แบบ:\n\n| ผลลัพธ์ | ความหมาย |\n|---|---|\n| True positive (TP) | rule ทำงานและมีกิจกรรมอันตรายจริง |\n| Benign true positive | rule จับพฤติกรรมที่ตั้งใจจะจับได้ถูกต้อง แต่กิจกรรมนั้นได้รับอนุญาต เช่น pentest ที่มีหนังสืออนุญาต |\n| False positive (FP) | rule ทำงาน แต่พฤติกรรมที่เกิดขึ้นไม่ใช่สิ่งที่ rule ตั้งใจจับ |\n| False negative (FN) | มีกิจกรรมอันตรายจริง แต่ไม่มี alert เลย |\n\nFN เป็นสิ่งที่อันตรายที่สุดเพราะมองไม่เห็นจาก queue ของ SOC จะพบได้จากการ hunt หรือจากการสืบย้อนหลังเท่านั้น\n\nสุดท้ายคือ **IOC กับ IOA** Indicator of Compromise (IOC) คือร่องรอยที่ชี้ว่าเคยถูกเจาะแล้ว เช่น hash ของไฟล์ IP หรือ domain ของ C2 ส่วน Indicator of Attack (IOA) คือรูปแบบพฤติกรรมที่บอกว่าการโจมตีกำลังเกิดขึ้น เช่น `winword.exe` สร้าง `powershell.exe` พร้อม encoded command IOC เปลี่ยนง่ายและมักมาช้า IOA จับเจตนาได้แม้เครื่องมือของผู้โจมตีจะใหม่\n\n## ตัวอย่าง\n\nบริษัท สยามโลจิสติกส์ จำกัด ได้รับ alert ตอน 02:10 ว่า \"Possible credential dumping\" บน `FS01`\n\n1. **Alert**: EDR รายงานว่า process หนึ่งเปิด handle ไปยัง `lsass.exe`\n2. **Triage**: analyst พบว่า process คือเครื่องมือ backup ที่ IT ติดตั้งไว้และมี change ticket แต่ binary ไม่ได้อยู่ใน path ที่ติดตั้งจริง และถูกสร้างขึ้นเมื่อ 01:55 จาก session RDP ของบัญชี `svc_backup` ที่มาจาก IP ภายนอก\n3. **Label**: เป็น true positive ไม่ใช่ benign true positive เพราะ binary และ session ไม่ตรงกับสิ่งที่ได้รับอนุญาต\n4. **Declare**: ตรงเกณฑ์ incident ของบริษัท (\"การใช้บัญชีโดยไม่ได้รับอนุญาต\") จึงเปิด incident และเรียก incident commander\n5. **Breach?**: ยังไม่ทราบ ต้องหาหลักฐานว่าข้อมูลบน `FS01` ถูกนำออกหรือไม่ ป้าย breach จึงเป็น **สมมติฐานที่ยังเปิดอยู่** ไม่ใช่ข้อสรุป\n\n## สมมติฐานและการตรวจสอบ\n\nการติดป้ายแต่ละครั้งคือ hypothesis ที่ต้องทดสอบได้:\n\n- \"alert นี้เป็น FP\" ถูกหักล้างได้ถ้าพบว่าพฤติกรรมที่ rule ตั้งใจจับเกิดขึ้นจริง เช่น มีการอ่านหน่วยความจำของ `lsass.exe` จริง\n- \"นี่เป็น benign TP\" ต้องมีหลักฐานการอนุญาตที่ตรวจสอบได้ (ticket, scope ของ pentest, เวลา, บัญชี, host) ที่ตรงกับสิ่งที่เห็น **ทุกข้อ** ไม่ใช่แค่ \"admin บอกว่าเป็นของเขา\"\n- \"เป็น breach\" ยืนยันได้ด้วยหลักฐานการเข้าถึงและนำข้อมูลออก เช่น การ staging ไฟล์ การบีบอัด และ egress ที่ปริมาณผิดปกติ ถ้าไม่มี log ของ egress เลย ความไม่มีหลักฐานนั้นไม่ได้พิสูจน์ว่าไม่รั่ว\n- \"ไม่มี alert แปลว่าไม่ถูกเจาะ\" เป็นข้อสรุปที่อ่อนที่สุด เพราะไม่ได้นับ FN ต้องตรวจก่อนว่า telemetry และ rule ครอบคลุมพฤติกรรมนั้นหรือไม่\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เรียกทุก alert ว่า incident จน incident process ล้นและคนไม่เชื่อถือ หรือกลับกัน ไม่ประกาศ incident เพราะ \"ยังไม่แน่ใจ\" ทำให้ legal และผู้บริหารรู้ช้า\n- ปิด alert เป็น FP ทั้งที่จริงคือ benign TP ทำให้ทีม detection ไปแก้ rule ที่ถูกอยู่แล้ว\n- ใช้คำว่า breach ในการสื่อสารก่อนมีหลักฐาน ซึ่งมีผลทางกฎหมายและชื่อเสียง\n- เชื่อว่า IOC feed เพียงพอ ทั้งที่ผู้โจมตีเปลี่ยน hash และ IP ได้ทุกครั้ง\n- ไม่บันทึกเหตุผลของการติดป้าย ทำให้ตรวจสอบย้อนหลังไม่ได้\n\n## ในงานจริง\n\nใน SOC การติดป้ายเกิดใน ticketing (TheHive, ServiceNow, Jira) โดยมีฟิลด์ disposition เช่น TP / benign TP / FP และเกณฑ์การประกาศ incident อยู่ใน IR plan การวัด FP rate ต่อ rule ช่วยให้ detection engineer ปรับ rule ส่วน FN ที่พบจากการ hunt ควรกลายเป็น rule ใหม่ ข้อคิดหนึ่งบรรทัด: **ป้ายไม่ใช่คำบรรยาย แต่เป็นสวิตช์ที่เปิดกระบวนการ จึงต้องติดตามเกณฑ์และหลักฐาน**\n"
+  },
+  {
+   "concept": "nist-ir-lifecycle",
+   "body_md": "# NIST SP 800-61: from the four-phase lifecycle to the CSF 2.0 profile\n\nNIST SP 800-61 เป็นเอกสารอ้างอิงด้าน incident response ที่ถูกอ้างถึงมากที่สุด ฉบับ Rev. 2 (2012) ให้วงจร 4 phase ที่ใช้กันทั่วไปในคอร์สและการสัมภาษณ์งาน ส่วน Rev. 3 (เมษายน 2025) เปลี่ยนโครงทั้งหมดไปผูกกับ NIST Cybersecurity Framework (CSF) 2.0 responder ต้องรู้ทั้งสองแบบและรู้ว่ากิจกรรมแต่ละอย่างอยู่ตรงไหน\n\n## แนวคิดหลัก\n\n**Rev. 2: วงจรสี่ phase**\n\n1. **Preparation**: สร้างความสามารถในการรับมือ (ทีม เครื่องมือ ช่องทางสื่อสาร) และลดโอกาสเกิด incident\n2. **Detection and Analysis**: รับสัญญาณ แยก precursor (สัญญาณว่า incident *อาจเกิด* ในอนาคต เช่น การ scan ช่องโหว่) ออกจาก indicator (สัญญาณว่า incident *อาจเกิดแล้วหรือกำลังเกิด* เช่น AV พบ malware) วิเคราะห์ จัดลำดับความสำคัญ และแจ้งผู้เกี่ยวข้อง\n3. **Containment, Eradication and Recovery**: จำกัดความเสียหาย กำจัดสิ่งที่ผู้โจมตีทิ้งไว้ และคืนระบบสู่ภาวะปกติ\n4. **Post-Incident Activity**: lessons learned การใช้ข้อมูลที่เก็บได้ และการเก็บรักษาหลักฐาน\n\nจุดที่มักถูกลืมคือลูกศรสองเส้นในภาพของ Rev. 2: จาก Containment, Eradication and Recovery **ย้อนกลับไป** Detection and Analysis (เพราะระหว่าง containment มักพบ host หรือ indicator ใหม่ที่ต้องวิเคราะห์เพิ่ม) และจาก Post-Incident Activity กลับไป Preparation Rev. 2 ยังให้เกณฑ์เลือก containment strategy เช่น ความเสียหายที่อาจเกิด ความจำเป็นต้องเก็บหลักฐาน ความพร้อมใช้งานของบริการ เวลาและทรัพยากร ประสิทธิผล และระยะเวลาของมาตรการ\n\n**Rev. 3: CSF 2.0 Community Profile**\n\nRev. 3 แทนที่ Rev. 2 และจัดกิจกรรม IR ตาม 6 Functions ของ CSF 2.0:\n\n| Function | บทบาทต่อ IR |\n|---|---|\n| Govern (GV) | นโยบาย บทบาท ความรับผิดชอบ กลยุทธ์ความเสี่ยง |\n| Identify (ID) | รู้จักทรัพย์สินและความเสี่ยง และ Improvement (ID.IM) ที่รับ lessons learned |\n| Protect (PR) | มาตรการป้องกัน เช่น identity, การ backup, การตั้งค่า log |\n| Detect (DE) | Continuous Monitoring (DE.CM) และ Adverse Event Analysis (DE.AE) จนถึงการประกาศ incident |\n| Respond (RS) | Incident Management, Analysis, Reporting and Communication, Mitigation (containment และ eradication) |\n| Recover (RC) | Incident Recovery Plan Execution และ Incident Recovery Communication |\n\nภาพของ Rev. 3 แบ่งเป็นสองส่วน: Govern, Identify และ Protect เป็น **การเตรียมพร้อม** ซึ่ง NIST ระบุว่าเป็นงานบริหารความเสี่ยงที่กว้างกว่า IR แต่สนับสนุน IR ส่วน Detect, Respond และ Recover เป็นวงจร **ต่อหนึ่ง incident** และ lessons learned จากทุกกิจกรรมไหลเข้า Improvement เพื่อนำไปปรับทุก Function ไม่ใช่เฉพาะ \"phase สุดท้าย\"\n\nเหตุผลของการเปลี่ยน: IR ไม่ใช่งานของทีมเดียวที่เริ่มเมื่อเกิดเหตุ แต่ต้องผูกกับการบริหารความเสี่ยงทั้งองค์กร และ lessons learned ควรเกิดต่อเนื่อง ไม่ใช่รอจนปิดเคส\n\n## ตัวอย่าง\n\nทีมของบริษัท สยามโลจิสติกส์ จำกัด แมป playbook ransomware ของตนเข้ากับทั้งสองฉบับ:\n\n| กิจกรรม | Rev. 2 | Rev. 3 |\n|---|---|---|\n| กำหนดว่าใครเป็น incident commander | Preparation | Govern |\n| ทดสอบการ restore backup ทุกไตรมาส | Preparation | Protect |\n| ประกาศ incident เมื่อ EDR พบการเข้ารหัสไฟล์ | Detection and Analysis | Detect |\n| isolate host ที่ติด | Containment, Eradication and Recovery | Respond |\n| ลบ scheduled task ของผู้โจมตี | Containment, Eradication and Recovery | Respond |\n| restore จาก backup และแจ้งสถานะการกู้คืน | Containment, Eradication and Recovery | Recover |\n| ปรับ playbook หลังเคส | Post-Incident Activity | Identify (Improvement) |\n\nสังเกตว่า eradication ใน CSF 2.0 อยู่ใน Respond (Incident Mitigation) ไม่ใช่ Recover\n\n## สมมติฐานและการตรวจสอบ\n\nวงจรนี้ไม่ใช่แค่แผนผัง แต่เป็นกรอบที่ช่วยตั้งคำถามว่า \"ตอนนี้เรารู้พอที่จะทำขั้นถัดไปหรือยัง\":\n\n- ก่อนเข้า eradication ให้ตั้ง hypothesis ว่า \"scope ที่รู้ตอนนี้ครบแล้ว\" และหาหลักฐานที่จะหักล้าง เช่น sweep IOC ทั่ว estate ตรวจ authentication ของบัญชีที่ถูกใช้ ถ้าพบ host ใหม่ ต้องย้อนกลับไป Detection and Analysis ตามลูกศรของ Rev. 2\n- precursor ไม่ใช่หลักฐานของการถูกเจาะ การเห็น vulnerability scan เป็นเพียงข้อมูลว่าอาจมีความพยายาม ต้องหา indicator (เช่น request ที่ exploit สำเร็จ process แปลกบน web server) ก่อนสรุป\n- ถ้าเหตุเดิมเกิดซ้ำ ให้ตั้ง hypothesis ว่า lessons learned ไม่ได้ไหลกลับไปเปลี่ยน control ซึ่ง Rev. 3 เน้นให้ Improvement ป้อนทุก Function\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- คิดว่าวงจรเป็นเส้นตรง แล้ว eradicate ทันทีโดยไม่ย้อนกลับไปวิเคราะห์เมื่อพบ host ใหม่\n- อ้างว่า Rev. 2 ยังเป็นฉบับปัจจุบัน หรือคิดว่า Rev. 3 \"ตัด preparation ทิ้ง\" ทั้งที่ย้ายไปอยู่ใน Govern, Identify และ Protect\n- วาง eradication ไว้ใน Recover เมื่อแมปกับ CSF 2.0\n- ทำ lessons learned เป็นพิธีการท้ายเคส แต่ไม่มีเจ้าของงานและกำหนดเวลาสำหรับข้อเสนอแนะ\n\n## ในงานจริง\n\nใช้ Rev. 2 เป็นภาษากลางเวลาคุยกับทีมและในใบรับรองอย่าง GCIH หรือ ECIH และใช้ Rev. 3 เมื่อต้องผูก IR program เข้ากับการบริหารความเสี่ยงองค์กร การทำ gap assessment หรือการรายงานผู้บริหารที่ใช้ CSF 2.0 อยู่แล้ว ข้อคิดหนึ่งบรรทัด: **Rev. 2 บอกลำดับงานในเคส Rev. 3 บอกว่างานนั้นเป็นของ Function ไหนในองค์กร และ lessons learned ต้องป้อนกลับทุก Function**\n"
+  },
+  {
+   "concept": "picerl-iso27035",
+   "body_md": "# SANS PICERL, ISO/IEC 27035 and how the models map\n\nนอกจาก NIST ยังมีอีกสองโมเดลที่ responder จะเจอบ่อย: SANS PICERL ที่ใช้ในคอร์ส SEC504 และ GCIH และ ISO/IEC 27035 ที่องค์กรซึ่งทำ ISO/IEC 27001 มักอ้างถึง ทั้งสามโมเดลพูดเรื่องเดียวกันด้วยการแบ่งที่ต่างกัน การแมปได้ช่วยให้คุยกับคู่ค้า ผู้ตรวจสอบ และทีมอื่นรู้เรื่อง\n\n## แนวคิดหลัก\n\n**SANS PICERL** (จาก Incident Handler's Handbook ของ SANS) มี 6 ขั้น:\n\n1. **Preparation**: นโยบาย ทีม เครื่องมือ การฝึก\n2. **Identification**: ตรวจจับ ยืนยันว่าเป็น incident กำหนด scope เบื้องต้น\n3. **Containment**: แบ่งเป็น short-term containment (หยุดการลุกลามทันที เช่น isolate host) การเก็บ forensic image ของระบบ และ long-term containment (มาตรการชั่วคราวที่ให้ธุรกิจเดินต่อได้ระหว่างเตรียม eradication)\n4. **Eradication**: กำจัด malware, persistence, บัญชีที่ผู้โจมตีสร้าง และปิดช่องทางเข้า\n5. **Recovery**: คืนระบบสู่ production อย่างปลอดภัย และ monitor เพิ่มเพื่อจับการกลับมา\n6. **Lessons Learned**: ทบทวนและนำผลกลับไปปรับ Preparation\n\n**ISO/IEC 27035** (ส่วนที่ 1 ฉบับล่าสุดปี 2023 ว่าด้วยหลักการและกระบวนการ) มี 5 phase:\n\n1. **Plan and prepare**\n2. **Detect and report**: เก็บข้อมูลสถานการณ์ และรายงาน event\n3. **Assess and decide**: ประเมินว่า event นั้นเป็น information security incident หรือไม่ แล้วตัดสินใจว่าจะจัดการอย่างไร\n4. **Respond**: ควบคุม จำกัดความเสียหาย กู้คืน และสืบสวน\n5. **Learn lessons**\n\nจุดเด่นของ ISO 27035 คือแยกชัดระหว่าง information security event กับ incident และให้มีจุดตัดสินใจอย่างเป็นทางการ (assess and decide) ก่อนเรียกทรัพยากรของทีมตอบสนอง\n\n**การแมปสามโมเดล**\n\n| NIST SP 800-61 Rev. 2 | SANS PICERL | ISO/IEC 27035 |\n|---|---|---|\n| Preparation | Preparation | Plan and prepare |\n| Detection and Analysis | Identification | Detect and report + Assess and decide |\n| Containment, Eradication and Recovery | Containment, Eradication, Recovery | Respond |\n| Post-Incident Activity | Lessons Learned | Learn lessons |\n\nทั้งสามโมเดลมีลูปจาก lessons learned กลับไป preparation และในทางปฏิบัติ phase **ซ้อนทับกัน**: ขณะ eradicate host หนึ่ง อาจกำลัง identify host ใหม่ และอาจ recover ระบบที่สะอาดแล้วไปพร้อมกัน โมเดลบอก \"ประเภทของงาน\" ไม่ใช่ตารางเวลาที่ต้องทำทีละขั้น\n\n## ตัวอย่าง\n\nlog ของ incident ticket ที่บริษัท สยามโลจิสติกส์ จำกัด (เวลา ICT):\n\n```text\n09:12  SOC รับ alert webshell บน WEB02 ยืนยันว่าเป็น TP ประกาศ incident  (Identification)\n09:40  ใช้ EDR isolate WEB02 จาก network                              (Containment, short-term)\n10:15  เก็บ memory และ disk image ของ WEB02 พร้อม chain of custody      (Containment)\n11:30  sweep hash ของ webshell ทั่ว estate พบบน WEB03                    (กลับไป Identification)\n12:00  isolate WEB03                                                   (Containment)\n15:00  ลบ webshell และ patch ช่องโหว่ upload บนทั้งสองเครื่อง            (Eradication)\n17:30  rebuild WEB02/WEB03 จาก image ที่สะอาด เปิดบริการ + monitor เข้ม  (Recovery)\n+7 วัน  ประชุม lessons learned เพิ่ม rule ตรวจ upload ไฟล์ .aspx            (Lessons Learned)\n```\n\nสังเกตการย้อนกลับไป Identification เมื่อพบ WEB03 นี่คือการซ้อนทับของ phase ที่เป็นเรื่องปกติ\n\n## สมมติฐานและการตรวจสอบ\n\n- **\"eradication เสร็จแล้ว\"** เป็น hypothesis ที่ต้องมีเกณฑ์หักล้าง: ถ้าหลัง eradication ยังมี beacon ไปยัง C2 หรือมีการ authenticate ด้วยบัญชีที่ถูกยึด แปลว่ายังไม่เสร็จ การที่ AV เงียบไม่ใช่หลักฐานเพียงพอ\n- **ติดซ้ำหลัง recovery**: แข่งกันระหว่างสอง hypothesis คือ (1) persistence หลงเหลือ และ (2) ผู้โจมตีกลับเข้ามาใหม่ทางช่องโหว่เดิมที่ยังไม่ได้ปิด หลักฐานที่แยกได้คือ log ของช่องทางเข้า (เช่น VPN หรือ web log) ที่แสดงการเข้าใหม่ เทียบกับ autorun, service หรือ scheduled task ที่ทำงานเองโดยไม่มีการเข้าจากภายนอก\n- **Recovery ปลอดภัยหรือไม่**: hypothesis \"backup นี้สะอาด\" ใช้ได้เมื่อ backup เก่ากว่ากิจกรรมแรกสุดของผู้โจมตีที่ทราบ และช่องทางเข้าถูกปิดแล้ว\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ทำ eradication ก่อนเก็บ image ทำให้สูญเสียหลักฐานที่จำเป็นสำหรับการหา root cause\n- คิดว่าต้องจบ phase หนึ่งก่อนเริ่ม phase ถัดไป จึงไม่ย้อนกลับไป identify เมื่อพบ indicator ใหม่\n- restore จาก backup ล่าสุดโดยไม่เช็กว่าเกิดหลังการบุกรุกหรือไม่\n- ปิด lessons learned ด้วยรายงานที่ไม่มีใครรับไปทำ ทำให้ลูปกลับไป Preparation ขาด\n\n## ในงานจริง\n\nเลือกโมเดลตามผู้ฟัง: PICERL สำหรับทีม technical และงาน GCIH, ISO 27035 สำหรับองค์กรที่ทำ ISMS ตาม ISO 27001 และผู้ตรวจสอบ, NIST สำหรับหน่วยงานที่อ้าง CSF ตารางแมปในบทเรียนนี้ควรอยู่ใน IR plan เพื่อให้ทุกคนพูดภาษาเดียวกัน ข้อคิดหนึ่งบรรทัด: **โมเดลต่างกันที่การหั่นขั้น ไม่ใช่เนื้องาน และทุกโมเดลวนกลับจาก lessons learned ไป preparation**\n"
+  },
+  {
+   "concept": "severity-prioritization",
+   "body_md": "# Incident severity and prioritization\n\nทีม IR มีคนและเวลาจำกัด เมื่อมีหลายเคสพร้อมกันต้องตอบให้ได้ว่า \"เคสไหนก่อน และต้องปลุกใคร\" คำตอบมาจากสองแนวคิดที่มักถูกใช้ปนกัน: severity (ความรุนแรง) และ priority (ลำดับความสำคัญ)\n\n## แนวคิดหลัก\n\n**Severity** วัดผลกระทบของ incident ต่อองค์กร **Priority** คือลำดับที่จะลงมือ ซึ่งคิดจาก severity ร่วมกับความเร่งด่วน (urgency) เช่น ผลกระทบยังขยายตัวอยู่หรือไม่ ผู้โจมตียังอยู่ในระบบหรือไม่ และมีกำหนดเวลาทางกฎหมายหรือสัญญาหรือไม่ incident ที่ severity เท่ากันอาจมี priority ต่างกันมาก\n\nNIST SP 800-61 Rev. 2 ให้ประเมินผลกระทบสามมิติ:\n\n**Functional impact** (ผลต่อการทำงานของธุรกิจ)\n\n| ระดับ | ความหมาย |\n|---|---|\n| None | ไม่กระทบความสามารถในการให้บริการ |\n| Low | ให้บริการสำคัญได้ครบทุกผู้ใช้ แต่ประสิทธิภาพลดลง |\n| Medium | สูญเสียความสามารถให้บริการสำคัญกับ **ผู้ใช้บางส่วน** |\n| High | ให้บริการสำคัญบางอย่างไม่ได้ **กับผู้ใช้ใดเลย** |\n\n**Information impact** (ผลต่อข้อมูล): None, Privacy Breach (ข้อมูลส่วนบุคคลที่อ่อนไหวถูกเข้าถึงหรือนำออก), Proprietary Breach (ข้อมูลกรรมสิทธิ์ เช่น ความลับทางการค้า ถูกเข้าถึงหรือนำออก), Integrity Loss (ข้อมูลถูกแก้ไขหรือแทนที่)\n\n**Recoverability** (ความสามารถในการกู้คืน): Regular (คาดการณ์เวลาได้ด้วยทรัพยากรที่มี), Supplemented (คาดการณ์ได้แต่ต้องเพิ่มทรัพยากร), Extended (คาดการณ์เวลาไม่ได้ ต้องใช้ทรัพยากรและความช่วยเหลือจากภายนอก), Not Recoverable (กู้คืนไม่ได้ เช่น ข้อมูลอ่อนไหวถูกเผยแพร่สาธารณะแล้ว)\n\nองค์กรนำมิติเหล่านี้ไปสร้าง **severity matrix** ของตัวเอง เช่น SEV1 ถึง SEV4 พร้อม **escalation threshold** ที่เขียนเป็นเงื่อนไขชัดเจน (เช่น \"บัญชี privileged ถูกยึด\", \"ข้อมูลส่วนบุคคลถูกยืนยันว่าเข้าถึงได้\", \"ระบบ production หยุด\") และระบุว่าระดับไหนต้องแจ้งใคร ภายในเวลาเท่าไร\n\nหลักสำคัญ: severity ไม่ใช่ค่าคงที่ ต้องประเมินใหม่ทุกครั้งที่มีหลักฐานใหม่ ทั้งขึ้นและลง\n\n## ตัวอย่าง\n\nseverity matrix ย่อของบริษัท สยามโลจิสติกส์ จำกัด:\n\n```text\nSEV1  ระบบสำคัญหยุดสำหรับผู้ใช้ทั้งหมด หรือ domain admin ถูกยึด\n      หรือยืนยันข้อมูลส่วนบุคคลรั่ว  -> แจ้ง CISO + IC ทันที, DPO ภายใน 1 ชม.\nSEV2  ระบบสำคัญหยุดสำหรับผู้ใช้บางส่วน หรือบัญชีผู้ใช้ทั่วไปถูกยึด\n      หรือมีสัญญาณเข้าถึงข้อมูลส่วนบุคคลที่ยังไม่ยืนยัน -> แจ้ง IR lead ภายใน 1 ชม.\nSEV3  malware บนเครื่องเดียวที่ถูก contain แล้ว ไม่มีสัญญาณการแพร่ -> คิวปกติ\nSEV4  ความพยายามที่ไม่สำเร็จ หรือ policy violation เล็กน้อย -> คิวปกติ\n```\n\nเวลา 10:00 มีสองเคสเข้ามา:\n\n- เคส A: ransomware บน laptop หนึ่งเครื่อง EDR isolate แล้ว ไม่พบการแพร่ → SEV3\n- เคส B: บัญชี `hr.somchai` login จาก IP ต่างประเทศ ตั้ง inbox rule ส่งต่อเมลออกนอกองค์กร และ mailbox มีเอกสารเงินเดือน → อย่างน้อย SEV2 (บัญชีถูกยึด + สัญญาณเข้าถึงข้อมูลส่วนบุคคล) และ **กำลังเกิดอยู่**\n\npriority ไปที่เคส B ก่อน แม้ ransomware จะฟังดูน่ากลัวกว่า เพราะเคส A ถูกจำกัดแล้ว ส่วนเคส B ยังมีการรั่วต่อเนื่อง ถ้ายืนยันว่าเอกสารเงินเดือนถูกส่งออกไป เคส B ต้องยกเป็น SEV1 และ DPO ต้องเริ่มประเมินหน้าที่แจ้งเหตุตาม PDPA\n\n## สมมติฐานและการตรวจสอบ\n\n- ระดับ severity ทุกครั้งคือ hypothesis เกี่ยวกับผลกระทบ ให้ระบุว่า \"หลักฐานอะไรจะทำให้ยกระดับ\" เช่น พบการใช้บัญชีเดียวกันบนเครื่องอื่น หรือพบการเข้าถึงไฟล์ที่มีข้อมูลส่วนบุคคล\n- การตัดสิน information impact ต้องการหลักฐานที่ **แยกแยะได้**: ไฟล์ที่มีข้อมูลส่วนบุคคลถูกเปิดอ่านหรือถูก staging และมี egress ที่สอดคล้องกัน การที่เครื่องเก็บข้อมูลส่วนบุคคลถูกเจาะยังไม่พอจะบอกว่าข้อมูลถูกนำออก\n- ถ้าไม่มี log การเข้าถึงไฟล์หรือ egress ให้รายงานว่า \"ยังตัดสินไม่ได้\" พร้อมระดับความมั่นใจ ไม่ใช่ \"ไม่มีผลกระทบต่อข้อมูล\"\n- ระวัง **anchoring**: ระดับแรกที่ใส่ใน ticket มักติดอยู่ ทั้งที่หลักฐานใหม่บอกให้เปลี่ยน\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ใช้ severity แทน priority จึงทำเคสที่ \"น่ากลัวกว่า\" ก่อนเคสที่ผลกระทบกำลังขยาย\n- ให้ระดับตามประเภทของ malware หรือชื่อ alert แทนผลกระทบต่อธุรกิจและข้อมูล\n- ไม่ประเมินใหม่เมื่อมีหลักฐานใหม่ ทำให้เคสที่บานปลายยังอยู่ในคิวปกติ\n- เกณฑ์ escalation เขียนกำกวม (\"ถ้ารุนแรงให้แจ้งผู้บริหาร\") จน analyst ต้องเดา\n- ลดระดับเพราะ \"ไม่พบหลักฐานการรั่ว\" ทั้งที่ไม่มี log ที่จะพบได้ตั้งแต่ต้น\n\n## ในงานจริง\n\nseverity matrix อยู่ใน IR plan และถูกฝังใน SOAR หรือ ticketing ให้ escalation เกิดอัตโนมัติ สำหรับเหตุระดับประเทศ CISA ใช้ National Cyber Incident Scoring System ซึ่งเป็นตัวอย่างของการให้คะแนนแบบหลายปัจจัย ทบทวน matrix หลังทุก tabletop exercise ข้อคิดหนึ่งบรรทัด: **severity วัดผลกระทบ priority ตัดสินลำดับ และทั้งคู่ต้องถูกประเมินใหม่เมื่อหลักฐานเปลี่ยน**\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "ตาม NIST SP 800-61 Rev. 2 ข้อใดคือนิยามของ **event**",
+   "explanation_md": "Answer: A. Event คือ observable occurrence ใด ๆ เช่น login สำเร็จหรือ connection ที่ firewall อนุญาต ส่วนใหญ่เป็นเรื่องปกติ สิ่งที่ rule ยกขึ้นมาให้ดูคือ alert ซึ่งเป็นเพียงส่วนย่อยของ event ส่วนการละเมิดที่ประกาศแล้วคือ incident และการเปิดเผยข้อมูลที่ยืนยันแล้วคือ breach",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "สิ่งที่สังเกตได้ใด ๆ ในระบบหรือเครือข่าย ไม่ว่าจะปกติหรือผิดปกติ",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "สิ่งที่ detection rule ยกขึ้นมาให้ analyst ตรวจสอบเพราะอาจเป็นการโจมตี",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เหตุที่ยืนยันแล้วว่าข้อมูลถูกเปิดเผยต่อผู้ไม่มีสิทธิ์",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การละเมิดนโยบายความปลอดภัยที่ทีม IR ประกาศอย่างเป็นทางการแล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบายความต่างระหว่าง **incident** กับ **breach** ได้ถูกต้อง",
+   "explanation_md": "Answer: A. Breach ต้องมี confirmed disclosure ของข้อมูล ไม่ใช่แค่ potential exposure ดังนั้น incident จำนวนมาก เช่น ransomware ที่ไม่มีหลักฐานการนำข้อมูลออก ยังไม่ใช่ breach การที่ผู้โจมตีได้สิทธิ์ admin เป็นความรุนแรงของการบุกรุก แต่ยังไม่ได้ยืนยันว่าข้อมูลถูกเปิดเผย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "breach คือ incident ที่ยืนยันแล้วว่าข้อมูลถูกเปิดเผยต่อผู้ไม่มีสิทธิ์",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "breach คือ incident ที่ผู้โจมตีได้สิทธิ์ระดับ administrator บนระบบใดระบบหนึ่ง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "breach คือ incident ที่มีโอกาสข้อมูลรั่ว แม้ยังไม่มีหลักฐานการเข้าถึงข้อมูลเลย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "incident คือ breach ที่ทีม IR ยืนยันแล้วหลังวิเคราะห์ log ครบถ้วน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "rule \"Possible Kerberoasting\" แจ้งเตือนระหว่างช่วงเวลาที่บริษัทจ้างทีม pentest ซึ่งมีหนังสืออนุญาต และ host, บัญชี, เวลาตรงกับขอบเขตของ pentest ทุกข้อ ผลการคัดแยกที่ถูกต้องคือข้อใด",
+   "explanation_md": "Answer: D. Rule ตรวจจับพฤติกรรมที่ตั้งใจจะจับ (การขอ service ticket แบบ Kerberoasting) ได้ถูกต้อง แต่กิจกรรมนั้นได้รับอนุญาต จึงเป็น benign true positive การปิดเป็น false positive จะส่งสัญญาณผิดให้ทีม detection ว่า rule ทำงานผิด ทั้งที่ rule ทำงานถูก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "True positive ที่ต้องประกาศเป็น incident ทันที",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "False positive เพราะไม่ได้เป็นการโจมตีจริงจากผู้ไม่หวังดี",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "False negative ของ rule",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Benign true positive",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดเป็น **Indicator of Attack (IOA)** มากกว่า Indicator of Compromise (IOC)",
+   "explanation_md": "Answer: D. IOA คือรูปแบบพฤติกรรมที่บอกว่าการโจมตีกำลังเกิด จึงยังจับได้แม้ผู้โจมตีเปลี่ยนเครื่องมือ ส่วน hash, IP และ domain เป็น IOC ซึ่งเป็นร่องรอยเฉพาะตัวที่ผู้โจมตีเปลี่ยนได้ง่ายและมักบอกได้เพียงว่าเคยถูกเจาะแล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ชื่อ domain ที่ malware ใช้ติดต่อกลับ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "SHA-256 hash ของไฟล์ malware ที่ได้จาก threat intel feed ของผู้ขาย",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "IP address ของ C2 server ที่พบในรายงานของผู้ขาย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Word สร้าง powershell.exe ที่รัน encoded command",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "SIEM แจ้งเตือนจาก Sysmon บน workstation ของฝ่ายบัญชีที่บริษัท สยามโลจิสติกส์ จำกัด\n\n```text\nEventID: 1\nUtcTime: 2026-11-03 02:14:07.311\nImage: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\nCommandLine: powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoA...\nParentImage: C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE\nUser: SIAMLOG\\nattaya\n```\n\nข้อความใดอธิบายสิ่งที่ artifact นี้แสดงได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: B. Sysmon Event ID 1 คือ process creation จึงแสดงการรันจริง และ WINWORD.EXE ที่สร้าง PowerShell แบบ hidden พร้อม -enc เป็นรูปแบบพฤติกรรม (IOA) ของ macro ที่เป็นอันตราย ยังไม่ใช่ breach เพราะไม่มีหลักฐานว่าข้อมูลถูกเปิดเผย และ Office ไม่ได้ใช้ PowerShell แบบ encoded และซ่อนหน้าต่างเป็นปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็น IOC ที่ยืนยันแล้วว่าเครื่องติด malware ตัวที่รู้จัก จึงเป็น breach",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น IOA ของการรันโค้ดผ่านเอกสาร Office ควร triage เป็น TP ที่น่าจะเป็น",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "บอกได้เพียงว่ามีไฟล์ PowerShell อยู่บนเครื่อง แต่ไม่ได้บอกว่ามีการรันอะไร",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น event ปกติของ Office ที่เรียก PowerShell เพื่ออัปเดต macro จึงควรปิดเป็น FP",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้จัดการ IT ของบริษัทแห่งหนึ่งสรุปว่า \"30 วันที่ผ่านมา EDR ไม่มี alert ระดับ high เลย แปลว่าเราไม่ถูกเจาะ\" แต่ไม่มีใครตรวจว่า EDR ติดตั้งครบทุกเครื่องหรือมี rule ครอบคลุมเทคนิคใดบ้าง ข้อใดประเมินข้อสรุปนี้ได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: C. การไม่มี alert จะมีความหมายก็ต่อเมื่อรู้ว่า telemetry และ rule ครอบคลุมพฤติกรรมที่สนใจ ไม่เช่นนั้นการโจมตีที่ไม่ถูกตรวจจับ (FN) จะมองไม่เห็นใน queue เลย การดู alert ระดับต่ำลงไม่แก้ปัญหา coverage และการสรุปกลับด้านว่าผู้โจมตีปิด EDR ก็เป็นการกระโดดไปสู่ข้อสรุปโดยไม่มีหลักฐานเช่นกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ข้อสรุปถูกต้อง เพราะ EDR ระดับองค์กรมี detection rate สูงพอที่จะเชื่อถือการไม่มี alert ได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ข้อสรุปผิด เพราะการไม่มี alert เลยถือเป็นหลักฐานว่าผู้โจมตีปิด EDR ไปแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ข้อสรุปยังอ่อน เพราะไม่ได้พิจารณา false negative ต้องตรวจ coverage ก่อน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อสรุปถูกต้องถ้าไม่มี alert ระดับ medium ด้วย จึงควรดู alert ระดับ medium เพิ่มเติมเท่านั้น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "alert \"Suspicious PowerShell remote execution\" แจ้งบน server 20 เครื่อง analyst พบว่าเป็น script แพตช์ที่ทีม IT รันตาม change ticket ที่อนุมัติแล้ว บัญชี host และช่วงเวลาตรงกับ ticket ทุกข้อ ขั้นตอนที่เหมาะสมที่สุดคือข้อใด",
+   "explanation_md": "Answer: A. Rule จับพฤติกรรมที่ตั้งใจจับได้ถูกต้อง และมีหลักฐานการอนุญาตที่ตรงทุกข้อ จึงเป็น benign TP การปิด rule ทั้งตัวจะทำให้ lateral movement จริงด้วย PowerShell remoting หลุดไป ส่วน exception ควรแคบเฉพาะบัญชีและ script และต้องบันทึกเหตุผลไว้ให้ตรวจย้อนได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปิดเป็น benign TP อ้างอิง change ticket และทำ exception เฉพาะบัญชีและ script นี้",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ปิดเป็น false positive และขอให้ทีม detection ปิด rule นี้ เพราะสร้าง noise ให้ SOC มากเกินไป",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปิดโดยไม่บันทึกเหตุผล เพราะทีม IT ยืนยันทางโทรศัพท์แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ประกาศเป็น incident เพราะ PowerShell remoting บน server หลายเครื่องคือ lateral movement เสมอ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "file server ของบริษัทแห่งหนึ่งถูก ransomware เข้ารหัส ทีมยืนยันแล้วว่าเป็น incident ผู้บริหารถามว่า \"ข้อมูลลูกค้ารั่วหรือยัง\" ตอนนี้ยังไม่ได้ตรวจ log ของ firewall และ proxy ข้อใดเป็นการตอบที่สอดคล้องกับหลักฐานมากที่สุด",
+   "explanation_md": "Answer: C. Breach ต้องยืนยันว่าข้อมูลถูกเปิดเผย ซึ่งยังไม่มีใครตรวจหลักฐานการนำออก จึงต้องทดสอบด้วยหลักฐาน เช่น การบีบอัดไฟล์ การใช้เครื่องมือ sync หรือ egress ปริมาณผิดปกติ การสรุปว่ารั่วแน่นอนเป็น availability bias และการสรุปว่าไม่รั่วเพราะยังไม่เห็นข้อมูลบน leak site คือการใช้ความไม่มีหลักฐานเป็นหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่เป็น breach เพราะ ransomware เข้ารหัสข้อมูลไว้ในเครื่อง ไม่ได้ส่งออกไป",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไม่เป็น breach จนกว่าผู้โจมตีจะนำข้อมูลไปเผยแพร่บน leak site",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยังเป็นสมมติฐานที่เปิดอยู่ ต้องหาหลักฐาน staging และ egress ก่อนจะเรียกว่า breach",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น breach แล้ว เพราะ ransomware ทุกกลุ่มขโมยข้อมูลก่อนเข้ารหัสเสมอ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "IR plan ของบริษัทเขียนว่า \"ประกาศ incident เมื่อยืนยันว่ามีการใช้บัญชีโดยไม่ได้รับอนุญาต หรือมี malware ทำงานบน host\" analyst พบว่า AV ลบไฟล์แนบที่เป็น malware ทันทีที่ดาวน์โหลด และ EDR ไม่มี process creation จากไฟล์นั้น ขั้นตอนที่เหมาะสมคือข้อใด",
+   "explanation_md": "Answer: C. ตามเกณฑ์ที่เขียนไว้ ต้องมีการใช้บัญชีโดยไม่ได้รับอนุญาตหรือ malware ทำงาน แต่หลักฐานแสดงเพียงการมีอยู่ของไฟล์ที่ถูกลบก่อนทำงาน จึงยังไม่ตรงเกณฑ์ incident อย่างไรก็ตามไม่ใช่ FP เพราะไฟล์อันตรายจริง และผู้รับคนอื่นอาจไม่มี AV ช่วยไว้ จึงต้องค้นหาต่อ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "re-image เครื่องทันทีโดยไม่ต้องบันทึก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ปิดเป็น false positive เพราะ AV จัดการไฟล์แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "บันทึกเป็น TP alert ที่ป้องกันได้ ไม่ประกาศ incident และค้นหาผู้รับอีเมลเดียวกันรายอื่น",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ประกาศ incident ระดับสูงสุดทันที เพราะ malware เข้าถึงเครื่องของผู้ใช้แล้วและอาจกระจายต่อไปยังเครื่องอื่นในเครือข่าย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "threat intel feed แจ้งว่า hash หนึ่งเป็น loader ของกลุ่ม ransomware analyst ค้นพบหลักฐานบน workstation `ACC-07` ดังนี้\n\n```text\nEDR file event : 2026-11-05 08:41:12 FileCreate  C:\\Users\\pim\\Downloads\\invoice_1105.zip\nEDR file event : 2026-11-05 08:41:30 FileCreate  C:\\Users\\pim\\Downloads\\invoice_1105\\invoice.exe  (hash ตรงกับ feed)\nEDR process    : ไม่มี process ที่ Image = invoice.exe ตั้งแต่ 2026-11-05 ถึงปัจจุบัน\nEDR sensor     : online ต่อเนื่อง ไม่มีช่วงขาดหาย\n```\n\nข้อสรุปใดได้รับการสนับสนุนจากหลักฐานมากที่สุด",
+   "explanation_md": "Answer: D. การมีไฟล์บนดิสก์พิสูจน์ presence ไม่ใช่ execution และเมื่อ sensor ทำงานต่อเนื่องแต่ไม่มี process creation ของไฟล์นั้น หลักฐานจึงสนับสนุนว่ายังไม่ถูกรัน การสรุปว่าเครื่องถูกยึดหรือเป็น breach คือการถือว่า artifact ของการมีอยู่เป็นหลักฐานของการทำงาน ส่วนการเรียกว่า FP ก็ผิดเพราะไฟล์อันตรายอยู่บนเครื่องจริงและควรถูกลบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เครื่องถูกยึดแล้วเพราะ hash ตรงกับ feed จึงต้องถือว่าเป็น breach และแจ้งหน่วยงานกำกับ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น false positive เพราะไม่มี process ของไฟล์นั้น แสดงว่า feed ให้ข้อมูล hash ผิด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ไม่สามารถสรุปอะไรได้เลย เพราะ EDR บันทึกเฉพาะ process ที่ถูก block",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไฟล์อยู่บนเครื่องแต่ไม่มีหลักฐานว่าถูกรัน จึงพิสูจน์ได้แค่ presence ไม่ใช่ execution",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "analyst ของบริษัทค้าปลีกแห่งหนึ่งพบว่าเมื่อคืน IP ภายนอกใช้ API key ที่หลุดดึงข้อมูลลูกค้า (ชื่อ เบอร์โทร ที่อยู่) จำนวนมากจาก production database และ log ของ API gateway แสดง response ที่ส่งข้อมูลออกไปจริง analyst อยากสืบให้ได้ root cause ทั้งหมดก่อนแล้วค่อยรายงาน ขั้นตอนที่ดีที่สุดคือข้อใด",
+   "explanation_md": "Answer: B. หลักฐานยืนยันแล้วว่าข้อมูลส่วนบุคคลถูกเปิดเผยต่อผู้ไม่มีสิทธิ์ จึงเป็น breach และการติดป้ายนี้ต้องเปิดกระบวนการที่มีกำหนดเวลา เช่น การแจ้ง สคส. ภายใน 72 ชั่วโมงนับแต่ทราบเหตุภายใต้ PDPA การรอ root cause ให้ครบทำให้นาฬิกาเดินโดยที่ legal ไม่รู้ ส่วนการ revoke key เป็น containment ที่ควรทำ แต่ทำแทนการประกาศและ escalate ไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "สืบหา root cause ให้ครบก่อน เพื่อไม่ให้ผู้บริหารได้ข้อมูลที่ไม่สมบูรณ์และตัดสินใจผิดพลาด",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ประกาศ incident และ escalate ตาม IR plan ทันที รวมถึงแจ้ง DPO เพื่อเริ่มประเมินหน้าที่แจ้งเหตุ",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "บันทึกเป็น alert ระดับ high และรอให้ทีมกลางวันตรวจสอบต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "revoke API key อย่างเงียบ ๆ แล้วติดตาม 1 สัปดาห์ว่ามีการใช้ซ้ำหรือไม่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "rule \"Brute force: 4625 มากกว่า 20 ครั้งใน 5 นาทีจากบัญชีเดียว\" แจ้งเตือนบน DC ตัวอย่าง event ที่พบซ้ำทุก 10 วินาที:\n\n```text\nEventID: 4625\nAccount For Which Logon Failed: Account Name: svc_report\nFailure Reason: Unknown user name or bad password.\nStatus: 0xC000006D   Sub Status: 0xC000006A\nLogon Type: 4\nWorkstation Name: RPT-SRV01\n```\n\nทีม IT ยืนยันว่าเมื่อวานเปลี่ยนรหัสผ่าน `svc_report` แต่ลืมแก้ใน scheduled task บน `RPT-SRV01` และไม่พบ 4624 ของบัญชีนี้จากที่อื่น การคัดแยกที่ถูกต้องคือข้อใด",
+   "explanation_md": "Answer: B. Logon Type 4 คือ batch (scheduled task) และ Sub Status 0xC000006A คือรหัสผ่านผิด ซึ่งตรงกับคำอธิบายของ IT rule ทำงานตามเงื่อนไข แต่พฤติกรรมที่เกิดไม่ใช่ brute force ที่ rule ตั้งใจจับ จึงเป็น false positive ส่วน benign TP ต้องเป็นกรณีที่พฤติกรรมเป้าหมายเกิดจริงแต่ได้รับอนุญาต เช่น pentest ที่ทดสอบ brute force ซึ่งไม่ใช่กรณีนี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "True positive เพราะ Sub Status 0xC000006A แปลว่ามีผู้เดารหัสผ่านถูกแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "False positive เพราะ rule ตั้งใจจับการเดารหัสผ่าน แต่สิ่งที่เกิดคือ task ที่ใช้รหัสเก่า",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Benign true positive เพราะเป็นกิจกรรมของทีม IT ที่ได้รับอนุญาตและมี change ticket ยืนยันการเปลี่ยนรหัสผ่าน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "False negative เพราะ rule ควรจับได้เร็วกว่านี้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ir-terminology"
+   ],
+   "primary_concept": "ir-terminology",
+   "difficulty": 3,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "วงจร incident response ใน NIST SP 800-61 **Rev. 2** ประกอบด้วย phase ใดบ้าง",
+   "explanation_md": "Answer: A. Rev. 2 (2012) มีสี่ phase โดยรวม containment, eradication และ recovery ไว้ใน phase เดียว ลำดับหกขั้นที่ขึ้นต้นด้วย Identification คือ SANS PICERL หกคำที่ขึ้นต้นด้วย Govern คือ Functions ของ CSF 2.0 ที่ Rev. 3 ใช้ และห้า phase สุดท้ายคือ ISO/IEC 27035",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Preparation; Detection and Analysis; Containment, Eradication and Recovery; Post-Incident Activity",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Govern; Identify; Protect; Detect; Respond; Recover",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Preparation; Identification; Containment; Eradication; Recovery; Lessons Learned",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Plan and prepare; Detect and report; Assess and decide; Respond; Learn lessons",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "NIST SP 800-61 **Rev. 3** (เมษายน 2025) จัดโครงสร้างคำแนะนำด้าน incident response อย่างไร",
+   "explanation_md": "Answer: B. Rev. 3 เปลี่ยนเป็น CSF 2.0 Community Profile โดยใช้ Govern, Identify, Protect, Detect, Respond และ Recover แทนวงจรสี่ phase เดิม Preparation ไม่ได้หายไป แต่ไปอยู่ใน Govern, Identify และ Protect ในฐานะงานบริหารความเสี่ยงที่สนับสนุน IR",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ยกเลิกแนวคิด preparation ทั้งหมดและเน้นเฉพาะการตอบสนองต่อเหตุ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น Community Profile ของ CSF 2.0 ที่จัดกิจกรรม IR ตาม 6 Functions",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ใช้หกขั้นของ SANS PICERL แทนวงจรเดิม เพื่อให้สอดคล้องกับใบรับรองในอุตสาหกรรม",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "คงวงจรสี่ phase ของ Rev. 2 ไว้ แต่เพิ่ม phase ใหม่ชื่อ Govern ไว้ด้านหน้า",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ในภาพของ NIST SP 800-61 Rev. 3 Function ชุดใดประกอบเป็นวงจรตอบสนอง **ต่อหนึ่ง incident**",
+   "explanation_md": "Answer: D. Rev. 3 วาง Detect, Respond และ Recover เป็นวงจรของแต่ละ incident ส่วน Govern, Identify และ Protect เป็นการเตรียมพร้อมที่กว้างกว่า IR การเอา Protect เข้ามาในวงจรต่อเหตุเป็นความสับสนที่พบบ่อย เพราะ Protect คือมาตรการป้องกันที่ทำต่อเนื่องไม่ว่าจะมีเหตุหรือไม่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Govern, Identify และ Protect",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Protect, Respond และ Recover",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Identify, Detect และ Respond",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Detect, Respond และ Recover",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน NIST SP 800-61 Rev. 3 lessons learned ถูกนำไปใช้อย่างไร",
+   "explanation_md": "Answer: D. Rev. 3 ให้ lessons learned จากทุกกิจกรรมไหลเข้า Improvement (ซึ่งอยู่ใน Identify ของ CSF 2.0) แล้วใช้ปรับทุก Function ไม่ใช่รอทำครั้งเดียวท้ายเคส CSF 2.0 มีเพียง 6 Functions ไม่มี Function ชื่อ Lessons Learned",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ใช้ปรับเฉพาะ Respond เพราะเป็น Function ที่เกี่ยวกับ incident โดยตรง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ถูกตัดออกจาก Rev. 3 และให้องค์กรไปอ้างอิงจาก ISO/IEC 27035 แทน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น Function ที่เจ็ดชื่อ Lessons Learned ซึ่งเริ่มหลังปิดเคสแล้วเท่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ป้อนเข้า Improvement เพื่อนำไปปรับทุก Function อย่างต่อเนื่อง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมของบริษัท สยามโลจิสติกส์ จำกัด ต้องการแมปกิจกรรม \"restore ระบบจาก backup ที่ตรวจแล้วว่าสะอาด และแจ้งสถานะการกู้คืนให้หน่วยธุรกิจ\" เข้ากับ CSF 2.0 ใน Rev. 3 ควรอยู่ใน Function ใด",
+   "explanation_md": "Answer: C. การดำเนินแผนกู้คืนและการสื่อสารสถานะการกู้คืนอยู่ใน Recover (Incident Recovery Plan Execution และ Incident Recovery Communication) การ **มี** backup และทดสอบ backup เป็น Protect แต่การ **ใช้** backup เพื่อกู้ระบบหลังเหตุเป็น Recover ส่วน Respond ครอบคลุมการจัดการ วิเคราะห์ สื่อสาร และ mitigation ไม่ใช่ทุกอย่างหลังประกาศเหตุ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Respond เพราะทุกกิจกรรมหลังประกาศ incident อยู่ใน Function นี้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Protect เพราะ backup เป็นมาตรการป้องกัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Recover",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Identify เพราะเกี่ยวกับการรู้จักทรัพย์สินที่ต้องกู้คืน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ภาพวงจรของ NIST SP 800-61 Rev. 2 มีลูกศรจาก Containment, Eradication and Recovery **ย้อนกลับ** ไปยัง Detection and Analysis ลูกศรนี้สะท้อนอะไร",
+   "explanation_md": "Answer: B. ลูกศรย้อนกลับแสดงว่า phase ไม่ได้เป็นเส้นตรง การ contain มักเผยสิ่งใหม่ เช่น host ที่ติดต่อกับ C2 เดียวกัน จึงต้องวิเคราะห์เพิ่มก่อน eradicate ไม่ได้หมายถึงการเริ่มใหม่ทั้งหมด และไม่ได้บอกว่า containment ต้องมาก่อนการวิเคราะห์เสมอ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เมื่อ recovery ล้มเหลว ต้องเริ่มสืบสวนใหม่ทั้งหมดตั้งแต่ต้นโดยทิ้งผลการวิเคราะห์เดิม",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ระหว่าง containment มักพบ host หรือ indicator ใหม่ที่ต้องกลับไปวิเคราะห์และขยาย scope",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "การ containment ต้องทำก่อนการวิเคราะห์เสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ทีมต้องรอให้ detection tool ยืนยันว่าเงียบแล้วก่อนจะปิดเคส",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "web log ของ `shop.example.com` แสดง request หลายพันรายการจาก `203.0.113.45` ภายใน 10 นาที เป็น path ที่สุ่มหาไฟล์ config และหน้า admin ทุก request ได้ 404 หรือ 403 ไม่มี request ใดได้ 200 และ EDR บน web server ไม่พบ process ใหม่ hypothesis ใดได้รับการสนับสนุนดีที่สุด",
+   "explanation_md": "Answer: C. Rev. 2 แยก precursor (สัญญาณว่า incident อาจเกิดในอนาคต เช่น vulnerability scan) ออกจาก indicator (สัญญาณว่าอาจเกิดแล้ว) หลักฐานไม่มี response 200 และไม่มี process ใหม่ จึงไม่สนับสนุนการถูกเจาะ การเรียกว่า FP ก็ผิด เพราะเป็นความพยายามสอดแนมจริง แค่ยังไม่สำเร็จ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็น indicator ว่าระบบถูกเจาะแล้ว เพราะการ scan จำนวนมากมักตามด้วยการ exploit สำเร็จเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น breach เพราะผู้โจมตีรู้โครงสร้าง path ของเว็บแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น precursor ของการสอดแนมช่องโหว่ ยังไม่มี indicator ว่าระบบถูกเจาะ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น false positive เพราะ request ทั้งหมดได้ 404 จึงไม่ใช่ความพยายามโจมตี",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้บริหารขอให้แมปกิจกรรม \"กำหนดนโยบาย IR บทบาทของ incident commander และอำนาจในการตัดระบบออกจากเครือข่าย\" เข้ากับ CSF 2.0 ตาม NIST SP 800-61 Rev. 3 ควรอยู่ใน Function ใด",
+   "explanation_md": "Answer: B. นโยบาย บทบาท ความรับผิดชอบ และอำนาจตัดสินใจเป็นเรื่องของ Govern ซึ่งกำหนดไว้ก่อนเกิดเหตุ แม้ incident commander จะ **ทำงาน** ระหว่างเหตุ (Respond) แต่การ **กำหนด** บทบาทและอำนาจเป็นงานกำกับดูแล",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Respond เพราะ incident commander ทำงานระหว่างเกิดเหตุ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Govern",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Protect เพราะนโยบายช่วยป้องกันเหตุ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Detect เพราะต้องรู้ว่าใครเป็นผู้ประกาศ incident",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัทแห่งหนึ่งเจอ incident จาก phishing ที่ขโมย credential สามครั้งในหนึ่งปี ทุกครั้งมีรายงาน lessons learned ที่แนะนำให้บังคับ MFA สำหรับอีเมล แต่ข้อเสนอนี้ไม่มีเจ้าของงานและไม่มีกำหนดเวลา hypothesis ใดอธิบายการเกิดซ้ำได้ดีที่สุด",
+   "explanation_md": "Answer: A. ข้อเท็จจริงที่ให้มาคือข้อเสนอเดิมถูกเขียนซ้ำแต่ไม่มีเจ้าของและกำหนดเวลา ซึ่งสนับสนุนว่า lessons learned ไม่ได้ป้อนกลับไปเปลี่ยน control อันเป็นสิ่งที่ Rev. 3 เน้นผ่าน Improvement hypothesis เรื่อง persistence ไม่มีหลักฐานรองรับ เพราะแต่ละครั้งเริ่มจาก phishing ใหม่ ส่วนความเร็วของ containment ไม่ได้อธิบายว่าทำไมการขโมย credential ยังสำเร็จ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ลูปจาก lessons learned กลับไปปรับ control ขาด ข้อเสนอจึงไม่เคยถูกนำไปใช้",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ผู้โจมตีเป็นกลุ่มเดียวกันที่ยังมี persistence อยู่ในระบบจากครั้งแรก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เครื่องมือ email security ตรวจจับ phishing ไม่ได้ จึงต้องเปลี่ยนผู้ขาย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ทีม IR ทำ containment ช้าเกินไปในทุกครั้ง ทำให้ผู้โจมตีกลับมาได้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมกำลังแมป playbook เข้ากับ CSF 2.0 ตาม NIST SP 800-61 Rev. 3 การแมปใดถูกต้อง",
+   "explanation_md": "Answer: A. ใน CSF 2.0 ทั้ง containment และ eradication อยู่ใน Incident Mitigation (RS.MI) ของ Respond ส่วนการ restore จาก backup เป็นการดำเนินแผนกู้คืนใน Recover การวาง eradication ไว้ใน Recover เป็นความผิดพลาดที่พบบ่อยเพราะติดภาพของ Rev. 2 ที่รวม eradication และ recovery ไว้ใน phase เดียว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ลบ persistence และบัญชีที่ผู้โจมตีสร้าง → Respond (Incident Mitigation)",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "restore ฐานข้อมูลจาก backup หลังเหตุ → Respond เพราะเกิดระหว่าง incident ที่ยังเปิดอยู่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ลบ persistence และบัญชีที่ผู้โจมตีสร้าง → Recover เพราะเป็นการคืนระบบสู่สภาพสะอาด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "isolate host ที่ติด malware → Protect เพราะเป็นการป้องกันไม่ให้แพร่ต่อ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle",
+    "picerl-iso27035"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ไทม์ไลน์ของเหตุที่บริษัทแห่งหนึ่ง:\n\n```text\nวันที่ 1 10:00  EDR พบ beacon ไป 198.51.100.20 จาก PC-11 และ PC-14\nวันที่ 1 13:00  ทีม re-image PC-11 และ PC-14 ทันที รีเซ็ตรหัสผ่านผู้ใช้สองคน ปิดเคส\nวันที่ 3 09:00  EDR พบ beacon ไป 198.51.100.20 จาก FS-02 ซึ่งไม่เคยถูกตรวจ\nวันที่ 3 09:30  พบว่า FS-02 มี logon type 3 จากบัญชี svc_backup ตั้งแต่ก่อนวันที่ 1\n```\n\nhypothesis ใดอธิบายการกลับมาของ beacon ได้ดีที่สุด",
+   "explanation_md": "Answer: C. FS-02 ติดต่อ C2 เดียวกัน และมีการใช้บัญชี svc_backup ตั้งแต่ก่อนวันที่ 1 จึงสนับสนุนว่าผู้โจมตีอยู่ในระบบมากกว่าสองเครื่องตั้งแต่แรก ทีมข้ามการย้อนกลับไป Detection and Analysis เพื่อ sweep หา host และบัญชีอื่นก่อน eradicate hypothesis ว่าเข้ามาใหม่ขัดกับหลักฐานที่แสดงกิจกรรมบน FS-02 ก่อนวันที่ 1 และไม่มีหลักฐานว่าการ re-image ล้มเหลว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "การ re-image ล้มเหลว ทำให้ malware บน PC-11 และ PC-14 ยังทำงานอยู่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ผู้โจมตีเจาะเข้ามาใหม่ในวันที่ 3 ผ่านช่องทางใหม่ที่ไม่เกี่ยวกับเหตุเดิม เพราะเครื่องเดิมถูก re-image แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ทีม eradicate ก่อนกำหนด scope ครบ จึงไม่พบ FS-02 และบัญชี svc_backup ที่ถูกใช้อยู่ก่อน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "EDR แจ้งเตือนผิดในวันที่ 3 เพราะ IP เดิมถูกบันทึกไว้ใน cache",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "web server ที่เก็บข้อมูลลูกค้าของบริษัทแห่งหนึ่งถูกฝัง webshell และ proxy log แสดงว่า **ขณะนี้** กำลังมีการส่งข้อมูลออกไปยัง IP ภายนอกต่อเนื่อง ยังไม่ได้เก็บหลักฐานใด ๆ EDR บนเครื่องรองรับ network isolation ที่ไม่ต้องปิดเครื่อง ลำดับการทำงานใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: D. เมื่อผลกระทบกำลังขยาย (ข้อมูลกำลังรั่ว) ต้อง contain ทันที และ EDR isolation ตัดเครือข่ายโดยเครื่องยังเปิดอยู่ หลักฐานใน memory จึงยังเก็บได้ การรอเก็บ image ให้ครบก่อนปล่อยให้ข้อมูลรั่วต่อ การปิดเครื่องทำลายหลักฐานใน memory และการลบ webshell ก่อนทำลายหลักฐานและอาจเตือนผู้โจมตี",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปิดเครื่องทันที → เก็บ disk image → eradicate → rebuild และ restore",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เก็บ memory และ disk image ให้ครบก่อน → isolate → eradicate → rebuild และ restore",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ลบ webshell ทันที → isolate → เก็บ disk image → restore",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "isolate ด้วย EDR → เก็บ memory และ disk image → eradicate → rebuild และ restore",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "nist-ir-lifecycle",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ขั้นตอนของ SANS **PICERL** เรียงตามลำดับคือข้อใด",
+   "explanation_md": "Answer: A. PICERL ย่อมาจาก Preparation, Identification, Containment, Eradication, Recovery และ Lessons Learned ตัวเลือกอื่นแทนคำบางคำด้วยกิจกรรมที่ฟังดูคล้าย เช่น Investigation หรือ Reporting ซึ่งเป็นงานที่เกิดขึ้นจริงในหลายขั้น แต่ไม่ใช่ชื่อขั้นของโมเดลนี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Preparation, Identification, Containment, Eradication, Recovery, Lessons Learned",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Planning, Identification, Collection, Eradication, Recovery, Logging",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Preparation, Investigation, Containment, Eradication, Reporting, Lessons Learned",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Preparation, Identification, Correlation, Escalation, Response, Lessons Learned",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ISO/IEC 27035-1 แบ่งการจัดการ information security incident เป็น phase ใด",
+   "explanation_md": "Answer: B. ISO/IEC 27035 มีห้า phase และมีจุดเด่นที่ Assess and decide ซึ่งเป็นการตัดสินอย่างเป็นทางการว่า event เป็น incident หรือไม่ ชุดที่มี Identify, Protect อยู่ด้วยเป็นส่วนหนึ่งของ Functions ใน NIST CSF ไม่ใช่ ISO 27035",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Prepare, Identify, Contain, Eradicate, Recover, Review",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Plan and prepare, Detect and report, Assess and decide, Respond, Learn lessons",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Identify, Protect, Detect, Respond, Recover",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Preparation, Detection and Analysis, Containment, Recovery, Post-Incident Activity",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "phase **Containment, Eradication and Recovery** ของ NIST SP 800-61 Rev. 2 ตรงกับขั้นใดของ SANS PICERL",
+   "explanation_md": "Answer: B. PICERL แยก phase เดียวของ NIST Rev. 2 ออกเป็นสามขั้น ส่วน Identification ของ PICERL ตรงกับ Detection and Analysis ของ NIST ไม่ใช่ส่วนหนึ่งของ containment",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Containment เพียงขั้นเดียว โดย eradication อยู่ใน Lessons Learned",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Containment, Eradication และ Recovery ซึ่งแยกเป็นสามขั้น",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Eradication และ Recovery เท่านั้น ส่วน Containment อยู่ใน Identification",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Identification และ Containment เพราะต้องรู้ scope ก่อน contain",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "phase **Assess and decide** ของ ISO/IEC 27035 มีหน้าที่หลักอะไร",
+   "explanation_md": "Answer: D. Assess and decide เป็นจุดตัดสินว่า event เป็น incident หรือไม่ ก่อนเรียกทรัพยากรของทีมตอบสนอง ซึ่งเทียบได้กับส่วนวิเคราะห์ของ Detection and Analysis ใน NIST การกำจัด malware และการ restore อยู่ใน Respond และการประเมินหลังปิดเคสอยู่ใน Learn lessons",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตัดสินใจว่าจะลงทุนในเครื่องมือ security ใดสำหรับปีถัดไป",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "กำจัด malware และตัดสินใจว่าจะ restore จาก backup ใด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ประเมินความเสียหายทางการเงินหลังปิดเคสเพื่อรายงานผู้บริหาร",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ประเมินว่า event ที่รายงานเป็น information security incident หรือไม่ และตัดสินใจว่าจะจัดการอย่างไร",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมของบริษัท สยามโลจิสติกส์ จำกัด isolate server ที่ถูกเจาะด้วย EDR แล้ว (short-term containment) ฝ่ายธุรกิจต้องการให้ระบบกลับมาโดยเร็ว ขั้นตอนถัดไปที่เหมาะสมที่สุดตามแนวทาง Containment ของ PICERL คือข้อใด",
+   "explanation_md": "Answer: A. Containment ใน PICERL ประกอบด้วย short-term containment การเก็บ image ของระบบ และ long-term containment การเก็บ image ก่อนเปลี่ยนแปลงเครื่องรักษาหลักฐานที่ต้องใช้หา root cause และ scope การ re-image ทันทีทำลายหลักฐานบนเครื่อง ส่วน log ส่วนกลางมักไม่มีข้อมูลระดับไฟล์และ memory ที่ต้องใช้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เก็บ forensic image ของระบบไว้ก่อน แล้วจึงวางมาตรการ long-term containment",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ข้ามไป Lessons Learned เพราะ containment สำเร็จแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปลด isolation ชั่วคราวเพื่อให้ธุรกิจใช้งาน แล้วเฝ้าดูว่ามี beacon หรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "re-image server ทันทีเพื่อให้ระบบกลับมาเร็วที่สุด แล้วค่อยวิเคราะห์จาก log ส่วนกลางภายหลัง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่างขั้น Eradication ทีมลบ malware จาก 3 เครื่องที่รู้ และระหว่างนั้น sweep hash ของ malware ทั่ว estate พบไฟล์เดียวกันบนเครื่องที่ 4 ซึ่งไม่เคยอยู่ใน scope hypothesis และการกระทำใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. การพบ indicator ใหม่ระหว่าง eradication หมายความว่า scope ที่ใช้ตัดสินใจยังไม่ครบ ต้องย้อนกลับไป identify เครื่องที่ 4 (ไฟล์ถูกรันหรือไม่ บัญชีใด เครื่องอื่นอีกไหม) phase ซ้อนทับกันได้ในทางปฏิบัติ จึงไม่ต้องรอให้งานเดิมจบ ส่วนการสรุปว่าเป็นแค่ไฟล์ดาวน์โหลดคือการตัดสินโดยยังไม่ได้ทดสอบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "scope ยังไม่ครบ ควรย้อนกลับไป Identification สำหรับเครื่องที่ 4 แล้ว sweep ต่อก่อนสรุป eradication",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ต้องรอให้ eradication ของ 3 เครื่องเดิมเสร็จก่อน จึงจะเริ่ม phase ใหม่สำหรับเครื่องที่ 4 ได้ตามลำดับของโมเดล",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เครื่องที่ 4 แสดงว่าผู้โจมตีกลับมาใหม่ จึงต้องเริ่ม incident ใหม่แยกจากเคสเดิม",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เครื่องที่ 4 เป็นเพียงไฟล์ที่ผู้ใช้ดาวน์โหลดเก็บไว้ ลบไฟล์แล้ว eradication ถือว่าเสร็จสมบูรณ์ได้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ประชุม lessons learned หลังเหตุ webshell พบว่าไม่มี alert ตอนผู้โจมตีอัปโหลดไฟล์ .aspx ผลลัพธ์ใดของการประชุมทำให้วงจร **ปิดลูป** กลับไปที่ Preparation ได้จริง",
+   "explanation_md": "Answer: C. ลูปจาก lessons learned กลับไป Preparation เกิดเมื่อข้อค้นพบกลายเป็นการเปลี่ยนแปลงที่มีเจ้าของและกำหนดเวลา เช่น detection ใหม่และ playbook ที่ปรับแล้ว รายงานที่ละเอียดแต่ไม่มี action item ไม่ได้เปลี่ยนอะไร และการหาคนผิดทำให้คนไม่กล้ารายงานในครั้งถัดไป",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รายงานสรุปเหตุการณ์ที่ละเอียดทุกนาที ส่งให้ผู้บริหารทุกระดับรับทราบและเก็บไว้ในระบบเอกสาร",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "การยืนยันว่าเหตุปิดแล้วและไม่ต้องติดตามต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "action item มีเจ้าของและกำหนดเวลา ให้สร้าง detection การอัปโหลด .aspx และปรับ playbook webshell",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "การระบุตัวพนักงานที่ทำให้ช่องโหว่หลุดเข้า production เพื่อลงโทษ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "log ของ incident ticket ที่บริษัทแห่งหนึ่ง:\n\n```text\n08:05  ผู้ใช้แจ้งว่าไฟล์บน share เปลี่ยนนามสกุลเป็น .lockd\n08:20  SOC ยืนยันว่าเป็น ransomware ประกาศ incident\n08:35  ดึง hash ของ binary จาก EDR และค้นหาบนเครื่องอื่น\n08:50  ปิด SMB ขาเข้าบน file server ด้วย firewall rule ชั่วคราว\n10:30  ลบ scheduled task ที่ผู้โจมตีสร้างบน file server\n14:00  restore share จาก snapshot เมื่อ 3 วันก่อน\n```\n\nบรรทัดใดเป็นการกระทำแรกที่อยู่ในขั้น **Containment** ของ PICERL",
+   "explanation_md": "Answer: C. การปิด SMB ขาเข้าเป็นการจำกัดการลุกลามโดยยังไม่ได้กำจัดต้นเหตุ จึงเป็น short-term containment การประกาศ incident และการค้นหา hash เพื่อหา scope อยู่ใน Identification ส่วนการลบ scheduled task เป็นการกำจัด persistence ซึ่งเป็น Eradication",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "10:30 ลบ scheduled task ของผู้โจมตี",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "08:20 ยืนยันว่าเป็น ransomware และประกาศ incident",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "08:50 ปิด SMB ขาเข้าบน file server",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "08:35 ค้นหา hash บนเครื่องอื่น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "หลัง eradication ทีมรายงานว่า \"เสร็จแล้ว เพราะ AV ไม่แจ้งเตือนอีกเลยสองวัน\" ข้อสังเกตใดจะ **หักล้าง** ข้อสรุปนี้ได้ชัดเจนที่สุด",
+   "explanation_md": "Answer: D. การที่บัญชีที่ถูกยึดยังใช้งานได้หลัง eradication เป็นหลักฐานโดยตรงว่าผู้โจมตียังมีช่องทางอยู่ ซึ่งขัดกับ hypothesis \"eradication เสร็จ\" ความเงียบของ AV แม้หลังอัปเดต signature เป็นเพียงความไม่มีหลักฐาน และ AV มักไม่ตรวจจับการใช้ credential ที่ถูกต้อง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "AV ได้รับ signature update ใหม่ในวันถัดมาและยังไม่แจ้งเตือนอะไรเพิ่มเติมบนเครื่องใดเลย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ผู้ใช้รายงานว่าเครื่องช้าลงหลังติดตั้ง agent ใหม่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "firewall log แสดง connection ไปยัง update server ของ Microsoft",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "บัญชีที่ถูกยึดยัง authenticate สำเร็จจาก host ภายในเครื่องหนึ่งหลัง eradication",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรหนึ่งกู้คืนจาก ransomware เสร็จ สองสัปดาห์ต่อมาเครื่องเดิมถูกเข้ารหัสอีกด้วย malware ตัวเดียวกัน มีสอง hypothesis: (H1) persistence หลงเหลือบนเครื่อง (H2) ผู้โจมตีเข้ามาใหม่ผ่าน VPN appliance ที่ยังไม่ได้ patch หลักฐานใดช่วย **แยก** สอง hypothesis นี้ได้ดีที่สุด",
+   "explanation_md": "Answer: B. หลักฐานที่ diagnostic ต้องสอดคล้องกับ hypothesis หนึ่งและขัดกับอีกอัน session VPN ใหม่ก่อนการเข้ารหัสสนับสนุน H2 ส่วนการไม่มี session แต่มี autorun หรือ task ที่ทำงานเองสนับสนุน H1 hash ที่ตรงกันเข้ากันได้กับทั้งสอง hypothesis เพราะผู้โจมตีที่กลับมาใหม่ก็ใช้ malware ตัวเดิมได้ ข้อความเรียกค่าไถ่ก็เช่นกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "hash ของ malware ในครั้งที่สอง เพราะถ้าตรงกับครั้งแรกแปลว่าเป็น persistence แน่นอน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "VPN log ที่แสดงหรือไม่แสดง session ใหม่จากภายนอกก่อนการเข้ารหัสครั้งที่สอง",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "จำนวนไฟล์ที่ถูกเข้ารหัส เพราะถ้าน้อยกว่าครั้งแรกแปลว่าเป็นการทำงานซ้ำของ persistence",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ข้อความเรียกค่าไถ่ในครั้งที่สอง เพราะบอกได้ว่าเป็นกลุ่มผู้โจมตีกลุ่มเดียวกันหรือไม่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "แถวใดแมป NIST SP 800-61 Rev. 2 / SANS PICERL / ISO/IEC 27035 ได้ถูกต้อง",
+   "explanation_md": "Answer: C. Detection and Analysis ของ NIST ครอบคลุมทั้งการตรวจจับ การรายงาน และการวิเคราะห์ว่าเป็น incident หรือไม่ ซึ่งใน ISO 27035 แยกเป็นสอง phase และใน PICERL คือ Identification การแมป Containment เข้ากับ Assess and decide ผิด เพราะงาน containment, eradication และ recovery ใน ISO 27035 อยู่ใน Respond และ Recovery ของ PICERL ไม่ใช่ส่วนหนึ่งของ Post-Incident Activity",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Detection and Analysis / Identification และ Containment / Detect and report เท่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Containment, Eradication and Recovery / Containment, Eradication, Recovery / Assess and decide",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Detection and Analysis / Identification / Detect and report ร่วมกับ Assess and decide",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Post-Incident Activity / Recovery และ Lessons Learned / Learn lessons",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035",
+    "nist-ir-lifecycle"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "web application ของบริษัทแห่งหนึ่งถูกเจาะผ่านช่องโหว่ upload ที่ยังไม่ได้ patch หลักฐานแสดงกิจกรรมแรกของผู้โจมตีเมื่อ 10 วันก่อน server มี backup ทุกคืนย้อนหลัง 30 วัน ฝ่ายธุรกิจขอให้ระบบกลับมาภายในวันนี้ ทางเลือกใดสำหรับ Recovery ดีที่สุด",
+   "explanation_md": "Answer: D. backup ที่สร้างหลังกิจกรรมแรกของผู้โจมตีอาจมี webshell หรือ persistence ติดมาด้วย และการเปิดบริการก่อน patch ทำให้ผู้โจมตีเข้าทางเดิมได้ทันที จึงต้องทั้งเลือก backup ที่ก่อนการบุกรุกและปิดช่องทางเข้า การสแกน AV บน backup ล่าสุดไม่พอ เพราะ webshell จำนวนมากไม่ถูกตรวจจับ ส่วนข้อมูลที่เกิดใน 10 วันหลังต้องกู้แยกและตรวจก่อนนำเข้า",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เปิดบริการบนเครื่องเดิมหลังลบ webshell ที่พบ เพราะเร็วที่สุดและไม่เสียข้อมูล",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "restore จาก backup ที่เก่ากว่า 10 วันแล้วเปิดบริการทันที โดย patch ช่องโหว่ในรอบ maintenance ถัดไป",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "restore จาก backup เมื่อคืนเพราะข้อมูลล่าสุดที่สุด แล้วสแกนด้วย AV ก่อนเปิดบริการ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "rebuild จาก backup ที่เก่ากว่า 10 วัน patch ช่องโหว่ก่อนเปิดบริการ แล้ว monitor เข้ม",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "picerl-iso27035"
+   ],
+   "primary_concept": "picerl-iso27035",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "NIST SP 800-61 Rev. 2 ให้ประเมินผลกระทบของ incident ในสามมิติใด",
+   "explanation_md": "Answer: D. Rev. 2 ใช้ functional impact (ผลต่อการให้บริการ) information impact (ผลต่อข้อมูล) และ recoverability (ความสามารถในการกู้คืน) CIA เป็นคุณสมบัติของข้อมูลที่ใช้กันกว้าง ๆ แต่ไม่ใช่สามมิติของการจัดระดับผลกระทบใน NIST SP 800-61 Rev. 2",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Confidentiality, Integrity และ Availability",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Likelihood, Impact และ Exposure",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Technical impact, Financial impact และ Reputational impact",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Functional impact, Information impact และ Recoverability",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบายความต่างระหว่าง **severity** กับ **priority** ได้ถูกต้อง",
+   "explanation_md": "Answer: C. Severity คือขนาดของผลกระทบ ส่วน priority คือลำดับการทำงานซึ่งรวมความเร่งด่วน เช่น ผลกระทบยังขยายอยู่หรือมีกำหนดเวลาทางกฎหมาย ทั้งสองค่าต้องประเมินใหม่เมื่อมีหลักฐานใหม่ ไม่มีค่าใดคงที่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "severity กำหนดครั้งเดียวตอนเปิด ticket ส่วน priority เปลี่ยนตามหลักฐาน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "priority วัดผลกระทบทางเทคนิค ส่วน severity วัดผลกระทบทางธุรกิจที่ผู้บริหารกำหนด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "severity วัดผลกระทบ ส่วน priority คือลำดับการลงมือที่คิดจาก severity ร่วมกับความเร่งด่วน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "severity กับ priority เป็นคำเดียวกัน ใช้แทนกันได้ในทุก IR plan",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ในมิติ Recoverability ของ NIST SP 800-61 Rev. 2 ระดับ **Not Recoverable** หมายถึงอะไร",
+   "explanation_md": "Answer: A. Not Recoverable หมายถึงสถานการณ์ที่ไม่สามารถทำให้กลับเป็นเหมือนเดิม เช่น ข้อมูลถูกเผยแพร่ไปแล้ว คำอธิบายเรื่องเวลาที่คาดการณ์ไม่ได้และต้องพึ่งภายนอกคือ Extended ส่วนการต้องเพิ่มทรัพยากรแต่ยังคาดการณ์ได้คือ Supplemented",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "กู้คืนจากเหตุไม่ได้ เช่น ข้อมูลอ่อนไหวถูกนำออกและเผยแพร่สาธารณะแล้ว",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ใช้เวลากู้คืนนานเกินกว่าจะคาดการณ์ได้ และต้องใช้ความช่วยเหลือจากภายนอก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "กู้คืนได้ด้วยทรัพยากรเพิ่มเติม แต่ยังคาดการณ์เวลาได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ระบบที่ไม่มี backup จึงต้องสร้างใหม่ทั้งหมดจากศูนย์",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผู้โจมตีแก้ไขเลขบัญชีธนาคารของพนักงานหลายคนในระบบเงินเดือน แต่ไม่มีหลักฐานว่าข้อมูลถูกนำออก ตาม NIST SP 800-61 Rev. 2 information impact ควรเป็นระดับใด",
+   "explanation_md": "Answer: B. ข้อมูลถูกแก้ไขโดยไม่ได้รับอนุญาต จึงเป็น Integrity Loss Privacy Breach ใช้เมื่อข้อมูลส่วนบุคคลถูกเข้าถึงหรือนำออก ซึ่งยังไม่มีหลักฐานในกรณีนี้ แม้ข้อมูลจะเป็นของพนักงานก็ตาม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "None",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Integrity Loss",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Privacy Breach",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Proprietary Breach",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR มีคนว่างเพียงคนเดียว และมีสองเคสเข้ามาพร้อมกัน\n\n- เคส 1: ransomware บน laptop หนึ่งเครื่อง EDR isolate แล้ว ไม่พบการแพร่\n- เคส 2: บัญชีพนักงานฝ่ายบุคคล login จาก IP ต่างประเทศเมื่อ 15 นาทีก่อน และยังสร้าง inbox rule ส่งต่ออีเมลออกนอกองค์กรอยู่\n\nควรจัดลำดับอย่างไร",
+   "explanation_md": "Answer: C. Priority คิดจากผลกระทบและความเร่งด่วน เคส 2 กำลังส่งอีเมลที่อาจมีข้อมูลส่วนบุคคลออกไปอย่างต่อเนื่อง ส่วนเคส 1 ถูก isolate แล้วผลกระทบจึงไม่ขยาย การตัดสินด้วยชื่อประเภทของเหตุอย่าง \"ransomware\" แทนสถานะจริงเป็นความผิดพลาดที่พบบ่อย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ทำเคส 1 ก่อน เพราะ ransomware มี severity สูงกว่าการยึดบัญชีอีเมลเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ทำเคส 1 ก่อน เพราะเข้ามาก่อนหรือพร้อมกัน และควรปิดเคสที่ง่ายกว่าให้เสร็จ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ทำเคส 2 ก่อน เพราะผลกระทบยังขยายอยู่ ส่วนเคส 1 ถูกจำกัดแล้ว",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "แบ่งเวลาครึ่งหนึ่งให้แต่ละเคส เพื่อให้ทั้งสองเคสคืบหน้าเท่ากัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "severity matrix ของบริษัท สยามโลจิสติกส์ จำกัด:\n\n```text\nSEV1  ระบบสำคัญหยุดสำหรับผู้ใช้ทั้งหมด | domain admin ถูกยึด | ยืนยันข้อมูลส่วนบุคคลรั่ว\nSEV2  ระบบสำคัญหยุดสำหรับผู้ใช้บางส่วน | บัญชีผู้ใช้ทั่วไปถูกยึด | สัญญาณเข้าถึงข้อมูลส่วนบุคคลที่ยังไม่ยืนยัน\nSEV3  malware บนเครื่องเดียวที่ถูก contain แล้ว ไม่มีสัญญาณการแพร่\nSEV4  ความพยายามที่ไม่สำเร็จ | policy violation เล็กน้อย\n```\n\nระบบติดตามพัสดุ (ระบบสำคัญ) ใช้งานไม่ได้เฉพาะสาขาภาคเหนือเพราะ malware บน server ของสาขา ไม่มีบัญชี privileged ถูกยึด และไม่มีสัญญาณการเข้าถึงข้อมูลส่วนบุคคล ควรเป็นระดับใด",
+   "explanation_md": "Answer: B. ระบบสำคัญหยุดสำหรับผู้ใช้บางส่วน (สาขาเดียว) ตรงกับเกณฑ์ SEV2 SEV3 ไม่ตรงเพราะไม่ได้เป็นแค่ malware บนเครื่องเดียวที่ไม่กระทบบริการ และ SEV1 ต้องหยุดสำหรับผู้ใช้ทั้งหมดหรือมีบัญชี domain admin หรือข้อมูลรั่วที่ยืนยันแล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "SEV3",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "SEV2",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "SEV1",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "SEV4",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "IR plan ระบุว่า \"ยืนยันว่าข้อมูลส่วนบุคคลถูกเข้าถึงโดยผู้ไม่มีสิทธิ์ = SEV1 แจ้ง DPO ภายใน 1 ชั่วโมง\" analyst ยืนยันแล้วว่าผู้โจมตีดาวน์โหลดไฟล์รายชื่อลูกค้าจาก server หนึ่งเครื่อง แต่จัดเป็น SEV3 เพราะ \"กระทบแค่เครื่องเดียว\" ขั้นตอนที่ถูกต้องคือข้อใด",
+   "explanation_md": "Answer: D. Escalation threshold ที่เขียนไว้ใช้ผลกระทบต่อข้อมูลเป็นเกณฑ์ ไม่ใช่จำนวนเครื่อง เมื่อหลักฐานตรงเกณฑ์ SEV1 ต้องจัดตามนั้นเพื่อให้กระบวนการและนาฬิกาทางกฎหมายเริ่มถูกต้อง การปรับระดับตามความรู้สึกหรือประนีประนอมทำลายจุดประสงค์ของ matrix ที่ต้องการให้ทุกคนตัดสินเหมือนกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปรับเป็น SEV2 เป็นการประนีประนอม เพราะจำนวนเครื่องที่ถูกเจาะยังน้อยมาก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "คง SEV3 ไว้จนกว่าจะพบว่าข้อมูลถูกนำไปเผยแพร่ เพื่อไม่ให้ตื่นตระหนกเกินเหตุ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "คง SEV3 ไว้แต่ส่งอีเมลแจ้ง DPO เพื่อทราบโดยไม่ต้องเร่งด่วน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ปรับเป็น SEV1 ตามเกณฑ์ที่เขียนไว้และแจ้ง DPO ภายในเวลาที่กำหนด",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ticket เปิดเป็น SEV4 ว่า \"ผู้ใช้คลิกลิงก์ phishing แต่ไม่ได้กรอกอะไร\" สองชั่วโมงต่อมา sign-in log ของ M365 แสดงว่าบัญชีเดียวกัน login สำเร็จจาก IP ต่างประเทศที่ไม่เคยเห็น และมีการสร้าง inbox rule ใหม่ hypothesis และการกระทำใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: C. Login สำเร็จจาก IP ที่ไม่เคยเห็นตามด้วยการสร้าง inbox rule เป็นรูปแบบของการยึดบัญชีอีเมล ซึ่งขัดกับข้อสันนิษฐานเดิมว่า \"ไม่ได้กรอกอะไร\" severity ต้องประเมินใหม่ตามหลักฐานใหม่ การยึดระดับเดิมคือ anchoring และการอธิบายว่าผู้ใช้เดินทางเป็น hypothesis ที่ทดสอบได้ด้วยการถามผู้ใช้ ไม่ใช่เหตุผลที่จะไม่ทำอะไร",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "severity ต้องคงเดิมตามที่เปิดไว้ แล้วเปิด ticket ใหม่แยกสำหรับ sign-in ที่ผิดปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ยังสรุปไม่ได้ จึงควรรอให้ครบ 24 ชั่วโมงเพื่อดูว่ามีกิจกรรมเพิ่มหรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "บัญชีน่าจะถูกยึดแล้ว ปรับ severity ขึ้นตามเกณฑ์ และเริ่ม containment ของบัญชี",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ผู้ใช้น่าจะเดินทางไปต่างประเทศและตั้ง rule เอง จึงคง SEV4 ไว้ตามที่ประเมินครั้งแรก",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "file server ที่มีโฟลเดอร์เอกสารพนักงาน (มีเลขบัตรประชาชน) ถูกเจาะผ่าน RDP ทีมต้องตัดสินว่า information impact เป็น Privacy Breach หรือไม่ หลักฐานใดมีน้ำหนักในการตัดสินมากที่สุด",
+   "explanation_md": "Answer: D. Privacy Breach ต้องมีหลักฐานว่าข้อมูลส่วนบุคคลถูกเข้าถึงหรือนำออก การเข้าถึงไฟล์ในโฟลเดอร์นั้นโดยบัญชีผู้โจมตีและ egress ที่สอดคล้องกันจึงเป็นหลักฐานที่แยกแยะได้ การมีข้อมูลอยู่บนเครื่องที่ถูกเจาะบอกเพียงว่าเป็นไปได้ ส่วนจำนวน 4625 บอกวิธีเข้ามา ไม่ได้บอกว่าข้อมูลถูกแตะหรือไม่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผลสแกน AV ของ server หลังเหตุ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "จำนวน 4625 ที่เกิดขึ้นก่อนผู้โจมตี login สำเร็จผ่าน RDP",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การยืนยันว่า server เก็บข้อมูลส่วนบุคคลจริง เพราะ server ถูกเจาะแล้วจึงต้องถือว่าข้อมูลทั้งหมดถูกเข้าถึง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "log การเข้าถึงไฟล์ในโฟลเดอร์นั้นจากบัญชีผู้โจมตี ร่วมกับ egress ที่ปริมาณสอดคล้องกัน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "มีสองเคสที่ถูกจัดเป็น SEV2 เท่ากัน ทีมมีกำลังทำได้ทีละเคส\n\n- เคส A: พบว่า 2 เดือนก่อนบัญชี VPN ของผู้รับเหมาถูกใช้จาก IP แปลก บัญชีถูกปิดไปแล้วตั้งแต่ตอนนั้นตามรอบปกติ และไม่มีกิจกรรมหลังจากนั้น\n- เคส B: workstation ในฝ่ายการเงินมี beacon ไปยัง IP ภายนอกทุก 60 วินาทีตั้งแต่เช้านี้ และเริ่มมี SMB connection ไปยังเครื่องอื่นในฝ่าย\n\nข้อใดจัดลำดับได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: B. เมื่อ severity เท่ากัน ความเร่งด่วนเป็นตัวตัดสิน เคส B มีผู้โจมตีที่ยังทำงานอยู่และเริ่ม lateral movement ทุกนาทีที่รอเพิ่มผลกระทบ ส่วนเคส A ไม่มีกิจกรรมมาสองเดือนและบัญชีถูกปิดแล้ว ความเป็นไปได้ที่เคส A เชื่อมกับเหตุอื่นเป็น hypothesis ที่ควรทดสอบภายหลัง ไม่ใช่เหตุผลให้ปล่อยการโจมตีที่กำลังเกิด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เคส A ก่อน เพราะ severity เท่ากันจึงต้องทำตามลำดับเวลาที่เปิด ticket",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เคส B ก่อน เพราะยังมีกิจกรรมของผู้โจมตีและเริ่มขยายไปเครื่องอื่น",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เคส A ก่อน เพราะเกิดก่อนและอาจเป็นต้นทางของเหตุอื่น ๆ ที่ยังไม่พบ จึงต้องหา root cause ก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยกเคส A เป็น SEV1 เพราะเกี่ยวกับผู้รับเหมาภายนอก แล้วทำเคส A ก่อน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระบบจองคิวรถขนส่งของบริษัทแห่งหนึ่งถูก malware ทำให้ลูกค้ากลุ่ม API (ประมาณหนึ่งในสามของลูกค้า) ใช้งานไม่ได้ ลูกค้าผ่านเว็บยังใช้งานได้ปกติ ทีมยืนยันว่าไม่มีข้อมูลถูกเข้าถึงหรือแก้ไข และประเมินว่ากู้คืนได้ภายใน 2 วันถ้าได้วิศวกรจากผู้ขายมาช่วย ตาม NIST SP 800-61 Rev. 2 การจัดระดับใดถูกต้อง",
+   "explanation_md": "Answer: A. สูญเสียบริการสำคัญกับผู้ใช้บางส่วนคือ Medium (High ต้องให้บริการไม่ได้กับผู้ใช้ใดเลย ส่วน Low คือยังให้บริการครบทุกคนแต่ประสิทธิภาพลด) ไม่มีข้อมูลถูกเข้าถึงหรือแก้ไขจึงเป็น None และคาดการณ์เวลากู้คืนได้แต่ต้องใช้ทรัพยากรเพิ่มคือ Supplemented ไม่ใช่ Extended ซึ่งใช้เมื่อคาดการณ์เวลาไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Functional Medium, Information None, Recoverability Supplemented",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Functional Low, Information None, Recoverability Supplemented",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Functional High, Information None, Recoverability Extended",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Functional Medium, Information Integrity Loss, Recoverability Regular",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ticket ถูกเปิดเป็น SEV4 \"adware บน PC-23\" สามวันต่อมา analyst คนเดิมเห็นหลักฐานเพิ่ม\n\n```text\nSysmon EventID 10  SourceImage: C:\\Users\\Public\\upd.exe  TargetImage: C:\\Windows\\system32\\lsass.exe  GrantedAccess: 0x1010\nSecurity 4624      Logon Type 3  Account: SIAMLOG\\it.admin  Source Network Address: 10.20.4.23 (PC-23)  -> FS01, DB02\n```\n\nแต่ analyst ยังคงระดับ SEV4 และบันทึกว่า \"adware บางตัวก็ทำแบบนี้\" ข้อใดอธิบายสถานการณ์และสิ่งที่ควรทำได้ดีที่สุด",
+   "explanation_md": "Answer: A. Sysmon Event ID 10 แสดง process ที่ไม่ใช่ระบบเปิด handle ไปยัง lsass.exe ด้วยสิทธิ์อ่านหน่วยความจำ และ 4624 Logon Type 3 จาก PC-23 ด้วยบัญชี admin ไปยัง server สองเครื่องเข้ากับการขโมย credential แล้ว lateral movement ไม่ใช่ adware การยึด label แรกแม้หลักฐานใหม่ขัดแย้งคือ anchoring แม้ Logon Type 3 จะพบบ่อย แต่การเกิดจากเครื่องที่มี process แตะ LSASS ด้วยบัญชี admin ทำให้มันสำคัญ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "analyst anchoring กับ label แรก ควรยกระดับเพราะหลักฐานบ่งชี้การเข้าถึง LSASS และการใช้บัญชี admin ไปยัง server อื่น",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "analyst ตัดสินถูกแล้ว เพราะ severity ต้องคงเดิมตลอดเคสเพื่อให้รายงานสถิติสม่ำเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น confirmation bias ของทีม detection ที่ตั้ง rule ไว้ไวเกินไป ควรปรับ rule ให้แจ้งน้อยลง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "หลักฐานยังไม่พอจะเปลี่ยนระดับ เพราะ 4624 Logon Type 3 เป็น logon ปกติที่เกิดบ่อยในทุกองค์กร",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "severity-prioritization"
+   ],
+   "primary_concept": "severity-prioritization",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  }
+ ]
+}

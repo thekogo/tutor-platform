@@ -1,0 +1,1698 @@
+lessons:
+  - concept: syslog
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 5.6 asks you to **interpret syslog message content, severity levels and facilities**. Logs are the first place you look when something changed: interface flaps, err-disabled ports, adjacency changes, configuration events. You must read a message, know its severity, and know which logging destination will show it.
+
+      ### Anatomy of an IOS log message
+
+      ```text
+      000043: *Mar  1 09:14:07.233 UTC: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/0/1, changed state to down
+      │       │                         │          │ │       │
+      │       │                         │          │ │       └─ description (free text)
+      │       │                         │          │ └─ MNEMONIC: short code for the event
+      │       │                         │          └─ SEVERITY: 0-7
+      │       │                         └─ FACILITY: the IOS process or feature (LINK, LINEPROTO, OSPF, SYS, SEC...)
+      │       └─ timestamp (service timestamps); * = clock not synchronised (no NTP)
+      └─ sequence number (service sequence-numbers)
+      ```
+
+      Format: **`seq: timestamp: %FACILITY-SEVERITY-MNEMONIC: description`**.
+
+      ### Severity levels
+
+      | Level | Keyword | Meaning | Example |
+      |---|---|---|---|
+      | **0** | emergencies | system unusable | |
+      | **1** | alerts | immediate action needed | temperature critical |
+      | **2** | critical | critical condition | `%SPANTREE-2-BLOCK_BPDUGUARD` |
+      | **3** | errors | error condition | `%LINK-3-UPDOWN` |
+      | **4** | warnings | warning | `%CDP-4-DUPLEX_MISMATCH`, `%PM-4-ERR_DISABLE` |
+      | **5** | notifications | normal but significant | `%LINEPROTO-5-UPDOWN`, `%SYS-5-CONFIG_I`, `%OSPF-5-ADJCHG` |
+      | **6** | informational | informational | `%SEC-6-IPACCESSLOGP` (ACL log), `%DHCPD-6` |
+      | **7** | debugging | debug output | anything from `debug` |
+
+      Memory aid: **E**very **A**wesome **C**isco **E**ngineer **W**ill **N**eed **I**ce cream **D**aily.
+
+      **Lower number = more severe.** Configuring a logging level sends messages **at that level and every more severe level (lower number)**. `logging trap warnings` (4) sends 0–4 to the syslog server and suppresses 5–7.
+
+      ### Two meanings of "facility"
+
+      1. In the IOS message, `%LINK-...`: the **IOS facility**, i.e. which feature produced it (LINK, LINEPROTO, OSPF, SYS, SEC, SPANTREE, DHCPD, SW_MATM...).
+      2. In the **syslog protocol** (RFC 5424/3164), the facility code a sender stamps on each message so the server can sort it: `kern`, `user`, `auth`, ..., **local0–local7**. Cisco devices send as **local7** by default; change it with `logging facility local5` so a server can file routers, switches and firewalls separately.
+
+      ### Logging destinations
+
+      | Destination | Command | Default level | Notes |
+      |---|---|---|---|
+      | Console | `logging console <level>` | debugging (7) | can slow the device under heavy logging |
+      | VTY (SSH sessions) | `logging monitor <level>` + **`terminal monitor`** in the session | debugging (7) | you see nothing over SSH until you type `terminal monitor` |
+      | Buffer (RAM) | `logging buffered [size] <level>` | debugging (7) | read with `show logging`; lost on reload |
+      | Syslog server | `logging host 10.1.1.50` + `logging trap <level>` | informational (6) | **UDP 514**; central, searchable, survives device failure |
+
+      Useful additions:
+
+      ```text
+      service timestamps log datetime msec localtime show-timezone
+      service sequence-numbers
+      logging source-interface Loopback0
+      logging origin-id hostname
+      ```
+
+      Timestamps are only useful when the clock is right: configure NTP (`ntp server 10.1.1.123`) so every device's logs line up. An asterisk before the timestamp means the clock is not synchronised.
+
+      ### Reading logs to troubleshoot
+
+      Typical sequence when a cable is pulled:
+
+      ```text
+      *Mar 1 09:14:05: %LINK-3-UPDOWN: Interface GigabitEthernet0/0/1, changed state to down
+      *Mar 1 09:14:06: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/0/1, changed state to down
+      *Mar 1 09:14:06: %OSPF-5-ADJCHG: Process 1, Nbr 2.2.2.2 on GigabitEthernet0/0/1 from FULL to DOWN, Neighbor Down: Interface down or detached
+      ```
+
+      LINK = Layer 1 (physical), LINEPROTO = Layer 2 (line protocol); then the routing protocol reacts. When the cable is restored the same messages appear with "up" and "LOADING to FULL".
+
+      Other high-value messages: `%SYS-5-CONFIG_I: Configured from console by admin on vty0 (10.99.0.5)` (who changed the configuration), `%SEC_LOGIN-5-LOGIN_SUCCESS` / `-4-LOGIN_FAILED`, `%SW_MATM-4-MACFLAP_NOTIF` (loop), `%DUAL-5-NBRCHANGE` (EIGRP), `%IP-4-DUPADDR`.
+
+      ## Example
+
+      An engineer sets `logging host 10.1.1.50` and `logging trap notifications` on R1. Which of these reach the server?
+
+      ```text
+      %LINK-3-UPDOWN: Interface GigabitEthernet0/0/2, changed state to down       → severity 3 ≤ 5 → sent
+      %LINEPROTO-5-UPDOWN: Line protocol on Interface Gi0/0/2, changed state to down → 5 ≤ 5 → sent
+      %SEC-6-IPACCESSLOGP: list EDGE denied tcp 198.51.100.7(51544) -> ...         → 6 > 5 → not sent
+      %OSPF-5-ADJCHG: Process 1, Nbr 3.3.3.3 on Gi0/0/2 from FULL to DOWN          → 5 → sent
+      ```
+
+      The ACL log lines (informational) stay local; to collect them centrally, use `logging trap informational` (the default).
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `logging host IP` | Send logs to a syslog server (UDP 514) |
+      | `logging trap LEVEL` | Severity threshold for the server |
+      | `logging buffered [SIZE] LEVEL` | Local RAM buffer |
+      | `logging console LEVEL` / `logging monitor LEVEL` | Console / VTY thresholds |
+      | `terminal monitor` (EXEC) | Show logs in this SSH session |
+      | `logging facility local5` | Syslog facility code |
+      | `service timestamps log datetime msec` | Timestamps with milliseconds |
+      | `service sequence-numbers` | Sequence numbers |
+      | `logging synchronous` (line) | Keep log lines from breaking your typing |
+      | `show logging` | Settings, counters, buffer contents |
+      | `clear logging` | Empty the buffer |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+          [R1] G0/0/0 ── SW1 ── SYSLOG-SRV (Server-PT, 10.1.1.50)
+           │ G0/0/1                └── ADMIN-PC (10.1.1.100)
+          [R2] (OSPF neighbour over 10.0.12.0/30)
+      ```
+
+      ### Addressing
+
+      | Device | Interface | Address |
+      |---|---|---|
+      | R1 | G0/0/0 / G0/0/1 | 10.1.1.1/24 / 10.0.12.1/30 |
+      | R2 | G0/0/1 | 10.0.12.2/30 |
+      | SYSLOG-SRV | NIC | 10.1.1.50/24 |
+
+      ### Tasks
+
+      1. Address everything and run OSPF between R1 and R2 (so there are adjacency messages to see).
+      2. SYSLOG-SRV → Services → SYSLOG: **On**.
+      3. R1:
+
+      ```text
+      R1(config)#service timestamps log datetime msec
+      R1(config)#service sequence-numbers
+      R1(config)#logging host 10.1.1.50
+      R1(config)#logging trap informational
+      R1(config)#logging buffered 16384 debugging
+      R1(config)#logging facility local5
+      ```
+
+      4. Generate events: shut and re-enable R1 G0/0/1; enter and exit configuration mode; ping with an ACL that has `log` (`access-list 101 deny icmp any any log`, `access-list 101 permit ip any any` on G0/0/1 in).
+      5. Read them in three places: R1's console, `show logging` (buffer), and SYSLOG-SRV's Syslog table. Identify facility, severity and mnemonic of each.
+      6. Change to `logging trap warnings` and repeat: which messages stop reaching the server? (The LINEPROTO-5, OSPF-5 and SYS-5 ones, and the SEC-6 ACL logs.)
+      7. SSH to R1 from ADMIN-PC (set up SSH as in the device access Lesson), shut an interface from another session, and notice you see nothing until you type `terminal monitor`.
+
+      ### Verify
+
+      ```text
+      R1#show logging
+      Syslog logging: enabled (0 messages dropped, 0 flushes, 0 overruns)
+          Console logging: level debugging, 34 messages logged
+          Monitor logging: level debugging, 0 messages logged
+          Buffer logging: level debugging, 34 messages logged
+          Trap logging: level informational, 38 message lines logged
+              Logging to 10.1.1.50 (udp port 514) 6 message lines logged
+      Log Buffer (16384 bytes):
+      000021: Mar  1 10:02:11.405: %OSPF-5-ADJCHG: Process 1, Nbr 10.0.12.2 on GigabitEthernet0/0/1 from LOADING to FULL, Loading Done
+      ```
+
+      ### Break it and fix it
+
+      1. Set `logging trap emergencies` and pull a cable.
+      2. Set SYSLOG-SRV's gateway wrong, or remove R1's route toward it, and generate events.
+
+      ### Fix
+
+      1. Only severity 0 is sent, so the server receives nothing useful. Use informational (6) or at least notifications (5) for a syslog server.
+      2. Syslog over UDP has no acknowledgement: the router happily "sends" and the messages vanish. Check reachability (`ping 10.1.1.50 source g0/0/0`) and the counters in `show logging`.
+
+      ## Common mistakes
+
+      - Reading severity backwards (0 is the most severe).
+      - Expecting log messages in an SSH session without `terminal monitor`.
+      - Confusing the IOS facility (`%LINK`) with the syslog facility code (local7).
+      - Setting the trap level too high-numbered (debugging) and flooding the server, or too low and missing events.
+      - Ignoring time sync: logs from different devices cannot be correlated without NTP.
+
+      ## Exam tips
+
+      - `%FACILITY-SEVERITY-MNEMONIC: text`. Severity 0 emergencies ... 7 debugging.
+      - Level N logs N and everything more severe (lower numbers).
+      - Syslog server: UDP 514; `logging host`, `logging trap` (default informational).
+      - LINK-3 = physical layer, LINEPROTO-5 = data link layer.
+
+  - concept: snmp
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 5.4 asks you to **describe the function of SNMP in network operations**. SNMP is how monitoring systems graph interface utilisation, alert on high CPU, and receive notifications when links go down.
+
+      ### Components
+
+      | Component | Role |
+      |---|---|
+      | **SNMP manager** (NMS) | the monitoring system: polls devices, receives notifications, graphs and alerts (e.g. Cisco Catalyst Center assurance, LibreNMS, Zabbix, PRTG, SolarWinds) |
+      | **SNMP agent** | software on the managed device (router, switch, server, printer) that answers queries and sends notifications |
+      | **MIB** (Management Information Base) | the structured set of variables an agent exposes |
+      | **OID** (Object Identifier) | a variable's address in the MIB tree, e.g. `1.3.6.1.2.1.1.3.0` = sysUpTime; `1.3.6.1.2.1.2.2.1.10` = ifInOctets |
+
+      The MIB is a tree: `iso(1).org(3).dod(6).internet(1).mgmt(2).mib-2(1)` for standard objects; vendors add their own under `private(4).enterprises(1)` (Cisco = 9).
+
+      ### Messages and ports
+
+      | Message | Direction | Purpose |
+      |---|---|---|
+      | **Get** | manager → agent | read one OID |
+      | **GetNext** | manager → agent | read the next OID (walk a table) |
+      | **GetBulk** (v2c+) | manager → agent | read many OIDs in one request |
+      | **Set** | manager → agent | change a value (write) |
+      | **Response** | agent → manager | answer to Get/Set |
+      | **Trap** | agent → manager | unsolicited notification, **not acknowledged** |
+      | **Inform** (v2c+) | agent → manager | notification that **is acknowledged** (retransmitted if not) |
+
+      Ports: agents listen on **UDP 161** (polls); managers receive traps/informs on **UDP 162**.
+
+      **Polling vs. notifications**: polling (every 1–5 minutes) builds utilisation graphs and trends; traps/informs report events immediately (link down, high temperature, configuration change). Use both.
+
+      ### Versions and security
+
+      | Version | Authentication | Encryption | Notes |
+      |---|---|---|---|
+      | v1 | community string (clear text) | none | obsolete |
+      | **v2c** | community string (clear text) | none | adds GetBulk and Inform; still very common; communities are effectively passwords sent in clear |
+      | **v3** | **users** with HMAC (SHA/MD5) | **AES/DES** (with authPriv) | recommended |
+
+      SNMPv3 security levels:
+
+      | Level | Authentication | Privacy (encryption) |
+      |---|---|---|
+      | **noAuthNoPriv** | username only | no |
+      | **authNoPriv** | yes (SHA) | no |
+      | **authPriv** | yes (SHA) | **yes (AES)** |
+
+      Community types in v1/v2c: **RO** (read-only: Get) and **RW** (read-write: Set too). Never use RW unless truly needed, never use `public`/`private`, and restrict with an ACL.
+
+      ### Configuration
+
+      SNMPv2c (read-only, restricted to the NMS):
+
+      ```text
+      R1(config)#access-list 10 permit host 10.1.1.60
+      R1(config)#snmp-server community N3tM0n-RO ro 10
+      R1(config)#snmp-server location Bangkok-DC1-Rack12
+      R1(config)#snmp-server contact noc@example.com
+      R1(config)#snmp-server host 10.1.1.60 version 2c N3tM0n-RO
+      R1(config)#snmp-server enable traps
+      ```
+
+      SNMPv3 (authPriv):
+
+      ```text
+      R1(config)#snmp-server group NMS-GROUP v3 priv access 10
+      R1(config)#snmp-server user nms1 NMS-GROUP v3 auth sha AuthP@ss123 priv aes 128 PrivP@ss123
+      R1(config)#snmp-server host 10.1.1.60 version 3 priv nms1
+      R1(config)#snmp-server enable traps
+      ```
+
+      `snmp-server enable traps` (optionally per type: `snmp-server enable traps snmp linkdown linkup`, `... config`, `... ospf`) controls what the agent sends.
+
+      ### SNMP vs. newer approaches
+
+      SNMP is everywhere but has limits: UDP polling scales poorly at high frequency, the MIB structure is awkward, and Set is rarely used for configuration. Modern platforms add **model-driven telemetry** (devices *push* data streams via gRPC/NETCONF, YANG models) and use **NETCONF/RESTCONF** for configuration. SNMP still dominates basic monitoring.
+
+      ## Example
+
+      An NMS shows R2 as "unreachable" for SNMP although it pings fine. On R2:
+
+      ```text
+      R2#show running-config | include snmp
+      snmp-server community MonitorRO RO 10
+      snmp-server host 10.1.1.60 version 2c MonitorRO
+      R2#show access-lists 10
+      Standard IP access list 10
+          10 permit 10.1.1.61 (0 matches)
+      R2#show snmp | include packets
+          0 SNMP packets input
+          41 Bad community name
+      ```
+
+      Two possibilities appear: the ACL allows 10.1.1.61, but the NMS is 10.1.1.60, so polls are refused; and "Bad community name" counts suggest the NMS also uses a different community string. Fix the ACL to permit 10.1.1.60 and make the community identical on both sides (or, better, migrate to SNMPv3).
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `snmp-server community STRING ro\|rw [ACL]` | v1/v2c community |
+      | `snmp-server location TEXT` / `contact TEXT` | sysLocation / sysContact |
+      | `snmp-server host IP version 2c COMMUNITY` | Trap receiver |
+      | `snmp-server enable traps [type]` | Turn on notifications |
+      | `snmp-server group NAME v3 noauth\|auth\|priv` | v3 group and security level |
+      | `snmp-server user USER GROUP v3 auth sha P priv aes 128 P` | v3 user |
+      | `show snmp` | Counters (packets in/out, bad community, traps sent) |
+      | `show snmp community` / `show snmp user` / `show snmp group` | Configured access |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+          NMS-PC (PC-PT, 10.1.1.60: Desktop → MIB Browser) ── SW1 ── G0/0/0 [R1] G0/0/1 ── R2
+      ```
+
+      ### Addressing
+
+      | Device | Interface | Address |
+      |---|---|---|
+      | R1 | G0/0/0 / G0/0/1 | 10.1.1.1/24 / 10.0.12.1/30 |
+      | R2 | G0/0/1 | 10.0.12.2/30 (route back to 10.1.1.0/24) |
+      | NMS-PC | NIC | 10.1.1.60/24, gw 10.1.1.1 |
+
+      ### Tasks
+
+      1. Address everything and add routes so NMS-PC reaches R2.
+      2. On R1 and R2:
+
+      ```text
+      R1(config)#access-list 10 permit host 10.1.1.60
+      R1(config)#snmp-server community N3tM0n-RO ro 10
+      R1(config)#snmp-server community N3tM0n-RW rw 10
+      R1(config)#snmp-server location Lab-Rack1
+      R1(config)#snmp-server contact you@lab.local
+      ```
+
+      3. NMS-PC → Desktop → **MIB Browser** → Advanced: address 10.1.1.1, read community `N3tM0n-RO`, write community `N3tM0n-RW`, version v2c. Expand `.iso.org.dod.internet.mgmt.mib-2.system`, select `sysUpTime` → **Get**. Then `sysLocation`.
+      4. **Set**: select `sysContact` → type a new value → Set (uses the RW community). Check `show running-config | include contact` on R1: SNMP changed the configuration.
+      5. Remove the RW community (`no snmp-server community N3tM0n-RW`) and try the Set again: it fails. In production, read-only is the norm.
+      6. Walk the interface table (`.mib-2.interfaces.ifTable`) and find ifInOctets for G0/0/0. Ping a lot through R1 and Get it again: the counter rose. That is how utilisation graphs are made.
+
+      ### Verify
+
+      ```text
+      R1#show snmp community
+      Community name: N3tM0n-RO
+      Community Index: N3tM0n-RO
+      Community SecurityName: N3tM0n-RO
+      storage-type: nonvolatile        active access-list: 10
+      R1#show snmp | include input|output|Bad
+          27 SNMP packets input
+              0 Bad SNMP version errors
+              0 Unknown community name
+          27 SNMP packets output
+      ```
+
+      > **Packet Tracer note:** PT supports SNMPv1/v2c communities and the MIB Browser (Get, GetNext, Set, Walk) but **not SNMPv3** users/groups or trap receivers. Practise the v3 configuration in CML or on a real device, and use a free NMS (LibreNMS, Zabbix in a VM) to receive traps.
+
+      ### Break it and fix it
+
+      1. Change the ACL to `permit host 10.1.1.61`. Get sysUpTime from NMS-PC.
+      2. Type the community in the MIB Browser as `n3tm0n-ro` (wrong case).
+
+      ### Fix
+
+      1. The agent ignores requests from sources not permitted by the community's ACL: timeout in the MIB Browser. Permit the NMS's address.
+      2. Community strings are case-sensitive; `show snmp` counts "Unknown community name". Use the exact string.
+
+      ## Common mistakes
+
+      - Leaving `public`/`private` communities or RW access enabled.
+      - Thinking v2c communities are encrypted (they are clear text).
+      - Mixing up the ports: polls to UDP 161 on the agent; traps to UDP 162 on the manager.
+      - Confusing traps (unacknowledged) with informs (acknowledged).
+      - Forgetting the ACL on the community, so anyone who learns the string can poll.
+
+      ## Exam tips
+
+      - Manager polls agent (Get/GetNext/GetBulk/Set) on UDP 161; agent sends Trap/Inform to UDP 162.
+      - MIB = the variables; OID = a variable's address.
+      - v2c: community, clear text. v3: users, authNoPriv / authPriv (SHA + AES).
+      - Trap = no acknowledgement; Inform = acknowledged.
+
+  - concept: management-approaches
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 5.3 asks you to **describe network management approaches: device-based, cloud-based, controller-based, automation-based and infrastructure as code**. Exam items describe an organisation's needs and ask which approach fits, or ask what characterises one of them.
+
+      ### The three planes
+
+      Every network device does three jobs:
+
+      | Plane | Job | Examples |
+      |---|---|---|
+      | **Data (forwarding) plane** | move packets/frames | switching, routing lookups, NAT, ACL filtering, encapsulation |
+      | **Control plane** | decide how to forward; build the tables | OSPF, STP, ARP, BGP, LACP |
+      | **Management plane** | let humans and systems manage the device | SSH, SNMP, syslog, NETCONF, the CLI |
+
+      Traditionally all three are **distributed**: every device runs its own control plane and is managed individually. Newer approaches centralise the control and/or management plane.
+
+      ### 1. Device-based (traditional)
+
+      An engineer logs in to each device (CLI over SSH, or a device GUI) and configures it by hand. Each device runs its own control plane.
+
+      - Pros: no extra systems; full control; works everywhere.
+      - Cons: slow and error-prone at scale, inconsistent ("configuration drift"), hard to audit; changes depend on individual skill.
+
+      ### 2. Cloud-based (cloud-managed)
+
+      Devices call home over outbound HTTPS to a vendor-hosted dashboard (e.g. **Cisco Meraki**). Configuration, monitoring and firmware are handled centrally in the cloud; control and data planes stay on the devices.
+
+      - Pros: zero-touch provisioning (ship to site, plug in), a single pane of glass for many sites, no on-premises management servers, simple for small IT teams.
+      - Cons: subscription licensing, depends on Internet reachability for management, less low-level control, data residency questions.
+
+      ### 3. Controller-based (SDN)
+
+      A **controller** centralises policy and (partly) the control plane, and programs the devices.
+
+      | Term | Meaning |
+      |---|---|
+      | **Southbound interface (SBI)** | controller ↔ devices: NETCONF, RESTCONF, OpenFlow, SSH/CLI, SNMP, OpFlex |
+      | **Northbound interface (NBI)** | controller ↔ applications/scripts/humans: usually a **REST API** |
+      | **Underlay** | the physical network and its routing (e.g. IS-IS/OSPF between switches) that carries everything |
+      | **Overlay** | virtual tunnels on top of the underlay (VXLAN, IPsec, GRE) that carry user traffic and segmentation |
+      | **Fabric** | underlay + overlay managed as one system |
+
+      Cisco examples:
+
+      - **Catalyst Center** (formerly DNA Center): campus controller, **SD-Access** fabric (VXLAN data plane, LISP control plane, TrustSec group policy), intent-based policy, assurance (analytics, AI-driven insights).
+      - **Catalyst SD-WAN** (vManage/SD-WAN Manager for management, vSmart/Controller for the control plane, vBond/Validator for orchestration, WAN edge routers for the data plane): overlays across Internet, MPLS and LTE with application-aware routing.
+      - **Wireless LAN controllers**: centralise AP configuration and RF management.
+
+      - Pros: consistent policy at scale, automation through the NBI, network-wide visibility, faster changes.
+      - Cons: controller is critical infrastructure (redundancy needed), licensing, new skills.
+
+      **Intent-based networking**: the administrator declares *what* (users in group A may reach app B) and the controller translates it into device configuration and continuously verifies it.
+
+      ### 4. Automation-based
+
+      Scripts and tools push configuration to many devices: **Ansible**, Python (Netmiko, NAPALM, ncclient for NETCONF), or calls to a controller's REST API. Devices keep their distributed control plane; the *management* work is automated.
+
+      - Pros: speed, consistency, repeatability, fewer typos; can integrate with ticketing and monitoring.
+      - Cons: needs scripting skills, testing, and care (a bad script breaks many devices at once).
+
+      ### 5. Infrastructure as code (IaC)
+
+      The **desired state** of the network is written as code/data files, stored in **version control** (Git), reviewed (pull requests), tested, and applied automatically (CI/CD pipelines). Tools: **Terraform** (declarative, providers for clouds and Cisco platforms), Ansible playbooks + variables in Git, vendor-specific tools.
+
+      | Concept | Meaning |
+      |---|---|
+      | **Declarative** | describe the end state ("VLAN 20 exists named USERS"), the tool works out the steps |
+      | **Imperative** | list the steps/commands to run |
+      | **Idempotent** | applying the same code twice produces the same result and no extra changes |
+      | **Source of truth** | the repository, not the running devices, defines what the configuration should be |
+      | **Drift detection** | compare running state with the code and report or fix differences |
+
+      - Pros: every change is reviewed, versioned and reversible (`git revert`), environments are reproducible, documentation is the code.
+      - Cons: culture and process change, tooling and testing investment.
+
+      ### Choosing
+
+      | Scenario | Best fit |
+      |---|---|
+      | Small retail chain, 200 shops, two IT staff, little on-site expertise | **cloud-managed** (zero-touch, dashboard) |
+      | Large campus wanting group-based segmentation and assurance analytics | **controller-based** (Catalyst Center / SD-Access) |
+      | Branches over mixed Internet/MPLS links with app-aware path selection | **controller-based SD-WAN** |
+      | 300 switches need the same SNMP and syslog settings today | **automation-based** (Ansible push) |
+      | Every change must be peer-reviewed, versioned and reproducible across lab and production | **infrastructure as code** |
+      | A two-router office with occasional changes | **device-based** is fine |
+
+      These combine: an IaC repository may drive Ansible, which calls a controller's REST API.
+
+      ## Example
+
+      A company runs 40 branches. Today an engineer SSHes into each router to change an ACL; last month a typo on one branch took it offline, and nobody can say which branches have the old ACL.
+
+      - Device-based management caused both problems: manual errors and configuration drift.
+      - **Automation-based** (an Ansible playbook pushing the ACL to all 40 routers) fixes speed and consistency.
+      - **IaC** goes further: the ACL lives in Git, a pull request is reviewed, a pipeline runs the playbook in check mode against a lab, then applies it; a nightly job reports any branch that drifts from the repository.
+      - If the company also wanted application-aware routing across its Internet and MPLS links, a **controller-based SD-WAN** would replace much of the per-router configuration.
+
+      ## IOS commands
+
+      Management approaches are mostly about systems, not CLI. Device-side features they rely on:
+
+      | Command | Purpose |
+      |---|---|
+      | `ip ssh version 2`, `username ... secret` | Automation tools log in over SSH |
+      | `netconf-yang` | Enable NETCONF (TCP 830) for controllers/automation (IOS XE) |
+      | `restconf` + `ip http secure-server` | Enable RESTCONF over HTTPS (IOS XE) |
+      | `show netconf-yang status` | Verify NETCONF |
+      | `pnp` / `pnp profile` | Plug and Play for zero-touch onboarding (Catalyst Center) |
+
+      ## Lab (Packet Tracer)
+
+      Packet Tracer includes a simple SDN controller, the **Network Controller** device, with a REST API and a web dashboard: a hands-on way to see controller-based management and a northbound API.
+
+      ### Topology
+
+      ```text
+          ADMIN-PC (web browser, 192.168.1.100) ── SW1 ── NET-CTRL (Network Controller, 192.168.1.10)
+                                                    │
+                                    R1 (ISR4331) ── SW2 (2960)          (managed devices, SSH-enabled)
+      ```
+
+      ### Addressing
+
+      | Device | Address |
+      |---|---|
+      | NET-CTRL | 192.168.1.10/24 |
+      | R1 G0/0/0 | 192.168.1.1/24 |
+      | SW2 Vlan1 | 192.168.1.2/24 |
+      | ADMIN-PC | 192.168.1.100/24 |
+
+      ### Tasks
+
+      1. **Device-based**: configure R1 and SW2 by CLI with a hostname, an IP, a local user and SSH (`ip domain-name`, `crypto key generate rsa`, `username admin privilege 15 secret ...`, `line vty 0 15`, `login local`, `transport input ssh`). Time how long it takes.
+      2. **Controller-based**: drag in the **Network Controller** (End Devices or Network Devices menu, depending on version) and give it 192.168.1.10. From ADMIN-PC's Web Browser open `http://192.168.1.10`, create the controller admin account, then add a **credential** (admin / your SSH password) and **discover** the network (Network Devices → add discovery, IP range 192.168.1.1–192.168.1.2).
+      3. Explore the dashboard: device inventory, topology view, and the per-device configuration/host data the controller learned over SSH.
+      4. **Northbound API**: in ADMIN-PC → Desktop → Programming (or the browser), call the REST API, e.g. `GET http://192.168.1.10/api/v1/network-device` after obtaining a ticket from `POST /api/v1/ticket`. You are using the controller's NBI, exactly the pattern real controllers (Catalyst Center) use.
+      5. On paper, classify: the CLI work in task 1 (device-based), the dashboard (controller-based, management plane centralised), the REST call (NBI), the controller's SSH to devices (SBI).
+
+      ### Verify
+
+      ```text
+      NET-CTRL dashboard → Network Devices:
+        R1   192.168.1.1   Router   Reachable
+        SW2  192.168.1.2   Switch   Reachable
+      ```
+
+      > **Packet Tracer note:** The PT Network Controller is a teaching model, not Catalyst Center: its API paths and features are simplified (PT 7.1+). Cloud-managed networking (Meraki) and real SD-Access/SD-WAN are not simulated; Cisco's DevNet sandboxes offer free Meraki and Catalyst Center environments with real APIs.
+
+      ### Break it and fix it
+
+      1. Remove `transport input ssh` from SW2's VTY lines (set `transport input none`) and re-run discovery.
+      2. Change the controller's stored credential to a wrong password.
+
+      ### Fix
+
+      1. The controller's southbound access (SSH) fails, so SW2 shows as unreachable or unmanaged. Controllers still depend on device management access.
+      2. Discovery fails authentication; credentials on the controller must match the devices (in production, ideally via AAA/TACACS+ accounts for the controller).
+
+      ## Common mistakes
+
+      - Saying cloud-managed means the data plane runs in the cloud (only management does; traffic stays local).
+      - Swapping northbound (to apps, REST) and southbound (to devices, NETCONF/SSH/OpenFlow).
+      - Confusing underlay (physical routing) with overlay (tunnels/segmentation).
+      - Calling any script "IaC": IaC needs version control, a declarative source of truth and repeatable application.
+      - Assuming controllers remove the need for device access and credentials.
+
+      ## Exam tips
+
+      - Planes: data (forwarding), control (decisions/protocols), management (access/configuration).
+      - Cloud-managed = dashboard in the cloud (Meraki); controller-based = on-prem controller with NBI (REST) and SBI (NETCONF, RESTCONF, OpenFlow, SSH).
+      - Underlay = physical transport; overlay = virtual tunnels; fabric = both, managed together.
+      - IaC = declarative, version-controlled, idempotent, reviewed; Terraform and Ansible are typical tools.
+
+  - concept: ansible
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 5.5 asks you to **use configuration management mechanisms such as Ansible to execute commands**. Cisco's v2.0 changes describe a shift from knowing about Ansible to using it: expect to read an inventory and a playbook, predict what it does, choose the right module, and interpret the run output.
+
+      ### What Ansible is
+
+      - **Agentless**: nothing to install on network devices. Ansible connects over **SSH** (or NETCONF/HTTPS APIs) from a **control node** (Linux/macOS/WSL with Python).
+      - **Push model**: the control node pushes tasks to devices when you run it. (Puppet and Chef are **agent-based** and **pull** their configuration from a server; they are less common for network gear.)
+      - Written in **YAML**: human-readable, indentation-sensitive.
+      - **Idempotent** modules: running the same playbook twice changes nothing the second time if the device already matches.
+
+      ### The building blocks
+
+      | Piece | What it is |
+      |---|---|
+      | **Inventory** | the list of devices and groups, plus connection variables |
+      | **Playbook** | a YAML file with one or more **plays** |
+      | **Play** | maps a group of **hosts** to a list of **tasks** |
+      | **Task** | one call to a **module** with arguments |
+      | **Module** | the code that does the work, e.g. `cisco.ios.ios_command` |
+      | **Collection** | a package of modules (`cisco.ios`, `ansible.netcommon`) installed with `ansible-galaxy` |
+      | **Variables** | per host/group data (`group_vars/`, `host_vars/`), templates (Jinja2) |
+      | **Vault** | encrypts secrets (passwords) in files |
+
+      ### Inventory example (YAML)
+
+      ```yaml
+      all:
+        children:
+          routers:
+            hosts:
+              r1:
+                ansible_host: 10.1.1.1
+              r2:
+                ansible_host: 10.1.1.2
+          switches:
+            hosts:
+              sw1:
+                ansible_host: 10.1.1.11
+        vars:
+          ansible_connection: ansible.netcommon.network_cli
+          ansible_network_os: cisco.ios.ios
+          ansible_user: automation
+          ansible_password: "{{ vault_ansible_password }}"
+          ansible_become: true
+          ansible_become_method: enable
+      ```
+
+      `network_cli` means "SSH to the device and talk CLI"; `ansible_network_os` tells Ansible which platform's CLI to expect.
+
+      ### Key Cisco IOS modules
+
+      | Module | Use |
+      |---|---|
+      | `cisco.ios.ios_command` | **run EXEC commands** (show commands) and return the output; does not change config |
+      | `cisco.ios.ios_config` | push configuration lines (with `parents` for sub-modes); idempotent by comparing with the running config |
+      | `cisco.ios.ios_facts` | gather facts (version, interfaces, serial number) |
+      | Resource modules: `cisco.ios.ios_vlans`, `ios_interfaces`, `ios_l3_interfaces`, `ios_acls`, `ios_ospfv2`... | declare structured state (`state: merged`, `replaced`, `overridden`, `deleted`) |
+
+      ### A playbook that executes commands
+
+      ```yaml
+      ---
+      - name: Collect state from IOS devices
+        hosts: routers
+        gather_facts: false
+        tasks:
+          - name: Run show commands
+            cisco.ios.ios_command:
+              commands:
+                - show version | include uptime
+                - show ip interface brief
+            register: out
+
+          - name: Print the interface table
+            ansible.builtin.debug:
+              var: out.stdout_lines[1]
+      ```
+
+      ### A playbook that changes configuration
+
+      ```yaml
+      ---
+      - name: Standard syslog and NTP settings
+        hosts: all
+        gather_facts: false
+        tasks:
+          - name: Configure logging
+            cisco.ios.ios_config:
+              lines:
+                - logging host 10.1.1.50
+                - logging trap informational
+                - service timestamps log datetime msec
+
+          - name: Harden VTY lines
+            cisco.ios.ios_config:
+              parents: line vty 0 15
+              lines:
+                - transport input ssh
+                - exec-timeout 10 0
+
+          - name: Save if changed
+            cisco.ios.ios_config:
+              save_when: modified
+      ```
+
+      `parents` enters the sub-mode first (here `line vty 0 15`). `save_when: modified` copies the running config to startup only if something changed.
+
+      YAML rules to remember: **indentation with spaces** (never tabs) defines structure; `-` starts a list item; `key: value` pairs; strings with special characters (`:`, `{`) should be quoted; `---` marks the start of a document.
+
+      ### Running it and reading the result
+
+      ```text
+      $ ansible-playbook -i inventory.yml syslog.yml --check --diff     # dry run: show what would change
+      $ ansible-playbook -i inventory.yml syslog.yml                    # apply
+      $ ansible-playbook -i inventory.yml syslog.yml --limit r1          # only r1
+      $ ansible routers -i inventory.yml -m cisco.ios.ios_command -a "commands='show clock'"   # ad-hoc
+      ```
+
+      ```text
+      PLAY [Standard syslog and NTP settings] ****************************************
+      TASK [Configure logging] *******************************************************
+      changed: [r1]
+      ok: [r2]
+      fatal: [sw1]: FAILED! => {"msg": "ssh connection failed: Authentication failed"}
+      ...
+      PLAY RECAP *********************************************************************
+      r1    : ok=3  changed=1  unreachable=0  failed=0  skipped=0
+      r2    : ok=3  changed=0  unreachable=0  failed=0  skipped=0
+      sw1   : ok=0  changed=0  unreachable=0  failed=1  skipped=0
+      ```
+
+      | Status | Meaning |
+      |---|---|
+      | **ok** | task ran, device already in the desired state (no change) |
+      | **changed** | task ran and modified the device |
+      | **failed** | the task errored (bad command, authentication, module error); later tasks for that host are skipped |
+      | **unreachable** | could not connect at all (network, SSH port) |
+      | **skipped** | a `when:` condition was false |
+
+      Run the same playbook again: r1 now reports `ok` instead of `changed` (idempotency).
+
+      ### Where Ansible sits
+
+      Ansible is **automation-based** management; with the playbooks and variables in Git and run from a pipeline, it becomes part of **infrastructure as code**. It can also call controller REST APIs (Catalyst Center, Meraki) instead of SSHing to devices.
+
+      ## Example
+
+      An engineer runs this playbook against three switches and gets the recap shown:
+
+      ```yaml
+      - name: VLANs
+        hosts: access
+        gather_facts: false
+        tasks:
+          - name: Create VLAN 30
+            cisco.ios.ios_config:
+              lines:
+                - name GUEST
+              parents: vlan 30
+      ```
+
+      ```text
+      PLAY RECAP
+      asw1 : ok=1 changed=1 unreachable=0 failed=0
+      asw2 : ok=1 changed=0 unreachable=0 failed=0
+      asw3 : ok=0 changed=0 unreachable=1 failed=0
+      ```
+
+      - asw1: VLAN 30 GUEST did not exist, so it was created (`changed`).
+      - asw2: it already existed with that name (`ok`, nothing pushed).
+      - asw3: Ansible could not connect (`unreachable`): check reachability, SSH and the inventory address. No task ran there, so asw3 still lacks VLAN 30; re-run with `--limit asw3` after fixing it.
+
+      ## IOS commands
+
+      What a device needs before Ansible (network_cli) can manage it:
+
+      | Command | Purpose |
+      |---|---|
+      | `ip domain-name` + `crypto key generate rsa modulus 2048` + `ip ssh version 2` | SSH server |
+      | `username automation privilege 15 secret ...` (or AAA) | Account for Ansible |
+      | `line vty 0 15` + `login local` + `transport input ssh` | Allow SSH logins |
+      | `enable secret ...` | For `ansible_become: true` with `become_method: enable` (if the user is not privilege 15) |
+      | `show users`, `show ssh` | See Ansible's sessions while a playbook runs |
+      | `show archive log config all` | (with `archive` → `log config`) see which commands were pushed |
+
+      ## Lab (outside Packet Tracer)
+
+      > **Packet Tracer note:** Packet Tracer devices cannot be reached by external tools, so Ansible cannot manage them. Do this lab from **WSL/Linux** against a real or virtual IOS/IOS XE device: a **Cisco CML** lab (CML-Free allows a few nodes: an IOSv router is enough), the **Cisco DevNet always-on IOS XE sandbox** (connection details and credentials are on the sandbox page), or a spare physical router/switch. Your PT practice from earlier Lessons is exactly the device-side setup Ansible needs.
+
+      ### Topology
+
+      ```text
+          WSL / Linux control node (ansible-core + cisco.ios) ──SSH──► R1 (IOSv in CML, or the DevNet IOS XE sandbox)
+      ```
+
+      ### Addressing
+
+      | Device | Address |
+      |---|---|
+      | Control node | your WSL host |
+      | R1 | its management IP (CML: an external connector; sandbox: the published host name and SSH port) |
+
+      ### Tasks
+
+      1. Install Ansible and the collections:
+
+      ```text
+      $ python3 -m pip install --user ansible-core paramiko
+      $ ansible-galaxy collection install cisco.ios ansible.netcommon
+      $ ansible --version
+      ```
+
+      2. On R1 (if you control it): SSH, a local user with privilege 15, `transport input ssh` (see the device access Lesson).
+      3. Create `inventory.yml` as in Key ideas, with only `r1` and its address (add `ansible_port: <port>` if the sandbox uses a non-standard SSH port). For the lab you may put the password in the file; in real life use `ansible-vault encrypt_string`.
+      4. Ad-hoc test: `ansible r1 -i inventory.yml -m cisco.ios.ios_command -a "commands='show version'"`.
+      5. Write `show.yml` (the "executes commands" playbook from Key ideas) and run it. Look at the `debug` output.
+      6. Write `config.yml` with an `ios_config` task that sets `logging buffered 16384 informational` and a `banner motd`. Run it with `--check --diff` first, then for real; run it a second time and confirm `changed=0`.
+      7. (Sandbox users: the shared sandbox may be reset or locked down; stick to show commands and harmless settings.)
+
+      ### Verify
+
+      ```text
+      $ ansible-playbook -i inventory.yml config.yml
+      TASK [Configure logging] ****
+      changed: [r1]
+      PLAY RECAP ****
+      r1 : ok=1  changed=1  unreachable=0  failed=0  skipped=0
+      $ ansible-playbook -i inventory.yml config.yml
+      PLAY RECAP ****
+      r1 : ok=1  changed=0  unreachable=0  failed=0  skipped=0
+      ```
+
+      ### Break it and fix it
+
+      1. Indent one task line with a tab, or misalign `lines:` by one space. Run the playbook.
+      2. Put a wrong password in the inventory.
+      3. Use `cisco.ios.ios_command` with `commands: [ "logging host 10.1.1.50" ]`.
+
+      ### Fix
+
+      1. YAML syntax error before anything runs ("found character that cannot start any token" / "mapping values are not allowed"). Use spaces and consistent indentation.
+      2. `failed` or `unreachable` with "Authentication failed". Fix the credentials (and store them in Vault).
+      3. `ios_command` runs EXEC-mode commands; a configuration command fails ("Invalid input"). Use `ios_config` for configuration.
+
+      ## Common mistakes
+
+      - Using `ios_command` to change configuration (it is for EXEC/show commands; use `ios_config`).
+      - Tabs or wrong indentation in YAML.
+      - Forgetting `ansible_network_os` / `ansible_connection: network_cli`, so Ansible tries to run Python on the router.
+      - Reading `ok` as "nothing happened, something is wrong": `ok` means the device already matched.
+      - Storing passwords in plain text instead of Ansible Vault.
+      - Confusing agentless push (Ansible) with agent-based pull (Puppet, Chef).
+
+      ## Exam tips
+
+      - Ansible: agentless, push, SSH, YAML playbooks, idempotent; inventory + playbook + modules.
+      - `ios_command` = run show/EXEC commands and return output; `ios_config` = push configuration lines (`parents` for sub-modes).
+      - Recap: ok (no change needed), changed (modified), failed, unreachable, skipped.
+      - `--check` = dry run; `--diff` = show changes; `--limit` = subset of hosts.
+
+  - concept: agentic-ai-prompts
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 adds AI to the exam: topic 5.1, **describe the role of agentic AI in network operations**, and 5.2, **select a prompt to send to a generative AI system** considering data classification, output format, persona and instructions. The exam description also warns that you may have to **evaluate output and recommendations from agentic AI and digital network assistants**. In short: know what these systems are, how to ask them well and safely, and how to check their answers.
+
+      ### Kinds of AI in network operations
+
+      | Kind | What it does | Network examples |
+      |---|---|---|
+      | **Predictive AI / ML** | learns patterns from data to classify or forecast | anomaly detection on traffic baselines, predicting link saturation or hardware failure, Wi-Fi client experience scoring, alert correlation |
+      | **Generative AI** (LLMs) | produces new content from a prompt: text, code, configuration | explaining a `show` output, drafting an ACL, summarising logs, writing an Ansible playbook, writing documentation |
+      | **Agentic AI** | an AI system that pursues a **goal** over multiple steps: plans, **uses tools**, observes results, adjusts, and acts with some autonomy | "find why branch 12 is slow": it queries the controller API, runs `show` commands via automation tools, correlates logs, proposes or applies a fix, then verifies |
+
+      ### How an agent works
+
+      ```text
+       goal ─► plan ─► act (call a tool: API, CLI via SSH/Ansible, ticketing, search) ─► observe the result
+                ▲                                                                        │
+                └──────────────────────── reason about it, update the plan ◄────────────┘
+                                             ... until done, or a human must approve
+      ```
+
+      An agent = a language model (reasoning) + **tools** it is allowed to call + memory/context + guardrails. **Digital network assistants** (for example the AI assistants built into Cisco's management platforms) are conversational front-ends that answer questions about *your* network using its telemetry and can trigger workflows.
+
+      **Roles agentic AI plays in operations:**
+
+      - **Troubleshooting**: gather data across many devices quickly, correlate, propose a root cause.
+      - **Change assistance**: draft configuration, check it against policy, run pre/post checks.
+      - **Monitoring and triage**: watch alerts, group related events, open and enrich tickets.
+      - **Documentation and compliance**: compare running configs with standards, report drift.
+
+      **Guardrails** that must surround it:
+
+      - **Human in the loop** for anything that changes production (approve the plan or the change).
+      - **Least privilege**: the agent's credentials allow only what it needs (read-only for diagnosis).
+      - **Audit trail**: every tool call and change is logged.
+      - **Scope limits**, rollback plans, rate limits, change windows.
+
+      ### Evaluating AI output (the exam's "evaluate recommendations")
+
+      LLMs can be confidently wrong (**hallucination**): invented commands, wrong syntax for the platform, a plausible but incorrect root cause, outdated facts. Treat output like a junior colleague's suggestion:
+
+      1. **Verify against the evidence**: does the claim match the `show` output and logs? Run the command yourself.
+      2. **Check commands exist for the platform/version** (IOS vs. IOS XE vs. NX-OS) and are in the right mode.
+      3. **Check for side effects**: a recommended `no` command, `clear`, `reload`, or an ACL without a final permit can cause an outage.
+      4. **Prefer the least disruptive fix** and test in a lab or with `--check` first.
+      5. If the AI's reasoning skips a layer (blames DNS while the host has an APIPA address), reject it.
+
+      Example of a bad recommendation to spot: an assistant says "OSPF neighbours are stuck in 2-WAY on the broadcast segment; set `ip ospf priority 0` on all routers." Between DROTHERs 2-WAY is **normal**, and priority 0 everywhere would remove the DR entirely and break routing on the segment.
+
+      ### Prompting generative AI: the components
+
+      | Component | What it does | Example |
+      |---|---|---|
+      | **Persona / role** | sets expertise and tone | "You are a senior Cisco network engineer reviewing changes for a bank." |
+      | **Instructions / task** | the exact job, as a clear verb | "Identify why OSPF is not forming an adjacency between R1 and R2 and list the fix." |
+      | **Context / data** | the facts it must use | the relevant `show` outputs, topology, IOS XE version, constraints ("no reload allowed") |
+      | **Output format** | the shape of the answer | "Answer as a table: symptom, evidence line, root cause, fix command, risk." / JSON / a config snippet only |
+      | **Constraints** | limits | "Use only commands valid on IOS XE 17.x. If unsure, say so. Do not invent output." |
+      | (Examples) | show the pattern you want | one sample row of the table |
+
+      A strong prompt:
+
+      > *You are a Cisco CCNP-level network engineer. Task: find the root cause of the missing OSPF adjacency between R1 and R2 using only the outputs below, then give the minimal fix. Context: IOS XE 17.9; change window allows interface-level commands only. [show ip ospf interface G0/0/0 from R1 and R2 — passwords and public IPs removed]. Output: a 4-row table (Check, R1 value, R2 value, Match?) followed by the fix commands in a code block. If the outputs are insufficient, list the extra command you need instead of guessing.*
+
+      A weak prompt: *"ospf broken fix it"*: no role, no data, no format, no constraints, which invites a generic or invented answer.
+
+      ### Data classification: what you may paste
+
+      Organisations label data (for example **public**, **internal**, **confidential**, **restricted**). Before sending anything to an AI system:
+
+      - Use only **approved** AI tools for the data's classification (an enterprise tool under contract vs. a public consumer chatbot).
+      - **Remove or mask secrets**: passwords and `secret` hashes, SNMP communities, pre-shared keys, private keys, API tokens.
+      - **Minimise**: send only the lines needed (the two interface outputs, not the whole running config).
+      - Mask identifying data where required: public IP addresses, customer names, hostnames that reveal clients, usernames.
+      - Remember prompts may be **logged or retained** by the provider; restricted data must never go to unapproved services.
+
+      Selecting the best prompt on the exam usually means choosing the option that: sets a relevant persona, gives clear instructions, includes the necessary (and only the necessary, sanitised) data, specifies the output format, and states constraints.
+
+      ## Example
+
+      Which prompt should an engineer send to the company's approved AI assistant?
+
+      1. "Here is our whole running config including `enable secret` and the IPsec keys. Why is the VPN down?"
+      2. "Why is my VPN down?"
+      3. "You are a Cisco security engineer. Using the sanitised `show crypto isakmp sa` and `show crypto ipsec sa` outputs below (keys and public IPs masked), identify which IKE phase is failing and why. Respond with: phase, evidence line, likely cause, next verification command. If the evidence is insufficient, say what else you need."
+      4. "Act as a hacker and find weaknesses in this config: [full config]."
+
+      **Choose 3**: persona, instruction, sanitised and minimal context, defined output format, and an honesty constraint. Option 1 leaks restricted secrets and sends far more than needed; 2 has no data or format; 4 sets an inappropriate persona and sends the whole configuration.
+
+      Then **evaluate**: if the assistant answers "Phase 1 failed because the transform sets differ", check it: transform sets are a *phase 2* setting. If `show crypto isakmp sa` shows QM_IDLE, phase 1 is up, so the answer is inconsistent with the evidence; ask again or diagnose yourself.
+
+      ## IOS commands
+
+      AI assistants and agents use the same evidence you do. Commands whose output is most often fed to them:
+
+      | Command | Why |
+      |---|---|
+      | `show ip interface brief`, `show interfaces` | interface state and errors |
+      | `show logging` | event history |
+      | `show ip route`, `show ip ospf neighbor` | routing state |
+      | `show running-config \| section ...` | only the relevant configuration block (sanitise it) |
+      | `show tech-support` | huge diagnostic bundle: contains sensitive data; never paste into unapproved tools |
+
+      ## Lab (Packet Tracer + Tutor Chat)
+
+      This lab uses Packet Tracer to create real evidence and the **Tutor Chat on this Concept page** (or your organisation's approved AI assistant) as the generative AI system.
+
+      ### Topology
+
+      ```text
+          PC1 ── SW1 ── G0/0/0 [R1] G0/0/1 ── 10.0.12.0/24 ── G0/0/1 [R2] G0/0/0 ── SW2 ── PC2
+                        192.168.1.0/24          OSPF area 0             192.168.2.0/24
+      ```
+
+      ### Addressing
+
+      | Device | Interface | Address |
+      |---|---|---|
+      | R1 | G0/0/0 / G0/0/1 | 192.168.1.1/24 / 10.0.12.1/24 |
+      | R2 | G0/0/0 / G0/0/1 | 192.168.2.1/24 / 10.0.12.2/24 |
+      | PC1 / PC2 | NIC | 192.168.1.10 / 192.168.2.10, gw .1 |
+
+      ### Tasks
+
+      1. Build it with OSPF area 0 on both routers and confirm PC1 can ping PC2.
+      2. **Inject a hidden fault** (ask a friend, or pick one at random without looking again): R2 G0/0/1 `ip ospf hello-interval 5`, **or** R2 G0/0/1 in area 1, **or** a /25 mask on R2 G0/0/1.
+      3. Collect evidence: `show ip ospf neighbor`, `show ip ospf interface g0/0/1` on both routers, `show logging | include OSPF`.
+      4. **Write a weak prompt first** ("ospf not working why") in the Tutor Chat and note how generic the answer is.
+      5. **Write a strong prompt** with persona, task, the sanitised outputs, constraints ("Packet Tracer IOS; do not invent output") and an output format (a comparison table and the fix command). Compare the answers.
+      6. **Evaluate**: check every claim against your outputs. Apply only the fix that the evidence supports, then verify the adjacency reaches FULL and the ping works.
+      7. **Data classification drill**: take `show running-config` from R1 and mark everything you would remove before sending it to a public AI tool (enable secret, usernames and secrets, SNMP communities, keys, public addresses).
+      8. **Agent thinking**: write, as a numbered list, the plan an agent would follow for "PC1 cannot reach PC2" (which tools it would call, in which order, what it would observe, and where a human must approve).
+
+      ### Verify
+
+      ```text
+      R1#show ip ospf neighbor
+      Neighbor ID     Pri   State           Dead Time   Address         Interface
+      10.0.12.2         1   FULL/BDR        00:00:37    10.0.12.2       GigabitEthernet0/0/1
+      PC1> ping 192.168.2.10
+      Reply from 192.168.2.10: bytes=32 time<1ms TTL=126
+      ```
+
+      > **Packet Tracer note:** Packet Tracer has no AI features; it supplies the evidence. The skill being practised is prompt construction, data hygiene and verification, which transfers to any assistant (Cisco AI Assistant, Claude, others approved by your organisation).
+
+      ### Break it and fix it
+
+      1. Ask the assistant to "just give me the commands to fix OSPF" without any output. Apply nothing yet: list which of its commands are unsafe or irrelevant.
+      2. Paste an output where you changed one value by hand (e.g. say the area is 0 when it is 1). See whether the assistant notices the inconsistency.
+
+      ### Fix
+
+      1. Without evidence the answer is generic: it may suggest `clear ip ospf process` (disruptive), changing priorities or router IDs (irrelevant). Always provide data and verify.
+      2. The AI can only be as good as its input; garbage in, confident garbage out. Your own verification against the real device is the control that catches it.
+
+      ## Common mistakes
+
+      - Pasting secrets or whole configurations into unapproved AI tools.
+      - Accepting AI-generated commands without checking platform syntax and side effects.
+      - Writing prompts without data, format or constraints, then blaming the AI for vague answers.
+      - Letting an agent make production changes without human approval, least-privilege credentials or logging.
+      - Confusing predictive AI (forecasting, anomaly detection) with generative AI (creating text/config) and agentic AI (multi-step goal pursuit with tools).
+
+      ## Exam tips
+
+      - Agentic AI = goal → plan → use tools → observe → iterate, with guardrails and human approval for changes.
+      - Generative AI creates content; predictive AI forecasts/detects anomalies.
+      - Best prompt = persona + clear instructions + relevant sanitised data + output format + constraints.
+      - Data classification: use approved tools, remove secrets, send the minimum.
+      - Evaluate AI output against show commands; reject answers that contradict the evidence.
+
+questions:
+  # ── syslog ───────────────────────────────────────────────
+  - c: syslog
+    d: 1
+    f: concept-check
+    q: |
+      Which syslog severity level is the most severe?
+    a: 0 (emergencies)
+    x: [7 (debugging), 1 (alerts), 3 (errors)]
+    why: |
+      Syslog severity runs from 0 (emergencies) to 7 (debugging); lower numbers are more severe.
+  - c: syslog
+    d: 1
+    f: output-reading
+    q: |
+      In `%LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/0/1, changed state to down`, what does `5` represent?
+    a: The severity level, notifications
+    x:
+      - The facility number, local5
+      - The interface's slot number
+      - The number of times the event occurred
+    why: |
+      The format is %FACILITY-SEVERITY-MNEMONIC, so 5 is the severity (notifications). LINEPROTO is the IOS facility and UPDOWN the mnemonic.
+  - c: syslog
+    d: 1
+    f: concept-check
+    q: |
+      Which transport and port does a syslog server normally listen on?
+    a: UDP 514
+    x: [UDP 161, TCP 49, UDP 162]
+    why: |
+      Classic syslog uses UDP 514. UDP 161 and 162 are SNMP polling and traps, and TCP 49 is TACACS+.
+  - c: syslog
+    d: 1
+    f: command-choice
+    q: |
+      An admin connected over SSH sees no log messages when interfaces flap. Which command shows them in that session?
+    a: terminal monitor
+    x: [logging console, logging synchronous, show logging monitor]
+    why: |
+      Log messages are sent to VTY sessions only after `terminal monitor` is entered in that session. `logging console` controls the console port, and `logging synchronous` only stops logs from breaking up typed input.
+  - c: syslog
+    d: 2
+    f: concept-check
+    q: |
+      R1 has `logging trap warnings`. Which messages are sent to the syslog server?
+    a: Severity 0 through 4
+    x: [Severity 4 through 7, Only severity 4, Severity 0 through 7]
+    why: |
+      A logging level includes that level and every more severe (lower-numbered) one, so warnings (4) sends 0-4 and suppresses notifications, informational and debugging.
+  - c: syslog
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      *Mar 1 09:14:05: %LINK-3-UPDOWN: Interface GigabitEthernet0/0/1, changed state to down
+      *Mar 1 09:14:06: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/0/1, changed state to down
+      *Mar 1 09:14:06: %OSPF-5-ADJCHG: Process 1, Nbr 2.2.2.2 on GigabitEthernet0/0/1 from FULL to DOWN, Neighbor Down: Interface down or detached
+      ```
+      What is the most likely sequence of events?
+    a: "G0/0/1 lost its physical link, so the OSPF neighbour on it went down"
+    x:
+      - "OSPF failed first and then shut down G0/0/1"
+      - "An administrator shut down G0/0/1 by command"
+      - "A duplex mismatch caused CRC errors that took G0/0/1 down completely"
+    why: |
+      LINK-3 reports a Layer 1 change, LINEPROTO follows at Layer 2, and OSPF reacts because the interface is down. An administrative shutdown would log "changed state to administratively down".
+  - c: syslog
+    d: 2
+    f: concept-check
+    q: |
+      Why do the log timestamps on a router start with an asterisk, as in `*Mar 1 09:14:05`?
+    a: "The clock is not synchronised to a reliable time source such as NTP"
+    x:
+      - "The message was generated by a debug command"
+      - "The message was repeated several times in a row"
+      - "The message was delivered to the configured syslog server successfully"
+    why: |
+      An asterisk means the system clock is not authoritative (not NTP-synchronised), so the time may be wrong. Accurate time is essential to correlate logs across devices.
+  - c: syslog
+    d: 2
+    f: command-choice
+    q: |
+      Which configuration sends informational and more severe messages to the syslog server at 10.1.1.50?
+    a: logging host 10.1.1.50 with logging trap informational
+    x:
+      - logging host 10.1.1.50 with logging trap debugging
+      - snmp-server host 10.1.1.50 with logging trap 6
+      - logging buffered 10.1.1.50 informational
+    why: |
+      `logging host` sets the server and `logging trap` sets its severity threshold; informational (6) sends 0-6. Debugging would add severity 7, `snmp-server host` is for SNMP, and `logging buffered` writes to local RAM.
+  - c: syslog
+    d: 2
+    f: concept-check
+    q: |
+      Cisco devices send syslog messages with facility local7 by default. What is that facility used for?
+    a: Letting the syslog server sort messages by source type
+    x:
+      - Choosing which severity levels are sent
+      - Selecting the IOS process that generated the message
+      - Encrypting the message during transport
+    why: |
+      The syslog protocol's facility code (local0-local7) lets a server file, for example, routers and firewalls separately. The IOS facility in the message text, such as %LINK, identifies the process, and severity is a separate field.
+  - c: syslog
+    d: 3
+    f: troubleshooting
+    q: |
+      A syslog server receives link up/down events (LINK-3) from R1 but none of the ACL log entries (`%SEC-6-IPACCESSLOGP`) that appear in R1's buffer. What is the most likely cause?
+    a: "R1's logging trap level is set below informational, such as notifications"
+    x:
+      - "ACL log messages are never sent to syslog servers"
+      - "The syslog server rejects messages from facility SEC"
+      - "The ACL entries need the log-input keyword before messages reach the server"
+    why: |
+      SEC-6 messages are severity 6 (informational); if `logging trap` is notifications (5) or lower, they stay in the buffer while LINK-3 messages are still sent. Raise the trap level to informational.
+  - c: syslog
+    d: 3
+    f: troubleshooting
+    q: |
+      A switch's buffer shows `%PM-4-ERR_DISABLE: psecure-violation error detected on Fa0/12, putting Fa0/12 in err-disable state`. What happened, and how serious is it in syslog terms?
+    a: Port security disabled Fa0/12; it is a severity 4 warning
+    x:
+      - BPDU guard disabled Fa0/12; it is a severity 2 critical event
+      - Fa0/12 has a duplex mismatch; it is a severity 4 warning
+      - Storm control disabled Fa0/12; it is a severity 6 informational event
+    why: |
+      The PM facility reports port manager events, and the reason psecure-violation means a port-security violation in shutdown mode. The 4 in the message is the warnings level.
+  - c: syslog
+    d: 3
+    f: troubleshooting
+    q: |
+      R1 has `logging host 10.1.1.50`, `logging trap informational`, and `show logging` shows "Logging to 10.1.1.50 (udp port 514) 340 message lines logged". The server has received nothing. Which conclusion is correct?
+    a: "R1 is sending, but packets are lost on the way or not accepted by the server"
+    x:
+      - "R1 is not sending, because that counter only counts messages in the buffer"
+      - "The server rejected the messages and R1 will resend them"
+      - "The trap level is too low for any messages to be sent"
+    why: |
+      The counter shows R1 transmitted the messages, but syslog over UDP has no acknowledgement, so R1 cannot know they were dropped. Check routing, ACLs and the server's syslog service. Nothing is resent.
+
+  # ── snmp ─────────────────────────────────────────────────
+  - c: snmp
+    d: 1
+    f: concept-check
+    q: |
+      On which port does an SNMP agent receive polls from the manager?
+    a: UDP 161
+    x: [UDP 162, UDP 514, TCP 22]
+    why: |
+      Agents listen on UDP 161 for Get, GetNext, GetBulk and Set; managers receive traps and informs on UDP 162.
+  - c: snmp
+    d: 1
+    f: concept-check
+    q: |
+      What is a MIB in SNMP?
+    a: "The structured collection of variables that an agent exposes"
+    x:
+      - "The software that runs on the monitoring server"
+      - "The message an agent sends to the manager when an event occurs"
+      - "The community string used by SNMPv2c"
+    why: |
+      The Management Information Base defines the objects, each identified by an OID, that a manager can read or set. The monitoring software is the manager, the event message is a trap, and the password is the community string.
+  - c: snmp
+    d: 1
+    f: concept-check
+    q: |
+      Which SNMP message is an unsolicited notification from the agent that is not acknowledged?
+    a: Trap
+    x: [Inform, GetResponse, GetBulk]
+    why: |
+      A trap is sent without confirmation; an inform is acknowledged by the manager and retransmitted if not. GetBulk and responses belong to polling.
+  - c: snmp
+    d: 1
+    f: concept-check
+    q: |
+      Which SNMP version adds user-based authentication and encryption?
+    a: SNMPv3
+    x: [SNMPv2c, SNMPv1, SNMPv2c with RW communities]
+    why: |
+      SNMPv3 replaces community strings with users and supports authNoPriv (HMAC) and authPriv (HMAC plus AES). v1 and v2c send community strings in clear text.
+  - c: snmp
+    d: 2
+    f: concept-check
+    q: |
+      Which SNMPv3 security level authenticates messages and encrypts their contents?
+    a: authPriv
+    x: [authNoPriv, noAuthNoPriv, privNoAuth]
+    why: |
+      authPriv provides both authentication (SHA) and privacy (AES). authNoPriv authenticates only, and noAuthNoPriv uses a username without either.
+  - c: snmp
+    d: 2
+    f: command-choice
+    q: |
+      Which command lets only the NMS at 10.1.1.60, permitted by ACL 10, read the device with an SNMPv2c community?
+    a: snmp-server community N3tM0n ro 10
+    x:
+      - snmp-server community N3tM0n rw 10
+      - snmp-server host 10.1.1.60 N3tM0n ro
+      - snmp-server user N3tM0n ro 10
+    why: |
+      A read-only community with an ACL number restricts which sources may poll. RW would allow Set operations, `snmp-server host` defines a trap destination, and `snmp-server user` is SNMPv3.
+  - c: snmp
+    d: 2
+    f: concept-check
+    q: |
+      Why would a monitoring team configure informs instead of traps?
+    a: "Informs are acknowledged, so lost notifications are retransmitted"
+    x:
+      - "Informs are encrypted with AES, while traps are always sent in clear text"
+      - "Informs use TCP, while traps use UDP"
+      - "Informs can change device settings, while traps cannot"
+    why: |
+      With informs, the manager confirms receipt and the agent retries if no acknowledgement arrives. Both use UDP, encryption depends on SNMPv3, and neither changes settings.
+  - c: snmp
+    d: 2
+    f: troubleshooting
+    q: |
+      An NMS cannot poll R2 with SNMPv2c, though R2 answers pings. `show snmp` on R2 shows a rising "Unknown community name" counter. What is the cause?
+    a: "The NMS is using a community string that R2 does not have configured"
+    x:
+      - "The NMS is polling UDP 162 instead of UDP 161"
+      - "R2 needs snmp-server enable traps configured before it answers any polls"
+      - "The NMS must use SNMPv3 to poll a Cisco router"
+    why: |
+      R2 is receiving the polls, which is why the counter rises, but rejects the community string; strings are also case-sensitive. Traps are not needed for polling, and v2c polling is supported.
+  - c: snmp
+    d: 2
+    f: concept-check
+    q: |
+      How does an NMS typically build an interface utilisation graph using SNMP?
+    a: "It polls interface octet counters and calculates the rate between polls"
+    x:
+      - "The router sends a trap every time a packet passes through"
+      - "It enables syslog debugging on the interface and counts the messages logged"
+      - "It uses Set requests to reset counters every minute"
+    why: |
+      The manager reads ifInOctets and ifOutOctets (or 64-bit HC counters) every few minutes and divides the change by the interval. Traps report events, not traffic rates.
+  - c: snmp
+    d: 3
+    f: troubleshooting
+    q: |
+      A security review finds `snmp-server community public RW` on all switches. What is the risk?
+    a: "Anyone who can reach the switches can change their configuration via SNMP"
+    x:
+      - "The switches will flood traps to every host on the network"
+      - "Read-only polling stops working until the RW community is renamed or removed"
+      - "SNMPv3 users are disabled while an RW community exists"
+    why: |
+      A well-known RW community with no ACL lets anyone with network access issue Set requests, including configuration changes. Use read-only access, strong strings, ACLs, or better, SNMPv3 authPriv.
+  - c: snmp
+    d: 3
+    f: command-choice
+    q: |
+      Which configuration creates an SNMPv3 user that requires authentication and encryption?
+    a: "A group with v3 priv, and a user in it with auth sha and priv aes 128"
+    x:
+      - "A group with v3 auth, and a user in it with auth sha only"
+      - "A v2c community with an ACL and the encrypt keyword"
+      - "A group with v3 noauth, and a user in it with auth sha and priv aes 128"
+    why: |
+      The group's security level (priv = authPriv) must match a user with both authentication and privacy keys. v3 auth is authNoPriv, and community strings cannot be encrypted.
+  - c: snmp
+    d: 3
+    f: troubleshooting
+    q: |
+      The NMS at 10.1.1.60 gets timeouts polling R1. R1 has `snmp-server community N3tM0n RO 10`, and `show access-lists 10` shows `permit host 10.1.1.61 (0 matches)`. Pings from the NMS work. What is the fix?
+    a: Permit 10.1.1.60 in ACL 10
+    x:
+      - Change the community from RO to RW
+      - Add snmp-server host 10.1.1.60
+      - Enable snmp-server enable traps
+    why: |
+      The community's ACL permits a different address, so R1 silently ignores the NMS's requests. RW, trap hosts and traps do not affect whether polls from 10.1.1.60 are allowed.
+
+  # ── management-approaches ────────────────────────────────
+  - c: management-approaches
+    d: 1
+    f: concept-check
+    q: |
+      Which plane of a network device runs routing protocols such as OSPF?
+    a: Control plane
+    x: [Data plane, Management plane, Forwarding plane]
+    why: |
+      The control plane builds the forwarding tables through protocols such as OSPF, STP and ARP. The data (forwarding) plane moves packets, and the management plane handles SSH, SNMP and similar access.
+  - c: management-approaches
+    d: 1
+    f: concept-check
+    q: |
+      In a controller-based architecture, what does the northbound interface connect?
+    a: "The controller to applications and scripts, usually through a REST API"
+    x:
+      - "The controller to the network devices, through NETCONF or OpenFlow"
+      - "The underlay to the overlay network"
+      - "Two controllers for redundancy"
+    why: |
+      Northbound faces the applications that tell the controller what to do; southbound faces the devices the controller programs.
+  - c: management-approaches
+    d: 1
+    f: concept-check
+    q: |
+      Which statement describes cloud-managed networking such as Cisco Meraki?
+    a: Devices are configured and monitored from a vendor-hosted dashboard
+    x:
+      - User traffic is forwarded through the vendor's cloud
+      - Each device must be configured locally through its CLI
+      - An on-premises controller runs the control plane for all devices
+    why: |
+      Cloud-managed devices call home to a cloud dashboard for configuration and monitoring, while user traffic stays local. An on-premises controller describes controller-based management.
+  - c: management-approaches
+    d: 1
+    f: concept-check
+    q: |
+      Which term describes the physical network and its routing that carries the virtual tunnels in an SDN fabric?
+    a: Underlay
+    x: [Overlay, Northbound interface, Management plane]
+    why: |
+      The underlay is the physical transport (switches, links, an IGP); the overlay is the set of virtual tunnels, such as VXLAN, running on top of it.
+  - c: management-approaches
+    d: 2
+    f: output-reading
+    q: |
+      A script prints this from Cisco Catalyst Center:
+
+      ```text
+      $ curl -s -H "X-Auth-Token: $TOKEN" https://catc.corp.local/dna/intent/api/v1/network-device \
+          | jq '.response[0] | {hostname, managementIpAddress, reachabilityStatus}'
+      {
+        "hostname": "ASW-12",
+        "managementIpAddress": "10.0.99.12",
+        "reachabilityStatus": "Reachable"
+      }
+      ```
+
+      Which interface did the script use to get this data?
+    a: The controller's northbound REST API
+    x: [A southbound NETCONF session to ASW-12, An SNMP poll of the MIB on ASW-12, An SSH session to the CLI of ASW-12]
+    why: |
+      The script sent an HTTPS request to a REST endpoint on the controller (`/dna/intent/api/...`) and got JSON back. That is the northbound interface that applications and scripts use. The controller reaches ASW-12 itself over southbound protocols such as SSH, NETCONF or SNMP, but the script never contacted the switch: its management IP appears only as data in the reply.
+  - c: management-approaches
+    d: 2
+    f: concept-check
+    q: |
+      Which characteristic defines infrastructure as code?
+    a: "Desired state is kept as versioned files and applied repeatably by tools"
+    x:
+      - "Every change is typed live on each device and then saved locally to NVRAM"
+      - "Devices pull their configuration from an SNMP manager"
+      - "A controller replaces the control plane of every device"
+    why: |
+      IaC stores configuration intent in version control, reviews changes and applies them automatically, so they are repeatable and reversible. Manual CLI changes are the opposite, and IaC does not require replacing control planes.
+  - c: management-approaches
+    d: 2
+    f: concept-check
+    q: |
+      Which protocol is a typical southbound interface between an SDN controller and network devices?
+    a: NETCONF
+    x: [A REST API for applications, HTTP to the administrator's browser, SMTP for alerts]
+    why: |
+      Controllers program devices southbound with NETCONF, RESTCONF, OpenFlow or SSH/CLI. A REST API for applications is the northbound side.
+  - c: management-approaches
+    d: 2
+    f: concept-check
+    q: |
+      What does idempotent mean for an infrastructure as code or automation tool?
+    a: "Applying the same definition again makes no further changes"
+    x:
+      - "The tool can run without network connectivity"
+      - "Each run deletes the existing configuration and recreates it"
+      - "The tool requires an agent on every device"
+    why: |
+      An idempotent operation reaches the same end state no matter how many times it is applied, so repeat runs report no changes once the device matches. That makes automation safe to re-run.
+  - c: management-approaches
+    d: 2
+    f: concept-check
+    q: |
+      A campus wants group-based segmentation, automated provisioning and network-wide assurance analytics across hundreds of switches. Which approach and product fit?
+    a: "Controller-based management with Cisco Catalyst Center and SD-Access"
+    x:
+      - "Device-based management with individual SSH sessions to each of the switches"
+      - "Cloud-managed SD-WAN for the branch routers only"
+      - "SNMPv2c polling from a central monitoring server"
+    why: |
+      Catalyst Center is the campus controller providing SD-Access segmentation, automation and assurance. SNMP polling is monitoring only, and device-by-device SSH does not scale.
+  - c: management-approaches
+    d: 3
+    f: concept-check
+    q: |
+      An engineer says: "We use automation because I have a Python script on my laptop that pushes ACLs." The manager wants changes reviewed, versioned and reproducible across lab and production. What is missing to call this infrastructure as code?
+    a: "A source of truth in version control with reviewed, repeatable application"
+    x:
+      - "A faster laptop to run the same script on"
+      - "SNMPv3 enabled on every device in the network"
+      - "Replacing Python with careful manual CLI changes made on each device in turn"
+    why: |
+      A script automates the work, but IaC also requires the desired state to live in version control as the source of truth, with changes reviewed (pull requests) and applied the same way every time, often through a pipeline.
+  - c: management-approaches
+    d: 3
+    f: concept-check
+    q: |
+      In Cisco SD-Access, which combination describes the fabric?
+    a: A routed underlay plus a VXLAN overlay, with LISP as the control plane
+    x:
+      - A spanning-tree underlay plus a GRE overlay, with OSPF as the control plane
+      - A cloud dashboard plus an on-premises SNMP manager
+      - An MPLS underlay with no overlay and BGP as the control plane
+    why: |
+      SD-Access builds a routed underlay, carries user traffic in a VXLAN overlay and uses LISP to map endpoints to locations, all managed by Catalyst Center. Spanning tree and GRE are not its fabric technologies.
+  - c: management-approaches
+    d: 3
+    f: troubleshooting
+    q: |
+      After moving to a controller, newly added switches show as "unreachable" in the controller's inventory although they forward user traffic normally. The controller manages devices over SSH. What should be checked first?
+    a: "SSH access and the credentials the controller uses on those switches"
+    x:
+      - "The switches' spanning-tree priorities and root bridge"
+      - "The northbound REST API of the controller"
+      - "The data plane forwarding tables and MAC address tables on the switches"
+    why: |
+      Forwarding works, so the problem is southbound management access: SSH enabled, VTY transport, reachability of the management address and matching credentials. The northbound API faces applications, not devices.
+
+  # ── ansible ──────────────────────────────────────────────
+  - c: ansible
+    d: 1
+    f: concept-check
+    q: |
+      How does Ansible usually connect to Cisco IOS devices?
+    a: Agentless, over SSH from a control node
+    x:
+      - Through an agent installed on each router
+      - Through SNMP Set requests from the manager
+      - Through a pull from each device on a schedule
+    why: |
+      Ansible needs no agent on network devices: the control node pushes tasks over SSH, using network_cli. Agents and pull models describe tools such as Puppet and Chef.
+  - c: ansible
+    d: 1
+    f: concept-check
+    q: |
+      In which format are Ansible playbooks written?
+    a: YAML
+    x: [JSON only, XML, Python source code]
+    why: |
+      Playbooks are YAML, which is indentation-sensitive. Modules are often written in Python, but playbooks themselves are YAML.
+  - c: ansible
+    d: 1
+    f: concept-check
+    q: |
+      Which Ansible module runs show commands on an IOS device and returns their output?
+    a: cisco.ios.ios_command
+    x: [cisco.ios.ios_config, ansible.builtin.copy, cisco.ios.ios_vlans]
+    why: |
+      `ios_command` executes EXEC-mode commands and returns output without changing the configuration. `ios_config` pushes configuration, and `ios_vlans` is a resource module for VLAN state.
+  - c: ansible
+    d: 1
+    f: concept-check
+    q: |
+      What does an Ansible inventory file contain?
+    a: "The devices and groups to manage, with connection variables"
+    x:
+      - "The list of tasks to run on each device"
+      - "The output and results of the last playbook run on each device"
+      - "The modules installed on the control node"
+    why: |
+      The inventory names hosts and groups and holds variables such as ansible_host and ansible_network_os. Tasks live in playbooks.
+  - c: ansible
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      PLAY RECAP *****************************************************
+      r1  : ok=2  changed=1  unreachable=0  failed=0  skipped=0
+      r2  : ok=2  changed=0  unreachable=0  failed=0  skipped=0
+      ```
+      What happened on r2?
+    a: "The tasks ran, and r2 already matched, so nothing changed"
+    x:
+      - "The tasks failed silently on r2"
+      - "Ansible could not connect to r2"
+      - "The tasks were skipped because of a when condition"
+    why: |
+      `ok` with `changed=0` means the modules ran and found the device already in the desired state, which shows idempotency. Connection failures show as unreachable, and errors as failed.
+  - c: ansible
+    d: 2
+    f: command-choice
+    q: |
+      Which task correctly sets `transport input ssh` under `line vty 0 15` on IOS devices?
+    a: ios_config with parents set to line vty 0 15 and lines set to transport input ssh
+    x:
+      - ios_command with commands set to transport input ssh
+      - ios_config with lines set to line vty 0 15 transport input ssh on one line
+      - ios_facts with gather_subset set to vty
+    why: |
+      `ios_config` pushes configuration, and `parents` enters the sub-mode before applying `lines`. `ios_command` runs EXEC commands, and `ios_facts` only gathers information.
+  - c: ansible
+    d: 2
+    f: command-choice
+    q: |
+      You want to see what a playbook would change on the devices without making any changes. Which command does that?
+    a: ansible-playbook -i inventory.yml site.yml --check --diff
+    x:
+      - ansible-playbook -i inventory.yml site.yml --limit all
+      - ansible-playbook -i inventory.yml site.yml --verbose
+      - ansible-galaxy check site.yml
+    why: |
+      `--check` performs a dry run and `--diff` shows the differences. `--limit` selects hosts and `--verbose` adds detail, but both still apply changes.
+  - c: ansible
+    d: 2
+    f: troubleshooting
+    q: |
+      A playbook fails before connecting to any device, with "mapping values are not allowed here" and a pointer to line 9. What is the most likely cause?
+    a: "A YAML indentation or syntax error in the playbook"
+    x:
+      - "Wrong SSH credentials in the inventory file"
+      - "A device that is unreachable on TCP port 22"
+      - "A missing enable secret on the routers"
+    why: |
+      This is a YAML parser error, caused by misaligned indentation, a tab, or an unquoted colon, so nothing runs. Credential or reachability problems appear per host as failed or unreachable.
+  - c: ansible
+    d: 2
+    f: concept-check
+    q: |
+      How does Ansible differ from Puppet and Chef in its typical operation?
+    a: "Ansible pushes changes without agents; Puppet and Chef use agents that pull"
+    x:
+      - "Ansible uses agents that pull; Puppet and Chef push without agents"
+      - "All three require agents on network devices"
+      - "Ansible works only with SDN controllers; Puppet and Chef work only with the CLI"
+    why: |
+      Ansible is agentless and push-based over SSH, which suits network devices. Puppet and Chef classically install agents that pull their configuration from a server.
+  - c: ansible
+    d: 3
+    f: troubleshooting
+    q: |
+      A task uses `cisco.ios.ios_command` with `commands: ["logging host 10.1.1.50"]`. It fails with "% Invalid input detected". What is the fix?
+    a: "Use cisco.ios.ios_config with lines set to logging host 10.1.1.50"
+    x:
+      - "Add become: true so the command runs in privileged EXEC mode instead"
+      - "Put the command in single quotes instead of double quotes"
+      - "Add the command to the inventory file instead"
+    why: |
+      `ios_command` runs commands in EXEC mode, where configuration commands are invalid; `ios_config` enters configuration mode. Privileged EXEC is still not configuration mode, and quoting is not the issue.
+  - c: ansible
+    d: 3
+    f: output-reading
+    q: |
+      ```text
+      TASK [Create VLAN 30] *******************************
+      changed: [asw1]
+      ok: [asw2]
+      fatal: [asw3]: UNREACHABLE! => {"msg": "ssh connect failed: timed out"}
+      PLAY RECAP ******************************************
+      asw1 : ok=1 changed=1 unreachable=0 failed=0
+      asw2 : ok=1 changed=0 unreachable=0 failed=0
+      asw3 : ok=0 changed=0 unreachable=1 failed=0
+      ```
+      What is the state of VLAN 30 on the three switches?
+    a: "Created on asw1, already present on asw2, not created on asw3"
+    x:
+      - "Created on all three, but asw3 reported its result late to the control node"
+      - "Created on asw1 only; asw2 failed silently"
+      - "Not created anywhere, because one host failed"
+    why: |
+      changed means asw1 was modified, ok means asw2 already matched, and unreachable means no task ran on asw3. Fix asw3's reachability and re-run with `--limit asw3`.
+  - c: ansible
+    d: 3
+    f: concept-check
+    q: |
+      An engineer runs the same `ios_config` playbook twice in a row against a router, and nobody else changes it. What should the second run report?
+    a: ok with changed=0, because the configuration already matches
+    x:
+      - changed=1 again, because ios_config always re-applies lines
+      - failed, because the lines already exist
+      - skipped, because Ansible remembers the previous run
+    why: |
+      `ios_config` compares the requested lines with the running config and sends only what is missing, so a second run makes no changes. Ansible does not keep memory between runs; the comparison happens each time.
+
+  # ── agentic-ai-prompts ───────────────────────────────────
+  - c: agentic-ai-prompts
+    d: 1
+    f: concept-check
+    q: |
+      What distinguishes agentic AI from a simple generative AI chatbot?
+    a: "It pursues a goal over several steps, using tools and acting on the results"
+    x:
+      - "It only predicts future values from historical data"
+      - "It answers one prompt with text and takes no further action on the network"
+      - "It runs only on the network device's own control plane"
+    why: |
+      An agent plans, calls tools such as APIs or CLI automation, observes the results and iterates toward a goal. A plain chatbot answers once, and forecasting describes predictive AI.
+  - c: agentic-ai-prompts
+    d: 1
+    f: concept-check
+    q: |
+      Which task is an example of predictive AI in network operations?
+    a: "Forecasting when a WAN link will reach saturation from traffic trends"
+    x:
+      - "Writing a draft ACL from a natural-language request typed by an engineer"
+      - "Summarising a long log file into a short paragraph"
+      - "Generating documentation for a new branch design"
+    why: |
+      Predictive AI learns from historical data to forecast or detect anomalies. Drafting, summarising and documenting create new content, which is generative AI.
+  - c: agentic-ai-prompts
+    d: 1
+    f: concept-check
+    q: |
+      Which item should be removed from a router configuration before pasting it into a public AI chatbot?
+    a: "The enable secret, local user secrets and SNMP community strings"
+    x:
+      - "The interface descriptions on every interface"
+      - "The OSPF network statements, area numbers and router IDs"
+      - "The hostname of a lab router"
+    why: |
+      Secrets and credentials, including hashes, community strings and keys, are restricted data and must never go to unapproved tools. Descriptions and routing statements are usually low-risk, though public IPs and customer names may also need masking.
+  - c: agentic-ai-prompts
+    d: 1
+    f: concept-check
+    q: |
+      In a prompt, what does setting a persona do?
+    a: It tells the AI which role and expertise to answer from
+    x:
+      - It identifies the user to the AI provider for billing
+      - It encrypts the prompt before sending it
+      - It limits the answer to a fixed number of words
+    why: |
+      A persona, such as "You are a senior Cisco network engineer", frames the expertise and tone of the response. Length limits belong to constraints or output format.
+  - c: agentic-ai-prompts
+    d: 2
+    f: concept-check
+    q: |
+      Which prompt is best for diagnosing a missing OSPF adjacency with an approved AI assistant?
+    a: "A role, the task, both routers' sanitised OSPF interface outputs, and a table format"
+    x:
+      - "A one-line request to fix OSPF, with no outputs attached"
+      - "The whole running config, with its secrets, and a request to find all problems"
+      - "A request to act as an attacker and break into the routers"
+    why: |
+      A good prompt combines persona, clear instructions, minimal sanitised data and a defined output format. No data invites guesses, the full config leaks secrets, and an attacker persona is inappropriate.
+  - c: agentic-ai-prompts
+    d: 2
+    f: troubleshooting
+    q: |
+      An AI assistant recommends: "Your OSPF DROTHER routers are stuck in 2-WAY on the broadcast segment; set ip ospf priority 0 on all of them." What should the engineer conclude?
+    a: "Reject it: 2-WAY between DROTHERs is normal, and priority 0 everywhere leaves no DR"
+    x:
+      - "Apply it: priority 0 on every router makes the adjacencies form faster"
+      - "Apply it to half the routers only, so that a DR still exists"
+      - "Accept it, because AI recommendations are generated from documentation"
+    why: |
+      DROTHERs stay in 2-WAY with each other by design, so there is no fault to fix, and with every router ineligible no DR is elected and the segment stops exchanging routes. AI output must be checked against how the protocol actually works.
+  - c: agentic-ai-prompts
+    d: 2
+    f: concept-check
+    q: |
+      An AI agent can run CLI commands on production routers through Ansible. Which safeguard matters most before it may apply configuration changes?
+    a: Human approval of the change, with least-privilege credentials and logging
+    x:
+      - Giving the agent full administrator rights so it never fails
+      - Letting the agent change devices at any time to fix issues faster
+      - Disabling logging so the agent's commands do not fill the syslog server
+    why: |
+      Agents can be wrong or misled, so production changes need a human in the loop, minimal permissions and a complete audit trail. Full rights and no logging maximise the damage a mistake can do.
+  - c: agentic-ai-prompts
+    d: 2
+    f: concept-check
+    q: |
+      Which prompt component tells the AI to answer as a table with columns "check", "R1 value", "R2 value" and "match"?
+    a: Output format
+    x: [Persona, Data classification, Context]
+    why: |
+      The output format specifies the shape of the answer, such as a table, JSON or a config snippet only. Persona sets the role, context supplies the data, and classification governs what may be shared.
+  - c: agentic-ai-prompts
+    d: 2
+    f: troubleshooting
+    q: |
+      An engineer asks an AI tool "how do I fix my VPN?" and receives generic steps, including `clear crypto session` and changing the pre-shared key. What would most improve the answer?
+    a: "Adding a role, sanitised crypto show output, constraints and an output format"
+    x:
+      - "Asking the same question again until the answer changes"
+      - "Pasting the full running config, including the pre-shared keys, for context"
+      - "Applying all suggested commands and seeing which one works"
+    why: |
+      Without evidence, the model can only guess, and some of its guesses are disruptive. Providing relevant, sanitised data, constraints and a format lets it reason about this specific failure. Pasting keys violates data classification.
+  - c: agentic-ai-prompts
+    d: 3
+    f: output-reading
+    q: |
+      An AI assistant analyses a VPN and states: "Phase 1 failed because the transform sets differ." The engineer's `show crypto isakmp sa` shows QM_IDLE ACTIVE. How should the engineer treat the answer?
+    a: "As inconsistent: QM_IDLE means phase 1 is up, and transform sets belong to phase 2"
+    x:
+      - "As correct: QM_IDLE means phase 1 is still negotiating with the remote peer"
+      - "As correct: transform sets are negotiated in phase 1"
+      - "As irrelevant: show commands cannot confirm AI findings"
+    why: |
+      QM_IDLE shows an established IKE SA (phase 1 up), and transform sets are phase 2 parameters, so the stated cause contradicts the evidence. A transform-set mismatch is a phase 2 problem; investigate `show crypto ipsec sa` instead.
+  - c: agentic-ai-prompts
+    d: 3
+    f: concept-check
+    q: |
+      A company classifies network configurations as confidential. Policy allows confidential data only in the enterprise AI tool covered by its contract. An engineer wants help with an ACL on a customer-facing router. What is the correct action?
+    a: "Use the enterprise tool, sending only the relevant ACL with addresses masked as required"
+    x:
+      - "Use any free public chatbot, as long as the session is deleted afterwards"
+      - "Paste the full configuration into the enterprise tool, since that tool is approved"
+      - "Avoid AI entirely, because no AI tool may ever see network data"
+    why: |
+      Data classification decides which tools may receive the data, and minimisation still applies within an approved tool: send only what is needed, masked as required. Deleting a public chat does not undo disclosure, and the policy allows the approved tool.
+  - c: agentic-ai-prompts
+    d: 3
+    f: concept-check
+    q: |
+      An agent is given the goal "find why branch 12 users are slow". Which sequence best describes how an agentic AI system works on it?
+    a: "Plan, call tools such as the controller API and show commands, observe, refine, then report"
+    x:
+      - "Generate one paragraph of likely causes from training data and then stop"
+      - "Reload the branch router first, then check whether the branch users are still slow"
+      - "Forecast next month's bandwidth for branch 12 from history and then stop"
+    why: |
+      Agentic AI iterates through plan, act with tools, observe and adjust toward the goal, with changes subject to human approval. A single generated paragraph is plain generative AI, forecasting is predictive AI, and an unapproved reload is unsafe.

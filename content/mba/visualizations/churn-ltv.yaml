@@ -1,0 +1,30 @@
+type: calculator
+title: "ลองปรับ: churn กับความคุ้มของลูกค้าหนึ่งราย"
+description: >-
+  LTV ของบริการบัญชีร้านค้าตาม churn ต่อเดือน ปรับ churn ค่าบริการ และ CAC แล้วดู LTV/CAC กับเวลาคืนทุน ต้นทุนผันแปร 320 บาทต่อเดือน
+config:
+  inputs:
+    - {id: churn, kind: range, label: churn ต่อเดือน, min: 1, max: 12, step: 0.5, default: 4, unit: "%"}
+    - {id: price, kind: range, label: ค่าบริการต่อเดือน, min: 400, max: 1500, step: 50, default: 800, unit: " บาท"}
+    - {id: cac, kind: range, label: CAC, min: 1000, max: 10000, step: 500, default: 4000, unit: " บาท"}
+  values:
+    - {id: cm, label: contribution ต่อเดือน, formula: price - 320, unit: " บาท"}
+    - {id: life, label: อายุลูกค้า, formula: 100 / churn, digits: 1, unit: " เดือน"}
+    - {id: ltv, label: LTV, formula: cm * life, unit: " บาท"}
+    - {id: ratio, label: LTV/CAC, formula: ltv / cac, digits: 1, unit: " เท่า"}
+    - {id: back, label: CAC payback, formula: cac / cm, digits: 1, unit: " เดือน"}
+  chart:
+    kind: line
+    x: {label: churn ต่อเดือน, unit: "%", digits: 1, min: 1, max: 12}
+    y: {label: LTV, unit: " บาท", min: 0, max: 60000}
+    series: [{label: LTV, formula: cm * 100 / x}]
+    marks: [{x: churn, y: ltv, label: ตอนนี้}]
+    references: [{at: 3 * cac, label: 3 เท่าของ CAC}]
+  messages:
+    - {when: back > life, tone: error, text: "ลูกค้าเลิกใช้ใน {{life}} ก่อนที่จะคืนทุนใน {{back}} ยิ่งหาลูกค้ายิ่งเผาเงิน"}
+    - {when: ratio < 3, tone: info, text: "LTV/CAC {{ratio}} ต่ำกว่า 3 คุ้มบนกระดาษ แต่เหลือน้อยสำหรับค่าใช้จ่ายคงที่"}
+    - {when: back > 12, tone: info, text: "LTV/CAC {{ratio}} ดูดี แต่คืนทุนช้าถึง {{back}} ต้องมีเงินสดรองรับระหว่างโต"}
+    - {tone: ok, text: "LTV/CAC {{ratio}} และคืนทุนใน {{back}} พร้อมขยาย ตราบใดที่ churn ของลูกค้าใหม่ไม่แย่ลง"}
+cases:
+  - {values: {cm: 480, life: 25, ltv: 12000, ratio: 3, back: 8.3}, tone: ok}
+  - {with: {churn: 12, cac: 8000}, values: {ltv: 4000, back: 16.7}, tone: error}

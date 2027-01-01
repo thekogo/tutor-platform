@@ -1,0 +1,28 @@
+type: calculator
+title: "ลองปรับ: ราคาหุ้นกู้สวนทางกับ YTM"
+description: >-
+  ราคาหุ้นกู้ face value 1,000 บาทตาม YTM ปรับ YTM อัตราดอกเบี้ยหน้าตั๋ว และอายุ แล้วดูว่าขายสูงหรือต่ำกว่าพาร์ และหุ้นกู้ยาวไวต่อดอกเบี้ยแค่ไหน
+config:
+  inputs:
+    - {id: ytm, kind: range, label: YTM, min: 1, max: 14, step: 0.5, default: 8, unit: "%"}
+    - {id: c, kind: range, label: coupon, min: 0, max: 12, step: 1, default: 6, unit: "%"}
+    - {id: n, kind: range, label: อายุ, min: 1, max: 30, step: 1, default: 5, unit: " ปี"}
+  values:
+    - {id: price, label: ราคา, formula: "sum(t, 1, n, 10 * c / (1 + ytm / 100)^t) + 1000 / (1 + ytm / 100)^n", digits: 2, unit: " บาท"}
+    - {id: up, formula: "sum(t, 1, n, 10 * c / (1 + (ytm + 1) / 100)^t) + 1000 / (1 + (ytm + 1) / 100)^n"}
+    - {id: move, label: ราคาเปลี่ยนเมื่อ YTM ขึ้น 1 จุด, formula: (up / price - 1) * 100, digits: 1, unit: "%"}
+  chart:
+    kind: line
+    x: {label: YTM, unit: "%", digits: 1, min: 1, max: 14}
+    y: {label: ราคา, unit: " บาท", min: 0, max: 2000}
+    series: [{label: ราคา, formula: "sum(t, 1, n, 10 * c / (1 + x / 100)^t) + 1000 / (1 + x / 100)^n"}]
+    marks: [{x: ytm, y: price, label: ตอนนี้}]
+    references: [{at: 1000, label: พาร์}]
+  messages:
+    - {when: ytm > c, tone: info, text: "ตลาดต้องการ {{ytm}} แต่หุ้นกู้จ่ายแค่ {{c}} จึงต้องขายต่ำกว่าพาร์ที่ {{price}} ถ้า YTM ขึ้นอีก 1 จุด ราคาเปลี่ยน {{move}}"}
+    - {when: ytm < c, tone: info, text: "หุ้นกู้จ่ายดีกว่าที่ตลาดต้องการ ราคาจึงสูงกว่าพาร์ที่ {{price}} ลองเพิ่มอายุดู ส่วนต่างจากพาร์จะกว้างขึ้น"}
+    - {tone: ok, text: "YTM เท่ากับ coupon ราคาเท่าพาร์พอดีไม่ว่าอายุเท่าไร"}
+cases:
+  - {values: {price: 920.15}, tone: info}
+  - {with: {ytm: 6}, values: {price: 1000}, tone: ok}
+  - {with: {ytm: 5}, values: {price: 1043.29}, tone: info}

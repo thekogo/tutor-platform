@@ -1,0 +1,443 @@
+# Cyber Security Incident Response — knowledge graph (draft v0.1)
+#
+# Seed content for the Content Admin agent to import.
+# - topics: chapter-level groupings (16), in suggested study order
+# - concepts: graph nodes; `prerequisites` lists Concepts that must come first
+# - question_formats: presentation styles, NOT graph nodes
+# - `# technique:` above each Concept = what the Lesson and Questions for that
+#   Concept must teach and exercise (for content authors).
+#
+# Goal: there is no single certifying exam. The Course prepares a Learner to
+# work as an incident responder / DFIR analyst: run an incident through its
+# lifecycle, reason about evidence with explicit, testable hypotheses, and
+# know the frameworks and artifacts the major IR certifications expect.
+#
+# Sources (structure only, researched 2026-12-19; no course text copied):
+# - NIST SP 800-61 Rev. 3 (April 2025), "Incident Response Recommendations
+#   and Considerations for Cybersecurity Risk Management: A CSF 2.0 Community
+#   Profile"; supersedes Rev. 2 (2012) and its four-phase lifecycle.
+#   https://csrc.nist.gov/pubs/sp/800/61/r3/final
+# - SANS SEC504 / GIAC GCIH (incident handling, attacker techniques;
+#   106 questions, 4 h, 69% pass for versions from 2025-05-10).
+#   https://www.giac.org/certification/certified-incident-handler-gcih
+# - SANS FOR508 / GIAC GCFA (advanced IR and threat hunting: credential abuse,
+#   lateral movement, WMI/PowerShell, memory forensics, timeline analysis,
+#   NTFS artifacts, anti-forensics, enterprise response).
+#   https://www.sans.org/cyber-security-courses/advanced-incident-response-threat-hunting-training
+#   https://www.giac.org/certification/certified-forensic-analyst-gcfa
+# - EC-Council ECIH v3 (212-89; IH&R process, malware, email, web app,
+#   network, cloud and insider-threat incidents).
+#   https://www.eccouncil.org/train-certify/certified-incident-handler-ecih/
+# - Security Blue Team BTL1 domains (phishing analysis, threat intelligence,
+#   digital forensics, SIEM, incident response).
+#   https://securityblue.team/why-btl1
+# - CISA Federal Government Cybersecurity Incident and Vulnerability Response
+#   Playbooks (2021, rev. 2024).
+#   https://www.cisa.gov/sites/default/files/2024-08/Federal_Government_Cybersecurity_Incident_and_Vulnerability_Response_Playbooks_508C.pdf
+# - Splunk SURGe PEAK threat hunting framework (Prepare/Execute/Act;
+#   hypothesis-driven, baseline and model-assisted hunts; ABLE hypotheses).
+#   https://www.splunk.com/en_us/blog/security/peak-threat-hunting-framework.html
+#   https://www.splunk.com/en_us/blog/security/peak-hypothesis-driven-threat-hunting.html
+# - Analysis of Competing Hypotheses and cognitive bias in IR: Lemay,
+#   Journal of Information Warfare; Heuer, "Psychology of Intelligence
+#   Analysis" (CIA, 1999).  https://www.jinfowar.com/node/1621
+# - MITRE ATT&CK and D3FEND; Lockheed Martin Cyber Kill Chain; Diamond Model
+#   (Caltagirone, Pendergast, Betz 2013); Pyramid of Pain (Bianco 2013);
+#   RFC 3227 (evidence collection and order of volatility); ISO/IEC 27035
+#   and 27037; Roberts & Brown "Intelligence-Driven Incident Response" (F3EAD).
+# - Thai law: Cybersecurity Act B.E. 2562 (2019) and PDPA B.E. 2562 with the
+#   PDPC Notification on personal data breaches (15 Dec 2022): notify the
+#   PDPC without undue delay, where feasible within 72 h, unless no risk.
+#   https://www.tilleke.com/insights/thailand-pdpc-notification-on-data-breaches/
+#
+# Sourced vs. inferred:
+# - Sourced: the lifecycle models (NIST r2/r3, SANS PICERL, ISO 27035), the
+#   framework and hunting models named above, the certification topic areas
+#   that shaped Topics 6-13, the PDPA 72-hour rule.
+# - Inferred: the Topic split, every Concept merge, every prerequisite edge,
+#   every `# technique:` note, and exam_weight. The Cybersecurity Act's
+#   threat levels (non-severe / severe / critical, s.60) and CII reporting
+#   duties must be checked against the Royal Gazette text before authoring.
+#
+# exam_weight: no exam, so it is set from how central the Topic is to day-to-day
+# IR work and how often the certifications above test it (inferred): the
+# lifecycle, reasoning/hypotheses, Windows artifacts, lateral movement and
+# containment 1.25-1.5; supporting Topics 0.75-1.0; case studies 0.5.
+
+course:
+  id: incident-response
+  name: Cyber Security Incident Response
+  goal: Handle a cyber security incident end to end — detect, scope, investigate with testable hypotheses, contain, eradicate, recover and report — using the frameworks and artifacts real responders rely on
+
+question_formats:
+  - id: concept-check
+    name: Concept check — what a framework, artifact or technique is, shows or guarantees
+  - id: scenario-decision
+    name: Scenario decision — the best next action for the responder in a described situation
+  - id: artifact-analysis
+    name: Artifact analysis — interpret a log line, event, command, packet or file artifact
+  - id: hypothesis-reasoning
+    name: Hypothesis reasoning — the best hypothesis, or the evidence that would confirm or refute one
+  - id: prioritization
+    name: Prioritization — severity, order of collection or order of response actions
+
+topics:
+  - { id: ir-foundations,            name: IR foundations and lifecycle models,           exam_weight: 1.5 }
+  - { id: ir-preparation,            name: Preparation and the IR program,                exam_weight: 1.0 }
+  - { id: adversary-models,          name: Adversary models and frameworks,               exam_weight: 1.25 }
+  - { id: investigative-reasoning,   name: Investigative reasoning and hypotheses,        exam_weight: 1.5 }
+  - { id: threat-hunting,            name: Threat hunting,                                exam_weight: 1.0 }
+  - { id: detection-triage,          name: Detection and alert triage,                    exam_weight: 1.25 }
+  - { id: evidence-handling,         name: Evidence acquisition and handling,             exam_weight: 1.25 }
+  - { id: windows-forensics,         name: Windows host artifacts,                        exam_weight: 1.5 }
+  - { id: credentials-lateral,       name: Credential abuse and lateral movement,         exam_weight: 1.5 }
+  - { id: memory-forensics,          name: Memory forensics,                              exam_weight: 1.0 }
+  - { id: network-forensics,         name: Network forensics,                             exam_weight: 1.0 }
+  - { id: timeline-malware,          name: Timelines and malware triage,                  exam_weight: 1.0 }
+  - { id: linux-cloud-ir,            name: "Linux, cloud and identity incidents",         exam_weight: 1.0 }
+  - { id: containment-recovery,      name: "Scoping, containment, eradication and recovery", exam_weight: 1.5 }
+  - { id: communication-reporting,   name: "Communication, legal and reporting",          exam_weight: 1.0 }
+  - { id: case-studies,              name: Incident case studies,                         exam_weight: 0.5 }
+
+concepts:
+  # ---------------------------------------------------------------- ir-foundations
+  # technique: tell event / alert / incident / breach apart; TP, FP, benign TP, FN; IOC vs. IOA; why the label decides the process that runs
+  - id: ir-terminology
+    topic: ir-foundations
+    name: "Events, alerts, incidents and breaches"
+    prerequisites: []
+  # technique: the NIST r2 four phases and why r3 replaced them with the CSF 2.0 Functions (Govern, Identify, Protect, Detect, Respond, Recover); where each IR activity sits
+  - id: nist-ir-lifecycle
+    topic: ir-foundations
+    name: "NIST SP 800-61: from the four-phase lifecycle to the CSF 2.0 profile"
+    prerequisites: [ir-terminology]
+  # technique: SANS PICERL and ISO/IEC 27035 mapped against NIST; the loop back from lessons learned to preparation; that phases overlap in practice
+  - id: picerl-iso27035
+    topic: ir-foundations
+    name: "SANS PICERL, ISO/IEC 27035 and how the models map"
+    prerequisites: [nist-ir-lifecycle]
+  # technique: functional, information and recoverability impact; severity vs. priority; a severity matrix; escalation thresholds
+  - id: severity-prioritization
+    topic: ir-foundations
+    name: Incident severity and prioritization
+    prerequisites: [ir-terminology]
+
+  # ---------------------------------------------------------------- ir-preparation
+  # technique: policy vs. plan vs. playbook vs. runbook; CISA playbook decision trees; what a good playbook contains (trigger, decision points, owners, evidence to collect)
+  - id: ir-plan-playbooks
+    topic: ir-preparation
+    name: "IR policy, plan, playbooks and runbooks"
+    prerequisites: [nist-ir-lifecycle]
+  # technique: CSIRT models (central, distributed, coordinating, outsourced/retainer), incident commander, scribe, comms, legal, RACI and escalation paths
+  - id: csirt-roles
+    topic: ir-preparation
+    name: CSIRT models and incident roles
+    prerequisites: [ir-plan-playbooks]
+  # technique: forensic readiness — which log sources, retention, NTP/time zones, asset and identity inventory, EDR coverage, out-of-band comms, jump kit
+  - id: forensic-readiness
+    topic: ir-preparation
+    name: "Forensic readiness: logging, visibility and the jump kit"
+    prerequisites: [ir-plan-playbooks]
+  # technique: tabletop and functional exercises, injects, measuring with MTTD / MTTR / dwell time, turning gaps into actions
+  - id: tabletop-exercises
+    topic: ir-preparation
+    name: Tabletop exercises and IR metrics
+    prerequisites: [csirt-roles]
+
+  # ---------------------------------------------------------------- adversary-models
+  # technique: Lockheed Martin kill chain and the Unified Kill Chain; where to break the chain; limits of a linear model
+  - id: kill-chains
+    topic: adversary-models
+    name: "Kill chains: Lockheed Martin and the Unified Kill Chain"
+    prerequisites: [ir-terminology]
+  # technique: tactics vs. techniques vs. procedures, sub-techniques, data sources, mapping observed activity to ATT&CK IDs, coverage gaps with Navigator, D3FEND countermeasures
+  - id: mitre-attack
+    topic: adversary-models
+    name: "MITRE ATT&CK and D3FEND"
+    prerequisites: [kill-chains]
+  # technique: adversary, capability, infrastructure, victim; pivoting from one vertex to the next; activity threads
+  - id: diamond-model
+    topic: adversary-models
+    name: Diamond Model of intrusion analysis
+    prerequisites: [kill-chains]
+  # technique: IOC types, the Pyramid of Pain (hashes to TTPs), IOC shelf life, sharing with STIX/TAXII and TLP 2.0
+  - id: iocs-pyramid-of-pain
+    topic: adversary-models
+    name: "Indicators, the Pyramid of Pain and intel sharing"
+    prerequisites: [mitre-attack]
+  # technique: strategic / operational / tactical intel, F3EAD, intelligence requirements, using intel to drive an investigation without anchoring on attribution
+  - id: threat-intel-for-ir
+    topic: adversary-models
+    name: "Threat intelligence for responders: levels and F3EAD"
+    prerequisites: [diamond-model, iocs-pyramid-of-pain]
+
+  # ---------------------------------------------------------------- investigative-reasoning
+  # technique: the scientific method applied to an incident — observation, investigative question, hypothesis, test, conclusion; separating facts, inferences and assumptions; key investigative questions (what, when, how, how far, who)
+  - id: scientific-method-ir
+    topic: investigative-reasoning
+    name: "The scientific method in an investigation: facts, inferences and assumptions"
+    prerequisites: [ir-terminology]
+  # technique: writing testable, falsifiable hypotheses (ABLE: actor, behavior, location, evidence); sources of hypotheses (alert, intel, ATT&CK, environment); stating what evidence would confirm AND refute
+  - id: hypothesis-formulation
+    topic: investigative-reasoning
+    name: Forming testable hypotheses
+    prerequisites: [scientific-method-ir, mitre-attack]
+  # technique: ACH matrix — list hypotheses, list evidence, score consistency, find diagnostic evidence, try to refute rather than confirm, sensitivity to key evidence
+  - id: competing-hypotheses
+    topic: investigative-reasoning
+    name: Analysis of Competing Hypotheses (ACH)
+    prerequisites: [hypothesis-formulation]
+  # technique: confirmation bias, anchoring, availability, belief perseverance, sunk cost, hindsight bias; countermeasures — key assumptions check, devil's advocate, red-team review, pre-registered tests
+  - id: cognitive-bias-ir
+    topic: investigative-reasoning
+    name: Cognitive biases and debiasing techniques
+    prerequisites: [competing-hypotheses]
+  # technique: pivoting from one artifact to related evidence, absence of evidence vs. evidence of absence, coverage gaps, when to stop and when the hypothesis has been tested enough
+  - id: evidence-pivoting
+    topic: investigative-reasoning
+    name: "Pivoting, evidence gaps and absence of evidence"
+    prerequisites: [hypothesis-formulation]
+  # technique: confidence levels (high / moderate / low), words of estimative probability, writing a finding that separates observation from judgement
+  - id: confidence-language
+    topic: investigative-reasoning
+    name: Confidence levels and estimative language
+    prerequisites: [competing-hypotheses]
+
+  # ---------------------------------------------------------------- threat-hunting
+  # technique: hunting vs. detection vs. IR; the Hunting Maturity Model; the Sqrrl hunting loop and TaHiTI
+  - id: hunting-models
+    topic: threat-hunting
+    name: "Hunting maturity, the hunting loop and TaHiTI"
+    prerequisites: [hypothesis-formulation]
+  # technique: PEAK — Prepare, Execute, Act; hypothesis-driven, baseline (EDA) and model-assisted hunts; choosing the hunt type for a question
+  - id: peak-framework
+    topic: threat-hunting
+    name: "PEAK: hypothesis-driven, baseline and model-assisted hunts"
+    prerequisites: [hunting-models]
+  # technique: stacking / frequency analysis, long tail, grouping, clustering, beacon detection by interval and jitter, rare parent-child pairs
+  - id: hunting-techniques
+    topic: threat-hunting
+    name: "Hunting techniques: stacking, long tail and beacon analysis"
+    prerequisites: [peak-framework]
+  # technique: turning a hunt into a durable detection, documenting null results, feeding gaps back to logging
+  - id: hunt-to-detection
+    topic: threat-hunting
+    name: Turning hunts into detections
+    prerequisites: [hunting-techniques, detection-rules]
+
+  # ---------------------------------------------------------------- detection-triage
+  # technique: triage questions for an alert, enrichment (asset, user, intel, history), TP / FP / benign TP decisions, escalation criteria, alert fatigue
+  - id: alert-triage
+    topic: detection-triage
+    name: SIEM and EDR alert triage
+    prerequisites: [severity-prioritization, scientific-method-ir]
+  # technique: reading and reasoning about Sigma, YARA and Suricata/Snort rules; precision vs. recall; what a rule misses
+  - id: detection-rules
+    topic: detection-triage
+    name: "Detection rules: Sigma, YARA and Suricata"
+    prerequisites: [mitre-attack, alert-triage]
+  # technique: email headers (Received chain, Return-Path), SPF / DKIM / DMARC results, URL and attachment analysis, BEC and consent phishing signs
+  - id: phishing-analysis
+    topic: detection-triage
+    name: Phishing and email analysis
+    prerequisites: [alert-triage]
+
+  # ---------------------------------------------------------------- evidence-handling
+  # technique: RFC 3227 order of volatility — registers/cache, memory, network state, processes, disk, remote logs, backups; what is lost by a reboot or isolation
+  - id: order-of-volatility
+    topic: evidence-handling
+    name: Order of volatility
+    prerequisites: [forensic-readiness]
+  # technique: chain of custody, hashing for integrity, write blocking, documentation, ISO/IEC 27037 principles, working on copies
+  - id: chain-of-custody
+    topic: evidence-handling
+    name: "Chain of custody and evidence integrity"
+    prerequisites: [order-of-volatility]
+  # technique: live response and targeted triage collection (KAPE, Velociraptor, EDR) vs. full imaging; minimizing footprint; collecting at scale
+  - id: live-response
+    topic: evidence-handling
+    name: Live response and triage collection
+    prerequisites: [order-of-volatility]
+  # technique: raw vs. E01 images, logical vs. physical, verification hashes, cloud disk snapshots, encrypted disks (BitLocker keys)
+  - id: disk-imaging
+    topic: evidence-handling
+    name: Disk imaging and cloud snapshots
+    prerequisites: [chain-of-custody]
+
+  # ---------------------------------------------------------------- windows-forensics
+  # technique: Security log IDs (4624 and logon types, 4625, 4634, 4648, 4672, 4688, 4697, 4698, 4720, 4732, 1102), System 7045, Sysmon 1/3/11/13/22; what each proves
+  - id: windows-event-logs
+    topic: windows-forensics
+    name: Windows event logs and Sysmon
+    prerequisites: [live-response]
+  # technique: Prefetch, Amcache, Shimcache, UserAssist, BAM, SRUM, LNK and jump lists; what each artifact proves (presence vs. execution vs. user interaction)
+  - id: execution-artifacts
+    topic: windows-forensics
+    name: Evidence of execution
+    prerequisites: [windows-event-logs]
+  # technique: Run keys, services, scheduled tasks, WMI event subscriptions, startup folder, IFEO, DLL search-order hijacking; Autoruns-style review
+  - id: windows-persistence
+    topic: windows-forensics
+    name: Windows persistence mechanisms
+    prerequisites: [execution-artifacts]
+  # technique: $MFT, MACB timestamps, $STANDARD_INFORMATION vs. $FILE_NAME (timestomping), $UsnJrnl, $LogFile, shellbags, Volume Shadow Copies
+  - id: ntfs-artifacts
+    topic: windows-forensics
+    name: "NTFS artifacts, timestamps and anti-forensics"
+    prerequisites: [disk-imaging, execution-artifacts]
+  # technique: PowerShell 4103 / 4104 script block logging, transcription, encoded commands, AMSI, living-off-the-land binaries
+  - id: powershell-lolbins
+    topic: windows-forensics
+    name: "PowerShell logging and living-off-the-land binaries"
+    prerequisites: [windows-event-logs]
+
+  # ---------------------------------------------------------------- credentials-lateral
+  # technique: LSASS dumping, pass-the-hash, pass-the-ticket, Kerberoasting, AS-REP roasting, DCSync, golden / silver tickets, password spraying; the log evidence each leaves
+  - id: credential-attacks
+    topic: credentials-lateral
+    name: Credential theft and Kerberos attacks
+    prerequisites: [windows-event-logs]
+  # technique: PsExec, WMI, WinRM, RDP, SMB admin shares, scheduled tasks and services; source-side vs. destination-side artifacts; reconstructing the path
+  - id: lateral-movement
+    topic: credentials-lateral
+    name: Lateral movement and its artifacts
+    prerequisites: [credential-attacks, windows-persistence]
+  # technique: signs of domain compromise, tiered admin model, krbtgt double reset, rebuilding trust, when to treat the whole AD as compromised
+  - id: ad-compromise-response
+    topic: credentials-lateral
+    name: Responding to Active Directory compromise
+    prerequisites: [lateral-movement]
+
+  # ---------------------------------------------------------------- memory-forensics
+  # technique: acquiring RAM (WinPmem, DumpIt, VM snapshots), hiberfil and pagefile, smear, why memory first
+  - id: memory-acquisition
+    topic: memory-forensics
+    name: Memory acquisition
+    prerequisites: [order-of-volatility]
+  # technique: Volatility 3 — pslist vs. psscan, pstree, cmdline, netscan, dlllist, handles; normal Windows process parent / child / path / user rules
+  - id: memory-analysis
+    topic: memory-forensics
+    name: "Process analysis with Volatility"
+    prerequisites: [memory-acquisition, execution-artifacts]
+  # technique: DLL injection, process hollowing, reflective loading, malfind / VAD protections, unlinked processes, rootkit signs
+  - id: code-injection
+    topic: memory-forensics
+    name: "Code injection, hollowing and rootkits"
+    prerequisites: [memory-analysis]
+
+  # ---------------------------------------------------------------- network-forensics
+  # technique: full PCAP vs. NetFlow vs. Zeek vs. proxy / DNS / firewall logs; what each can and cannot answer; TLS limits
+  - id: network-evidence
+    topic: network-forensics
+    name: Network evidence sources
+    prerequisites: [forensic-readiness]
+  # technique: Wireshark / tshark filters, Zeek conn / dns / http / ssl logs, JA3 / JA4 fingerprints, reconstructing sessions
+  - id: pcap-zeek-analysis
+    topic: network-forensics
+    name: "PCAP and Zeek analysis"
+    prerequisites: [network-evidence]
+  # technique: C2 beaconing, DNS tunneling, domain fronting, unusual ports, data exfiltration volume and timing; separating C2 from benign telemetry
+  - id: c2-exfil-detection
+    topic: network-forensics
+    name: "Detecting C2 and data exfiltration"
+    prerequisites: [pcap-zeek-analysis, hunting-techniques]
+
+  # ---------------------------------------------------------------- timeline-malware
+  # technique: super timelines (plaso / log2timeline, Timesketch), normalizing time zones, filtering, pivot points, building the attack narrative
+  - id: super-timeline
+    topic: timeline-malware
+    name: Super timeline analysis
+    prerequisites: [ntfs-artifacts, evidence-pivoting]
+  # technique: safe handling, hashes and reputation, strings, PE headers, packers, sandbox detonation, extracting IOCs and capabilities without full reversing
+  - id: malware-triage
+    topic: timeline-malware
+    name: Malware triage for responders
+    prerequisites: [iocs-pyramid-of-pain, execution-artifacts]
+
+  # ---------------------------------------------------------------- linux-cloud-ir
+  # technique: auth.log / journal, bash history, cron and systemd persistence, SSH keys, /proc, web shells, live triage on Linux
+  - id: linux-forensics
+    topic: linux-cloud-ir
+    name: Linux host investigation
+    prerequisites: [live-response]
+  # technique: AWS CloudTrail, GuardDuty, VPC Flow Logs, leaked access keys, IAM persistence, isolating an instance and snapshotting it; shared responsibility
+  - id: aws-cloud-ir
+    topic: linux-cloud-ir
+    name: Cloud incident response in AWS
+    prerequisites: [disk-imaging, network-evidence]
+  # technique: Entra ID sign-in and audit logs, M365 Unified Audit Log, malicious inbox rules, OAuth consent abuse, token theft / AiTM, revoking sessions
+  - id: m365-entra-ir
+    topic: linux-cloud-ir
+    name: "Microsoft 365 and Entra ID incidents"
+    prerequisites: [phishing-analysis, credential-attacks]
+
+  # ---------------------------------------------------------------- containment-recovery
+  # technique: scoping before acting — IOC sweeps, enterprise searches, patient zero, the risk of containing too early (tipping off) vs. too late
+  - id: incident-scoping
+    topic: containment-recovery
+    name: Scoping an incident
+    prerequisites: [evidence-pivoting, lateral-movement]
+  # technique: short-term vs. long-term containment, network isolation, account disablement, blocking at the right layer, evidence preservation while containing, coordinated action
+  - id: containment-strategies
+    topic: containment-recovery
+    name: Containment strategies
+    prerequisites: [incident-scoping, order-of-volatility]
+  # technique: root cause, rebuild vs. clean, removing every foothold at once, credential reset scope, patching the entry point
+  - id: eradication
+    topic: containment-recovery
+    name: Eradication
+    prerequisites: [containment-strategies]
+  # technique: restoring from known-good backups, validating before reconnecting, heightened monitoring, phased return, defining "recovered"
+  - id: recovery-validation
+    topic: containment-recovery
+    name: "Recovery and validation"
+    prerequisites: [eradication]
+  # technique: ransomware playbook — identify the variant, stop spread, protect backups, double extortion and leak sites, payment considerations and sanctions, recovery order
+  - id: ransomware-response
+    topic: containment-recovery
+    name: Ransomware response
+    prerequisites: [containment-strategies, ad-compromise-response]
+  # technique: business email compromise — mailbox rules, fraudulent payment recall, scoping read mail, notifying partners
+  - id: bec-response
+    topic: containment-recovery
+    name: Business email compromise response
+    prerequisites: [m365-entra-ir, containment-strategies]
+
+  # ---------------------------------------------------------------- communication-reporting
+  # technique: stakeholders, situation reports, out-of-band channels, executive updates, need-to-know, talking to the press and customers
+  - id: incident-communication
+    topic: communication-reporting
+    name: Incident communication
+    prerequisites: [csirt-roles]
+  # technique: Thai Cybersecurity Act 2019 (threat levels, CII duties, NCSA / ThaiCERT), PDPA breach notice to the PDPC within 72 h and to data subjects when high risk, evidence for law enforcement; GDPR comparison
+  - id: legal-regulatory-thai
+    topic: communication-reporting
+    name: "Legal and regulatory duties in Thailand: Cybersecurity Act and PDPA"
+    prerequisites: [severity-prioritization, incident-communication]
+  # technique: report structure — executive summary, scope, timeline, findings with confidence, root cause, impact, recommendations; writing for two audiences
+  - id: incident-report-writing
+    topic: communication-reporting
+    name: Writing the incident report
+    prerequisites: [confidence-language, super-timeline]
+  # technique: blameless post-incident review, root cause vs. contributing factors, action items with owners, measuring improvement
+  - id: lessons-learned
+    topic: communication-reporting
+    name: "Lessons learned and post-incident review"
+    prerequisites: [incident-report-writing, recovery-validation]
+
+  # ---------------------------------------------------------------- case-studies
+  # technique: SolarWinds / SUNBURST supply-chain compromise — detection by FireEye, dormancy, scoping trust in signed updates; facts from CISA and Mandiant/FireEye write-ups only
+  - id: case-solarwinds
+    topic: case-studies
+    name: "Case study: SolarWinds SUNBURST"
+    prerequisites: [threat-intel-for-ir, incident-scoping]
+  # technique: Colonial Pipeline 2021 — compromised VPN password, precautionary OT shutdown, business impact of containment decisions; facts from CISA/FBI and Senate testimony only
+  - id: case-colonial-pipeline
+    topic: case-studies
+    name: "Case study: Colonial Pipeline ransomware"
+    prerequisites: [ransomware-response]
+  # technique: NotPetya at Maersk 2017 — destructive wiper disguised as ransomware, rebuilding AD from a surviving domain controller; facts from Maersk's public statements only
+  - id: case-notpetya-maersk
+    topic: case-studies
+    name: "Case study: NotPetya at Maersk"
+    prerequisites: [ransomware-response, recovery-validation]

@@ -1,0 +1,1118 @@
+lessons:
+  - concept: kill-chains
+    body_md: |
+      # Kill chains: Lockheed Martin และ Unified Kill Chain
+
+      ## แนวคิดหลัก
+
+      kill chain คือโมเดลที่มองการโจมตีเป็น **ลำดับขั้น (phases)** ที่ผู้โจมตีต้องทำให้สำเร็จทีละขั้นจึงจะบรรลุเป้าหมาย แนวคิดนี้มาจากเอกสารของ Lockheed Martin โดย Hutchins, Cloppert และ Amin (2011) เรื่อง *Intelligence-Driven Computer Network Defense Informed by Analysis of Adversary Campaigns and Intrusion Kill Chains* ข้อสังเกตสำคัญคือ ถ้าผู้ป้องกันตัดได้แม้เพียงขั้นเดียว การโจมตีครั้งนั้นก็ล้มเหลว ฝ่ายป้องกันจึงไม่ต้องชนะทุกจุด
+
+      **Lockheed Martin Cyber Kill Chain มี 7 ขั้น**
+
+      1. **Reconnaissance**: สำรวจเป้าหมาย เช่น หาอีเมลพนักงานหรือบริการที่เปิดสู่อินเทอร์เน็ต
+      2. **Weaponization**: ประกอบ payload เข้ากับช่องโหว่หรือเอกสารล่อ ขั้นนี้เกิดฝั่งผู้โจมตี ฝ่ายป้องกันแทบไม่เห็นโดยตรง
+      3. **Delivery**: ส่งอาวุธถึงเหยื่อ เช่น อีเมลแนบไฟล์ ลิงก์ หรือ USB
+      4. **Exploitation**: โค้ดเริ่มทำงานบนเครื่องเหยื่อ โดยใช้ช่องโหว่หรือหลอกผู้ใช้ให้รันเอง
+      5. **Installation**: ติดตั้งเครื่องมือหรือวิธีฝังตัว (persistence)
+      6. **Command and Control (C2)**: มัลแวร์ติดต่อกลับเพื่อรับคำสั่ง
+      7. **Actions on Objectives**: ทำตามเป้าหมาย เช่น ขโมยข้อมูล เข้ารหัสไฟล์ หรือขยายไปเครื่องอื่น
+
+      เอกสารเดียวกันเสนอ **courses of action matrix** ที่จับคู่แต่ละขั้นกับการตอบโต้ 6 แบบ คือ Detect, Deny, Disrupt, Degrade, Deceive และ Destroy เพื่อให้เห็นว่าทุกขั้นมีจุดที่ป้องกันได้ อีกแนวคิดสำคัญคือ **การวิเคราะห์ย้อนกลับ** เมื่อเราตรวจพบการโจมตีในขั้นท้าย ๆ ให้ย้อนไปหาหลักฐานของขั้นก่อนหน้า แล้วนำตัวบ่งชี้ที่ได้มาตรวจจับขั้นแรก ๆ ในครั้งต่อไป ความพยายามที่ถูกบล็อกตั้งแต่ Delivery ก็ควรนำมาวิเคราะห์ด้วย เพราะให้ตัวบ่งชี้ของแคมเปญเหมือนกัน
+
+      **ข้อจำกัดของโมเดลเชิงเส้น** โมเดลของ Lockheed Martin ออกแบบมาจากการบุกรุกที่เริ่มจากภายนอกและอาศัยมัลแวร์ จึงอธิบายบางสถานการณ์ได้ไม่ดี เช่น ภัยจากคนใน การใช้บัญชีที่ถูกต้อง (valid accounts) โดยไม่มีมัลแวร์ การโจมตี identity บนคลาวด์ และการเคลื่อนที่ภายในเครือข่ายที่วนซ้ำหลายรอบ
+
+      **Unified Kill Chain (UKC)** ของ Paul Pols (2017) รวม Cyber Kill Chain กับ MITRE ATT&CK เข้าด้วยกันเป็น 18 phases และจัดกลุ่มเป็น 3 ช่วงคือ **In** (ได้ initial foothold), **Through** (แพร่ในเครือข่าย เช่น Discovery, Privilege Escalation, Credential Access, Lateral Movement) และ **Out** (Collection, Exfiltration, Impact และ Objectives) UKC ยอมรับว่าการโจมตีจริงวนซ้ำได้ ผู้โจมตีอาจกลับมาทำช่วง Through หลายรอบก่อนถึงช่วง Out
+
+      ## ตัวอย่าง
+
+      บริษัท สยามโลจิสติกส์ จำกัด (สมมติ) ได้รับ alert ว่าเครื่อง `WS-ACC-07` ส่ง HTTPS ไปยัง `cdn-update.example.net` ทุก ๆ 60 วินาที เมื่อนำหลักฐานมาเรียงตาม kill chain จะได้ดังนี้
+
+      | ขั้น | หลักฐาน | สถานะ |
+      |---|---|---|
+      | Delivery | อีเมลแนบ `invoice.iso` ถึงผู้ใช้เมื่อ 09:12 | พบใน mail gateway |
+      | Exploitation | ผู้ใช้เปิด `invoice.lnk` ภายใน ISO จนเกิด process `powershell.exe` | พบใน Sysmon Event ID 1 |
+      | Installation | สร้าง Run key `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater` | พบใน Sysmon Event ID 13 |
+      | C2 | beacon ทุก 60 วินาที | จุดที่ alert ดัง |
+      | Actions on Objectives | ? | ยังไม่รู้ ต้องตรวจต่อ |
+
+      alert ดังที่ขั้น C2 แต่ทีมย้อนกลับไปจนพบอีเมลต้นทาง จึงค้นหาผู้รับอีเมลแบบเดียวกันคนอื่นได้ทั้งหมด ซึ่งช่วยกำหนดขอบเขต (scope) ได้ดีกว่าการบล็อกโดเมนอย่างเดียว
+
+      ## สมมติฐานและการตรวจสอบ
+
+      kill chain ช่วยตั้งคำถามว่า "ถ้าเราเห็นขั้นนี้แล้ว ขั้นก่อนหน้าและขั้นถัดไปต้องทิ้งหลักฐานอะไรไว้" ตัวอย่างเช่น
+
+      - เห็น C2 จึงตั้งสมมติฐานว่ามี Delivery และ Installation เกิดก่อน หลักฐานที่ยืนยันได้คืออีเมล ไฟล์ดาวน์โหลด หรือกลไก persistence ที่เกิดก่อนเวลา beacon ครั้งแรก
+      - ถ้าไม่พบอีเมลใน mail gateway สมมติฐานว่า "เข้ามาทางอีเมล" อ่อนลง แต่ยังไม่ได้แปลว่าไม่มี Delivery ให้ตั้งสมมติฐานคู่แข่ง เช่น drive-by download, USB หรือการเจาะบริการที่เปิดสู่อินเทอร์เน็ต แล้วตรวจทีละทาง
+
+      **จุดบอด**: Reconnaissance และ Weaponization ส่วนใหญ่เกิดนอกเครือข่ายของเรา การไม่พบหลักฐานสองขั้นนี้จึงไม่ได้พิสูจน์อะไร นอกจากนี้ ลำดับขั้นไม่ได้รับประกันว่าหลักฐานแรกสุดที่เราพบคือจุดเริ่มต้นจริง ให้ยึดลำดับเวลาจริงของหลักฐานมากกว่าลำดับในโมเดล
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - ปิดเคสทันทีที่บล็อก C2 ได้ โดยไม่ย้อนหา Delivery และ Installation ทำให้ persistence และผู้รับอีเมลรายอื่นยังค้างอยู่
+      - คิดว่าทุกการโจมตีต้องเริ่มจากอีเมลหรือมัลแวร์ จนมองข้าม valid accounts หรือภัยจากคนใน
+      - ไม่วิเคราะห์ความพยายามที่ถูกบล็อก ทั้งที่มีตัวบ่งชี้ของแคมเปญเดียวกัน
+      - บังคับให้หลักฐานเรียงเป็นเส้นตรง ทั้งที่ lateral movement วนซ้ำได้หลายรอบ
+      - ถือว่า "ไม่พบ Reconnaissance" แปลว่าไม่มีการสำรวจเป้าหมาย
+
+      ## ในงานจริง
+
+      responder ใช้ kill chain เป็นโครงสำหรับเขียน timeline และรายงาน ใช้ตรวจว่ายังมีช่องว่างของหลักฐานในขั้นใด และใช้คุยกับผู้บริหารว่าเราตัดการโจมตีได้ในขั้นไหน ส่วนรายละเอียดระดับเทคนิคนิยมใช้ UKC หรือ ATT&CK ทีมมักทำตาราง "ขั้น-หลักฐาน-สถานะ" ไว้ใน case management (เช่น TheHive) **ข้อคิด: เห็นขั้นใดแล้ว ให้ถามเสมอว่าขั้นก่อนหน้าทิ้งหลักฐานอะไรไว้**
+
+  - concept: mitre-attack
+    body_md: |
+      # MITRE ATT&CK และ D3FEND
+
+      ## แนวคิดหลัก
+
+      **MITRE ATT&CK** คือฐานความรู้พฤติกรรมของผู้โจมตีที่รวบรวมจากเหตุการณ์จริงที่เปิดเผยต่อสาธารณะ มีหลาย matrix คือ Enterprise, Mobile และ ICS แต่ละ matrix แบ่งพฤติกรรมเป็นลำดับชั้นดังนี้
+
+      - **Tactic** (TA####) ตอบว่า *ทำเพื่ออะไร* คือเป้าหมายระยะสั้นของผู้โจมตี เช่น Initial Access (TA0001), Execution (TA0002), Persistence (TA0003), Credential Access (TA0006), Lateral Movement (TA0008), Command and Control (TA0011), Exfiltration (TA0010), Impact (TA0040)
+      - **Technique** (T####) ตอบว่า *ทำอย่างไร* เช่น T1053 Scheduled Task/Job
+      - **Sub-technique** (T####.###) คือวิธีย่อยที่เจาะจงขึ้น เช่น T1059.001 PowerShell ภายใต้ T1059 Command and Scripting Interpreter และ T1003.001 LSASS Memory ภายใต้ T1003 OS Credential Dumping
+      - **Procedure** คือวิธีที่กลุ่มหรือมัลแวร์รายใดรายหนึ่งลงมือจริง ดูได้จากหัวข้อ Procedure Examples ในหน้า technique
+
+      technique หนึ่งอาจอยู่ได้หลาย tactic เช่น T1053 Scheduled Task/Job อยู่ทั้งใน Execution, Persistence และ Privilege Escalation เพราะงานเดียวกันใช้ได้หลายเป้าหมาย ATT&CK ยังมีวัตถุประกอบอื่น ได้แก่ Groups (G####), Software (S####), Campaigns (C####) และ Mitigations (M####)
+
+      **การเปลี่ยนแปลงล่าสุดที่ควรรู้**: ใน v18 (ตุลาคม 2025) MITRE เลิกใช้ Data Sources และหันมาใช้ **Detection Strategies** กับ **Analytics** ที่ผูกกับ Data Components เพื่อบอกว่าต้องเก็บ telemetry อะไรจึงจะตรวจจับ technique นั้นได้ ส่วนใน v19 (2026) tactic Defense Evasion ถูกแยกเป็น **Stealth** (TA0005) กับ **Defense Impairment** (TA0112) ทำให้ Enterprise matrix มี 15 tactics ก่อนอ้าง ID ใดในรายงาน ให้ตรวจกับเวอร์ชันที่องค์กรใช้อยู่เสมอ
+
+      **ATT&CK Navigator** เป็นเครื่องมือทำ layer ระบายสี technique ใช้ทำ heatmap ของสิ่งที่พบในเหตุการณ์ ของ detection coverage หรือของ technique ที่กลุ่มผู้โจมตีใช้ แล้วนำ layer มาซ้อนกันเพื่อหาช่องว่าง (coverage gaps)
+
+      **MITRE D3FEND** คือ knowledge graph ของ *มาตรการป้องกัน* ที่เชื่อมกับ ATT&CK ผ่าน digital artifacts (เช่น process, file, network traffic) มี tactic ฝั่งป้องกันคือ **Model, Harden, Detect, Isolate, Deceive, Evict, Restore** ตัวอย่างเช่น การบังคับใช้ MFA เป็นการ Harden การตัดเครื่องออกจากเครือข่ายเป็นการ Isolate และการ revoke credential หรือลบ persistence เป็นการ Evict
+
+      ## ตัวอย่าง
+
+      timeline ของเหตุการณ์สมมติที่ บริษัท สยามโลจิสติกส์ จำกัด แล้วจับคู่กับ ATT&CK
+
+      | เวลา | หลักฐาน | ATT&CK |
+      |---|---|---|
+      | 09:12 | อีเมลแนบ `invoice.iso` | T1566.001 Spearphishing Attachment |
+      | 09:15 | ผู้ใช้ดับเบิลคลิก `invoice.lnk` | T1204.002 User Execution: Malicious File |
+      | 09:15 | `powershell.exe -enc ...` | T1059.001 PowerShell |
+      | 09:20 | `schtasks /create ... /sc onlogon` | T1053.005 Scheduled Task |
+      | 10:02 | `rundll32.exe comsvcs.dll, MiniDump <PID ของ lsass>` | T1003.001 LSASS Memory |
+      | 10:40 | RDP ไป `FS-01` ด้วยบัญชี admin | T1021.001 Remote Desktop Protocol |
+      | 11:30 | `rclone` อัปโหลดไป cloud storage | T1567.002 Exfiltration to Cloud Storage |
+
+      แต่ละแถวต้องอ้างหลักฐานได้ ถ้าหลักฐานบอกเพียงว่ามี HTTPS ออกไปเป็นระยะ ก็ map ได้แค่ T1071.001 Web Protocols ไม่ควรเดาลึกกว่าที่หลักฐานรองรับ
+
+      ## สมมติฐานและการตรวจสอบ
+
+      ATT&CK ช่วยสร้างสมมติฐานว่า "ขั้นต่อไปผู้โจมตีน่าจะทำอะไร" เช่น เมื่อพบ T1003.001 แล้ว สมมติฐานที่ตามมาคือจะมีการใช้ credential ที่ได้ไปเคลื่อนที่ข้ามเครื่อง หลักฐานที่ใช้ทดสอบได้ดีคือ Event ID 4624 จากเครื่องนั้นไปยังเครื่องอื่นด้วยบัญชีที่ถูก dump
+
+      การ map ต้องแยกให้ชัดว่า **เครื่องมือปรากฏอยู่** ต่างจาก **พฤติกรรมเกิดขึ้นแล้ว** ไฟล์ mimikatz บนดิสก์พิสูจน์ได้แค่ว่ามีการนำเครื่องมือเข้ามา (T1105 Ingress Tool Transfer) ยังไม่พิสูจน์ Credential Access ต้องมีหลักฐานการรัน เช่น Sysmon Event ID 1 หรือ Sysmon Event ID 10 ที่แสดงการเข้าถึง `lsass.exe`
+
+      **จุดบอด**: heatmap ที่เป็นสีเขียวไม่ได้แปลว่าตรวจจับได้จริง ถ้า log ไม่ถูกส่งเข้ามาหรือ rule ไม่เคยถูกทดสอบ ส่วน technique ที่ซ้อนกับ layer ของกลุ่มใดกลุ่มหนึ่งก็ไม่ใช่หลักฐาน attribution เพราะ technique อย่าง T1059.001 ถูกใช้โดยกลุ่มจำนวนมาก
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - map ตามชื่อ alert ของ vendor แทนที่จะ map ตามพฤติกรรมที่มีหลักฐาน
+      - สับสนระหว่าง tactic (ทำเพื่ออะไร) กับ technique (ทำอย่างไร)
+      - map ลงไปถึง sub-technique ทั้งที่หลักฐานรองรับแค่ระดับ technique
+      - ถือว่า Navigator ที่เป็นสีเขียวเท่ากับ detection ที่ใช้งานได้ โดยไม่ทดสอบด้วย Atomic Red Team หรือ purple team
+      - ใช้ technique ที่ซ้อนกับ layer ของกลุ่ม APT เป็นหลักฐานระบุตัวผู้โจมตี
+
+      ## ในงานจริง
+
+      responder ใส่ ATT&CK ID ลงใน timeline และรายงาน เพื่อให้ทีม detection นำไปสร้าง rule ต่อได้ ใช้ Navigator ทำ layer "สิ่งที่พบในเหตุการณ์นี้" ซ้อนกับ layer "สิ่งที่ตรวจจับได้" เพื่อเลือกจุดลงทุนหลังเหตุการณ์ และใช้ D3FEND เพื่ออธิบายว่ามาตรการแต่ละข้อป้องกัน technique ใด แนวทาง *Best Practices for MITRE ATT&CK Mapping* ของ CISA เป็นคู่มือการ map ที่ดี **ข้อคิด: map พฤติกรรมตามหลักฐาน ลงลึกเท่าที่หลักฐานรองรับ แล้วใช้ map นั้นสร้างสมมติฐานขั้นต่อไป**
+
+  - concept: diamond-model
+    body_md: |
+      # Diamond Model of intrusion analysis
+
+      ## แนวคิดหลัก
+
+      Diamond Model เสนอโดย Caltagirone, Pendergast และ Betz (2013) มองว่าทุก **event** ของการบุกรุกมีองค์ประกอบหลัก (core features) 4 อย่างที่เชื่อมกันเป็นรูปเพชร
+
+      - **Adversary**: ผู้โจมตี แยกได้เป็น operator (คนลงมือ) และ customer (ผู้ได้ประโยชน์)
+      - **Capability**: เครื่องมือหรือเทคนิคที่ใช้ เช่น มัลแวร์ exploit หรือการใช้ credential ที่ขโมยมา
+      - **Infrastructure**: สิ่งที่ใช้ส่งหรือควบคุม capability เช่น IP, โดเมน, อีเมลผู้ส่ง หรือ C2 server
+      - **Victim**: เป้าหมาย แยกได้เป็น victim persona (คนหรือองค์กร) และ victim asset (เครื่อง บัญชี ข้อมูล)
+
+      ประโยคหลักของโมเดลคือ ในทุก event มี adversary ที่ใช้ capability ผ่าน infrastructure กระทำต่อ victim เพื่อให้ได้ผลลัพธ์บางอย่าง
+
+      **Meta-features** คือข้อมูลประกอบของ event ได้แก่ Timestamp, Phase (เช่น ขั้นใน kill chain), Result, Direction (เช่น victim-to-infrastructure), Methodology และ Resources นอกจากนี้ยังมีมิติขยาย 2 แกน คือ **socio-political** (ความสัมพันธ์ระหว่าง adversary กับ victim เช่น ทำไมเลือกเรา) และ **technology** (ความสัมพันธ์ระหว่าง capability กับ infrastructure เช่น มัลแวร์ใช้ DNS เป็น C2)
+
+      **ประเภทของ infrastructure**
+      - **Type 1**: ผู้โจมตีควบคุมหรือเป็นเจ้าของเองทั้งหมด
+      - **Type 2**: เป็นของคนกลางที่อาจไม่รู้ตัว เช่น เว็บไซต์ที่ถูกเจาะแล้วใช้วาง payload ทำหน้าที่บังตัวผู้โจมตี
+      - **Service providers**: เช่น ISP, registrar หรือผู้ให้บริการอีเมล ที่ infrastructure ต้องพึ่งพา
+
+      **Pivoting** คือการใช้ข้อมูลจากจุดหนึ่งของเพชรไปค้นหาอีกจุดหนึ่ง เช่น จากมัลแวร์บนเครื่องเหยื่อ (capability) ไปหาโดเมน C2 ที่ฝังอยู่ (infrastructure) แล้วจากโดเมนนั้นไปหาเครื่องอื่นที่เคยติดต่อ (victim อื่น) แนวทางการวิเคราะห์ตั้งต้นได้จากจุดใดก็ได้ เช่น victim-centered หรือ infrastructure-centered
+
+      **Activity thread** คือการนำ event หลายตัวมาเรียงตาม phase แล้วเชื่อมด้วยลูกศรเชิงเหตุผล (causal) ลูกศรที่ยังไม่มีหลักฐานให้บันทึกเป็น *hypothesis* แยกจากสิ่งที่ยืนยันแล้ว ช่องว่างใน thread จึงชี้ว่าต้องหาหลักฐานอะไรต่อ ส่วน **activity group** คือการจัดกลุ่ม event หรือ thread ที่มีลักษณะคล้ายกันเพื่อดูแคมเปญหรือกลุ่มผู้โจมตี
+
+      ## ตัวอย่าง
+
+      บริษัท สยามโลจิสติกส์ จำกัด (สมมติ) พบไฟล์ `svchost32.exe` บนเครื่อง `WS-HR-03`
+
+      1. **Victim → Capability**: วิเคราะห์ไฟล์แล้วพบว่าเป็น backdoor มีค่า config ฝังโดเมน `sync.example.org`
+      2. **Capability → Infrastructure**: passive DNS แสดงว่าโดเมนนี้ชี้ไปที่ `203.0.113.45`
+      3. **Infrastructure → Victim**: ค้น DNS log และ proxy log ภายในทั้งองค์กร พบว่า `WS-FIN-11` ก็ query โดเมนนี้ด้วย จึงได้ victim รายใหม่
+      4. **Infrastructure → Infrastructure**: `203.0.113.45` เป็น shared hosting ที่มีโดเมนอื่นอีกหลายร้อยโดเมน การ pivot ต่อจาก IP นี้จึงให้ผลที่เชื่อถือได้ต่ำ ทีมจึงบันทึกเป็นเพียงเบาะแส
+
+      Adversary ยังไม่ทราบ ทีมบันทึกว่า "unknown" และไม่เดาชื่อกลุ่ม
+
+      ## สมมติฐานและการตรวจสอบ
+
+      ทุก pivot ให้ผลเป็น **สมมติฐาน** ไม่ใช่ข้อเท็จจริง เช่น "เครื่องที่ query โดเมนนี้น่าจะติดมัลแวร์เดียวกัน" ต้องยืนยันด้วยหลักฐานบนเครื่องนั้น (process, persistence, beacon pattern) meta-feature **Timestamp** ใช้หักล้างความเชื่อมโยงได้ดี ถ้าเครื่องหนึ่งติดต่อ IP นั้นก่อนที่ผู้โจมตีจะเริ่มใช้งาน การเชื่อมโยงนั้นก็ไม่มีน้ำหนัก
+
+      **จุดบอด**: infrastructure แบบ Type 2 และ shared hosting ทำให้การ pivot แตกออกไปหาสิ่งที่ไม่เกี่ยวข้อง capability ที่หาได้ทั่วไป (commodity tools) ก็เชื่อมโยงผู้โจมตีได้น้อย และการไม่พบ victim อื่นใน DNS log ไม่ได้พิสูจน์ว่าไม่มี ถ้ามีเครื่องที่ใช้ DNS ภายนอกหรือ DNS over HTTPS ที่ log ไม่ได้บันทึก
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - pivot จาก IP ของ shared hosting หรือ CDN แล้วสรุปว่าโดเมนร่วม IP ทั้งหมดเป็นของผู้โจมตี
+      - เชื่อมสองเหตุการณ์เข้าด้วยกันเพียงเพราะใช้มัลแวร์ตระกูลเดียวกันที่หาได้ทั่วไป
+      - เติมช่อง Adversary ด้วยการเดา เพื่อให้รายงานดูครบ
+      - ไม่แยก arc ที่ยืนยันแล้วออกจาก arc ที่เป็นเพียงสมมติฐานใน activity thread
+      - ลืมตรวจ Timestamp ก่อนเชื่อม event เข้าด้วยกัน
+
+      ## ในงานจริง
+
+      responder ใช้ Diamond Model เป็นกรอบในการ pivot ระหว่าง investigation เช่น จาก EDR ไป passive DNS ไป SIEM แล้วกลับเข้ามาหา victim ภายใน งานที่เร่งด่วนที่สุดมักเป็น infrastructure → victim ภายในองค์กร เพราะช่วยกำหนด scope โดยตรง แพลตฟอร์มอย่าง MISP หรือ OpenCTI ช่วยเก็บความสัมพันธ์เหล่านี้ **ข้อคิด: ทุกจุดของเพชรเป็นทางไปยังจุดถัดไป แต่ทุก pivot เป็นสมมติฐานที่ต้องยืนยันด้วยหลักฐาน**
+
+  - concept: iocs-pyramid-of-pain
+    body_md: |
+      # Indicators, the Pyramid of Pain และการแบ่งปัน intel
+
+      ## แนวคิดหลัก
+
+      **Indicator of Compromise (IOC)** คือร่องรอยที่บ่งชี้ว่าอาจมีการบุกรุก แบ่งได้ 3 แบบ
+      - **Atomic**: แยกย่อยไม่ได้อีก เช่น IP, โดเมน, อีเมลผู้ส่ง
+      - **Computed**: ได้จากการคำนวณ เช่น hash (MD5, SHA-256) หรือ YARA signature
+      - **Behavioral**: รูปแบบพฤติกรรมที่ประกอบจากหลายอย่าง เช่น "Office spawn PowerShell แล้วต่อเน็ตออกไป"
+
+      **Pyramid of Pain** (David Bianco, 2013) เรียงชนิดของ indicator ตามความ "เจ็บ" ที่ผู้โจมตีได้รับเมื่อเราตรวจจับหรือบล็อกได้ จากล่างขึ้นบน
+
+      1. **Hash values**: trivial เปลี่ยนเพียง 1 byte hash ก็เปลี่ยน
+      2. **IP addresses**: easy เปลี่ยนเซิร์ฟเวอร์หรือใช้ cloud และ proxy
+      3. **Domain names**: simple จดโดเมนใหม่ได้ง่ายและถูก
+      4. **Network/Host artifacts**: annoying เช่น URI pattern, User-Agent, ชื่อ named pipe, registry key ที่เครื่องมือสร้าง
+      5. **Tools**: challenging ต้องหาหรือเขียนเครื่องมือใหม่
+      6. **TTPs**: tough ต้องเปลี่ยนวิธีทำงานทั้งหมด
+
+      ยิ่งสูงขึ้นไป ผู้โจมตียิ่งต้องลงแรงมากในการหลบ แต่ฝั่งเราก็ต้องลงแรงสร้าง detection มากขึ้นเช่นกัน
+
+      **Shelf life (อายุใช้งาน)**: IOC ระดับล่างหมดอายุเร็ว IP อาจถูกคืนให้ลูกค้ารายอื่นของ cloud provider โดเมนที่หมดอายุอาจถูกจดใหม่โดยคนอื่น ทุก IOC จึงควรมีวันเริ่มและวันหมดอายุ และต้องมี context กำกับ ว่ามาจากแหล่งไหน เห็นเมื่อไร และเกี่ยวกับอะไร IOC ที่ไม่มี context ทำให้เกิด false positive และทำให้ทีมไล่ตามสิ่งที่ไม่เกี่ยวข้อง
+
+      **มาตรฐานการแบ่งปัน**
+      - **STIX 2.1** (OASIS) คือ *รูปแบบข้อมูล* แบบ JSON ประกอบด้วย STIX Domain Objects เช่น Indicator, Malware, Attack Pattern, Threat Actor, Campaign, Infrastructure, STIX Relationship Objects คือ Relationship และ Sighting และ STIX Cyber-observable Objects เช่น `ipv4-addr` และ `file`
+      - **TAXII 2.1** คือ *โปรโตคอลขนส่ง* ข้อมูล STIX ผ่าน HTTPS ใช้ Collections ในการแลกเปลี่ยน
+      - **TLP 2.0** (FIRST, สิงหาคม 2022) กำหนดขอบเขตการส่งต่อ: **TLP:RED** เฉพาะผู้รับที่ระบุชื่อ, **TLP:AMBER+STRICT** เฉพาะภายในองค์กรผู้รับ, **TLP:AMBER** ภายในองค์กรและลูกค้าขององค์กรตามความจำเป็น (need-to-know), **TLP:GREEN** ภายในชุมชน แต่ห้ามเผยแพร่สาธารณะ, **TLP:CLEAR** เผยแพร่ได้ไม่จำกัด (มาแทน TLP:WHITE)
+
+      ## ตัวอย่าง
+
+      STIX Indicator ที่ได้จาก ISAC (ค่าทั้งหมดสมมติ)
+
+      ```json
+      {
+        "type": "indicator",
+        "spec_version": "2.1",
+        "id": "indicator--8e2e2d2b-17d4-4cbf-938f-98ee46b3cd3f",
+        "name": "C2 server of loader campaign",
+        "pattern": "[ipv4-addr:value = '198.51.100.23']",
+        "pattern_type": "stix",
+        "valid_from": "2026-09-01T00:00:00Z",
+        "valid_until": "2026-10-01T00:00:00Z",
+        "object_marking_refs": ["marking-definition--<TLP:AMBER>"]
+      }
+      ```
+
+      ถ้าวันนี้คือเดือนธันวาคม 2026 indicator นี้หมดอายุแล้ว ใช้ค้นย้อนหลังใน log ช่วงกันยายนได้ แต่ไม่ควรนำไปบล็อกหรือตั้ง alert แบบถาวร เพราะ IP อาจถูกส่งต่อให้คนอื่นแล้ว
+
+      ## สมมติฐานและการตรวจสอบ
+
+      การได้ IOC hit ถือเป็น *observation* ไม่ใช่ข้อสรุป สมมติฐานที่ต้องแข่งกันเสมอคือ "เป็นกิจกรรมของผู้โจมตีจริง" กับ "เป็นการเชื่อมต่อปกติไปยัง infrastructure ที่ใช้ร่วมกันหรือเปลี่ยนเจ้าของแล้ว" หลักฐานที่ช่วยแยก ได้แก่ เวลาเทียบกับช่วง valid, รูปแบบ beacon, hostname หรือ SNI จริงที่เครื่องขอ และ process ที่สร้าง connection
+
+      **จุดบอด**: การไม่พบ hash ที่ได้จากรายงานในองค์กรของเรา ไม่ได้แปลว่าเราไม่ถูกโจมตี เพราะผู้โจมตี recompile หรือ pack ใหม่ได้ทุกเหยื่อ ควร hunt ในระดับ artifact, tool และ TTP ควบคู่ไปด้วย
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - นำ IP ของ CDN หรือ cloud ไปบล็อกถาวร จนบริการที่ถูกต้องใช้ไม่ได้และเกิด alert ท่วม
+      - สรุปว่า "ปลอดภัย" เพราะค้น hash จากรายงานแล้วไม่พบ
+      - เก็บ IOC ไว้ในระบบตลอดไปโดยไม่มีวันหมดอายุหรือ context
+      - ส่งต่อข้อมูล TLP:AMBER+STRICT ออกนอกองค์กร หรือโพสต์ TLP:GREEN ลงที่สาธารณะ
+      - ลงทุนเฉพาะ hash และ IP blocklist แทนการทำ detection เชิงพฤติกรรม
+
+      ## ในงานจริง
+
+      responder ดึง IOC จาก threat intel platform (เช่น MISP หรือ OpenCTI ผ่าน TAXII) มาค้นย้อนหลังใน SIEM และ EDR เพื่อหา scope แล้วแบ่งปัน IOC กับพฤติกรรมที่พบหลังเหตุการณ์กลับไปยังชุมชน โดยติด TLP และตัดข้อมูลที่ระบุตัวเหยื่อออก **ข้อคิด: IOC ระดับล่างใช้หา scope ได้เร็ว แต่ detection ที่ทนทานต้องอยู่ที่ยอดพีระมิด**
+
+  - concept: threat-intel-for-ir
+    body_md: |
+      # Threat intelligence สำหรับ responder: ระดับของ intel และ F3EAD
+
+      ## แนวคิดหลัก
+
+      **Threat intelligence** คือข้อมูลภัยคุกคามที่ผ่านการวิเคราะห์แล้ว จนนำไปใช้ *ตัดสินใจ* ได้ รายการ IOC ดิบที่ไม่มี context ยังไม่ถือเป็น intelligence intel แบ่งตามผู้ใช้ได้ 3 ระดับ
+
+      - **Strategic**: สำหรับผู้บริหารและบอร์ด ตอบคำถามเชิงความเสี่ยงระยะยาว เช่น ภัยใดกำลังเพิ่มขึ้นในอุตสาหกรรมของเรา และควรลงทุนอะไร
+      - **Operational**: สำหรับผู้นำทีม IR หรือ SOC ว่าด้วยแคมเปญ เจตนา และความสามารถของผู้โจมตีที่กำลังเล็งองค์กรแบบเรา ใช้วางแผนการตอบสนอง
+      - **Tactical**: สำหรับ analyst และ engineer ได้แก่ TTPs, IOCs และ detection rules ที่นำไปใช้ได้ทันที
+
+      **Intelligence requirements** คือคำถามที่ผู้ใช้ intel ต้องการคำตอบ เพื่อนำไปตัดสินใจ ข้อที่สำคัญที่สุดเรียกว่า Priority Intelligence Requirements (PIRs) requirement ที่ดีต้องเจาะจงและผูกกับการตัดสินใจ เช่น "กลุ่ม ransomware ใดกำลังโจมตีโรงพยาบาลในภูมิภาค และเข้ามาทางช่องทางใด" ไม่ใช่ "อยากรู้เรื่องภัยทุกอย่าง" requirement เป็นจุดเริ่มของ intelligence cycle ซึ่งมีขั้น direction, collection, processing, analysis, dissemination และ feedback
+
+      **F3EAD** มาจากวงจร targeting ทางทหาร หนังสือ *Intelligence-Driven Incident Response* (Roberts & Brown) นำมาใช้กับ IR ดังนี้
+      1. **Find**: ระบุผู้โจมตีหรือภัยที่เกี่ยวข้อง จาก alert, intel หรือการ hunt
+      2. **Fix**: investigate เพื่อหาว่าผู้โจมตีอยู่ตรงไหนในเครือข่าย และกำหนด scope
+      3. **Finish**: ลงมือ containment และ eradication เพื่อเอาผู้โจมตีออก
+      4. **Exploit**: รวบรวมทุกอย่างที่ได้จากเหตุการณ์ เช่น IOCs, TTPs, ตัวอย่างมัลแวร์ และ timeline
+      5. **Analyze**: วิเคราะห์ให้เป็น intel เชื่อมกับโมเดล (ATT&CK, Diamond) และหาช่องว่าง
+      6. **Disseminate**: ส่งต่อในรูปแบบที่ผู้ใช้แต่ละระดับใช้ได้
+
+      สามขั้นแรกเป็นฝั่ง operations ส่วนสามขั้นหลังเป็นฝั่ง intelligence ผลของ Disseminate จะย้อนกลับไปช่วยให้ Find รอบถัดไปเร็วขึ้น
+
+      **การประเมินแหล่งข่าว**: ระบบ Admiralty (NATO) ให้คะแนนแยกกันสองแกน คือ ความน่าเชื่อถือของแหล่ง (A completely reliable ถึง F reliability cannot be judged) และความน่าเชื่อถือของข้อมูล (1 confirmed by other sources ถึง 6 truth cannot be judged) เช่น B3 หมายถึงแหล่งที่ usually reliable แต่ข้อมูลอยู่ระดับ possibly true
+
+      ## ตัวอย่าง
+
+      โรงพยาบาลสมมติแห่งหนึ่งพบ beacon จากเครื่องฝ่ายการเงิน (**Find**) intel ระดับ operational จาก ISAC ระบุว่าแคมเปญหนึ่งในช่วงนี้มักทำ Kerberoasting (T1558.003) หลังได้ initial access ทีมจึงตั้งสมมติฐานที่ทดสอบได้ว่า "ถ้ามีการทำ Kerberoasting จะพบ Event ID 4769 ที่ขอ service ticket แบบ RC4 (Ticket Encryption Type `0x17`) จำนวนมากจากเครื่องเดียว" ผลการค้นใน log ของ DC ยืนยันสมมติฐาน ทีมจึงขยาย scope ไปยัง service accounts ที่ถูกขอ ticket (**Fix**) หลังจาก reset รหัสผ่านและ evict ผู้โจมตีแล้ว (**Finish**) ทีมรวบรวม artifacts (**Exploit**) map เป็น ATT&CK (**Analyze**) จากนั้นส่ง Sigma rule ให้ SOC และสรุปความเสี่ยงหนึ่งหน้าให้ผู้บริหาร (**Disseminate**)
+
+      สังเกตว่าตลอดกระบวนการ ทีมไม่จำเป็นต้องรู้ว่าผู้โจมตีเป็นใคร
+
+      ## สมมติฐานและการตรวจสอบ
+
+      intel ที่ดีทำหน้าที่ **สร้างสมมติฐาน** ไม่ใช่ทำหน้าที่แทนหลักฐาน "กลุ่ม X มักทำ Y" แปลเป็นงานได้ว่า "ต้องตรวจหา Y ในข้อมูลของเรา" ผลที่ได้ (พบหรือไม่พบ) ต้องมาจาก log ของเราเอง
+
+      การระบุตัวผู้โจมตี (attribution) เสี่ยงต่อ **anchoring** ถ้าทีมยึดชื่อกลุ่มตั้งแต่วันแรก ทีมจะหาแต่ TTP ของกลุ่มนั้นและมองข้ามหลักฐานที่ไม่เข้ากับภาพ ภาษาใน string, compile timestamp และเครื่องมือสาธารณะ ล้วนปลอมได้หรือใช้ร่วมกันได้ เคยมีกรณีที่ผู้โจมตีจงใจทิ้ง false flag เช่น Olympic Destroyer (2018) การระบุตัวจึงควรมีระดับความเชื่อมั่นกำกับ และไม่ควรเป็นเงื่อนไขของการ containment
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - เริ่มเหตุการณ์ด้วยคำถาม "ใครทำ" แทนที่จะถามว่า "ผู้โจมตีอยู่ตรงไหนและทำอะไรไปแล้ว"
+      - นำ IOC feed เข้ามาโดยไม่มี requirement ทำให้ alert ท่วมแต่ไม่ช่วยตัดสินใจ
+      - ส่ง IOC ดิบให้ผู้บริหาร หรือส่งบทวิเคราะห์ภูมิรัฐศาสตร์ให้ SOC (ส่งผิดระดับ)
+      - ข้ามขั้น Exploit และ Analyze หลังปิดเคส จนบทเรียนไม่กลายเป็น detection
+      - เชื่อรายงานจากแหล่งเดียวโดยไม่ประเมินความน่าเชื่อถือ
+
+      ## ในงานจริง
+
+      responder ใช้ intel จาก ISAC, CERT และ vendor reports ผ่าน threat intel platform เพื่อตั้งสมมติฐานในการ hunt และ investigate หลังจบเหตุการณ์ก็ป้อน intel กลับเข้า F3EAD ด้วยการสร้าง detection และสรุปความเสี่ยงให้ผู้บริหาร **ข้อคิด: ใช้ intel ชี้ว่าควรมองหาอะไร แต่ให้หลักฐานในองค์กรของเราเป็นผู้ตัดสิน**
+
+questions:
+  # ── kill-chains ──
+  - c: kill-chains
+    d: 1
+    f: concept-check
+    q: |
+      ใน Lockheed Martin Cyber Kill Chain ขั้นใดอยู่ **ถัดจาก** Exploitation ทันที
+    a: Installation
+    x:
+      - Command and Control
+      - Delivery
+      - Actions on Objectives
+    why: |
+      ลำดับ 7 ขั้นคือ Reconnaissance, Weaponization, Delivery, Exploitation, Installation, Command and Control และ Actions on Objectives หลังโค้ดเริ่มทำงาน (Exploitation) ผู้โจมตีจะติดตั้งเครื่องมือหรือ persistence ก่อน แล้วจึงติดต่อ C2 การตอบว่า Command and Control เป็นการข้ามขั้น Installation ไป
+  - c: kill-chains
+    d: 1
+    f: concept-check
+    q: |
+      ทำไมผู้ป้องกันจึง **แทบไม่เห็นหลักฐานโดยตรง** ของขั้น Weaponization ใน log ขององค์กร
+    a: เพราะการประกอบ payload เข้ากับ exploit หรือเอกสารล่อเกิดบนระบบของผู้โจมตีก่อนส่งมา
+    x:
+      - เพราะ Weaponization เกิดใน memory ของเครื่องเหยื่อเท่านั้น และหายไปทันทีเมื่อเครื่องถูก reboot
+      - เพราะ Windows ไม่บันทึก event ใด ๆ ระหว่างที่ไฟล์แนบถูกเปิด
+      - เพราะ Weaponization เป็นขั้นเดียวกับ Delivery แต่ใช้ชื่อเรียกต่างกัน
+    why: |
+      Weaponization คือการสร้างอาวุธ ซึ่งเกิดฝั่งผู้โจมตีก่อน Delivery หลักฐานที่เราเห็นได้คือผลผลิตของมัน (ไฟล์แนบ, เอกสารที่มี macro) ไม่ใช่ตัวกระบวนการ ความคิดที่ว่าขั้นนี้เกิดใน memory ของเหยื่อเป็นการสับสนกับ Exploitation หรือ Installation
+  - c: kill-chains
+    d: 1
+    f: concept-check
+    q: |
+      Unified Kill Chain (UKC) จัด phases ออกเป็นสามช่วงใหญ่ ข้อใดถูกต้อง
+    a: In, Through และ Out
+    x:
+      - Prepare, Execute และ Act
+      - Detect, Deny และ Disrupt
+      - Before, During และ After
+    why: |
+      UKC ของ Paul Pols รวม Cyber Kill Chain กับ ATT&CK เป็น 18 phases ในสามช่วง: In เพื่อได้ initial foothold, Through เพื่อแพร่ในเครือข่าย และ Out เพื่อทำตามเป้าหมาย Prepare/Execute/Act เป็นโครงของ PEAK threat hunting framework ส่วน Detect/Deny/Disrupt เป็นการตอบโต้ใน courses of action matrix ทั้งสองไม่ใช่ช่วงของ UKC
+  - c: kill-chains
+    d: 1
+    f: concept-check
+    q: |
+      หลักฐานใดจัดอยู่ในขั้น **Command and Control** ของ Lockheed Martin Cyber Kill Chain ได้ชัดที่สุด
+    a: process ส่ง HTTPS ไปยังโดเมนเดิมทุก 60 วินาทีเพื่อรอรับคำสั่ง
+    x:
+      - อีเมลแนบไฟล์ ISO ที่ถูกส่งถึงผู้ใช้หลายคนในฝ่ายบัญชีในเช้าวันเดียวกัน
+      - registry Run key ที่ชี้ไปยังไฟล์ใน `%APPDATA%`
+      - การเข้ารหัสไฟล์บน file server พร้อมทิ้ง ransom note ไว้ทุกโฟลเดอร์
+    why: |
+      การติดต่อกลับเป็นจังหวะสม่ำเสมอเพื่อรอรับคำสั่งคือลักษณะของ C2 อีเมลแนบไฟล์เป็น Delivery, Run key เป็น Installation และการเข้ารหัสไฟล์เป็น Actions on Objectives การแยกขั้นให้ถูกช่วยให้รู้ว่าต้องย้อนไปหาหลักฐานของขั้นใดต่อ
+  - c: kill-chains
+    d: 2
+    f: artifact-analysis
+    q: |
+      Sysmon บนเครื่อง `WS-ACC-07` บันทึก event นี้หลังผู้ใช้เปิดไฟล์แนบได้ 3 นาที
+
+      ```
+      EventID: 13
+      EventType: SetValue
+      UtcTime: 2026-11-03 02:15:44.120
+      Image: C:\Users\nida\AppData\Roaming\updsvc.exe
+      TargetObject: HKU\S-1-5-21-1111111111-2222222222-3333333333-1104\Software\Microsoft\Windows\CurrentVersion\Run\Updater
+      Details: C:\Users\nida\AppData\Roaming\updsvc.exe
+      ```
+
+      event นี้เป็นหลักฐานของขั้นใดใน Cyber Kill Chain
+    a: Installation เพราะเป็นการตั้ง persistence ให้ไฟล์รันทุกครั้งที่ผู้ใช้ logon
+    x:
+      - Delivery เพราะไฟล์ `updsvc.exe` เพิ่งถูกส่งมาถึงเครื่องของผู้ใช้
+      - Command and Control เพราะมัลแวร์ต้องการ Run key จึงจะติดต่อ C2 server ได้ในภายหลัง
+      - Exploitation เพราะการเขียน registry เกิดจากช่องโหว่ในโปรแกรม
+    why: |
+      Sysmon Event ID 13 คือการตั้งค่า registry value และค่าใต้ `CurrentVersion\Run` ทำให้โปรแกรมรันทุกครั้งที่ผู้ใช้ logon จึงเป็นกลไก persistence ในขั้น Installation event นี้ไม่ได้แสดงการติดต่อเครือข่าย การจัดเป็น C2 จึงเกินกว่าหลักฐาน ส่วน Delivery คือช่องทางที่ไฟล์เข้ามา ไม่ใช่สิ่งที่ไฟล์ทำหลังรัน
+  - c: kill-chains
+    d: 2
+    f: scenario-decision
+    q: |
+      SOC ตรวจพบการบีบอัดไฟล์จำนวนมากใน `C:\ProgramData\tmp\` บน file server ตามด้วยการอัปโหลดออกไปภายนอก ทีมบล็อกปลายทางได้แล้ว แต่ยังไม่รู้ว่าผู้โจมตีเข้ามาทางใดและอยู่ในเครื่องใดบ้าง ควรทำอะไรต่อ
+    a: วิเคราะห์ย้อนกลับไปหาขั้น Delivery, Installation และ C2 เพื่อกำหนด scope
+    x:
+      - ปิดเคส เพราะการบล็อกปลายทางได้ตัดขั้น Actions on Objectives แล้ว และไม่มีข้อมูลออกไปเพิ่ม
+      - format file server ทันทีแล้วกู้จาก backup เพื่อหยุดการโจมตี
+      - เน้นหา Reconnaissance ก่อน เพราะเป็นขั้นแรกของ kill chain
+    why: |
+      การตรวจพบที่ขั้นท้ายเป็นจุดเริ่มของการวิเคราะห์ย้อนกลับ เพราะต้องหาว่าผู้โจมตีเข้ามาอย่างไร ฝังตัวที่ไหน และใช้ C2 อะไร ไม่อย่างนั้นจะกำหนด scope ไม่ได้และผู้โจมตีจะกลับมาอีก การปิดเคสเพราะบล็อกปลายทางได้แล้วจึงทิ้ง persistence ไว้ ส่วน Reconnaissance มักเกิดนอกเครือข่ายและให้หลักฐานน้อยที่สุด
+  - c: kill-chains
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      เครื่อง `WS-HR-03` มี beacon ไปยังโดเมนแปลกปลอม ทีมตั้งสมมติฐานว่ามัลแวร์มาทางอีเมล แต่การค้นใน mail gateway ย้อนหลัง 30 วันไม่พบอีเมลแนบไฟล์หรือลิงก์ที่น่าสงสัยถึงผู้ใช้รายนี้เลย ข้อสรุปใดมีหลักฐานรองรับดีที่สุด
+    a: สมมติฐานอีเมลอ่อนลง แต่ Delivery ต้องมีอยู่จริง จึงต้องทดสอบช่องทางอื่น เช่น เว็บ, USB หรือบริการที่ถูกเจาะ
+    x:
+      - ไม่มีขั้น Delivery เกิดขึ้น beacon จึงน่าจะเป็น false positive
+      - มัลแวร์ต้องมาทางอีเมลแน่นอน แค่ mail gateway ลบ log ไปแล้ว ไม่ต้องตรวจช่องทางอื่นอีก เพราะสถิติบอกว่าส่วนใหญ่มาทางอีเมล
+      - ผู้โจมตีข้ามขั้น Delivery ได้เพราะใช้ fileless malware
+    why: |
+      ไม่พบอีเมลทำให้สมมติฐานเรื่องอีเมลอ่อนลง แต่การมีมัลแวร์และ beacon แปลว่าต้องมี Delivery ทางใดทางหนึ่ง จึงควรตั้งสมมติฐานคู่แข่งแล้วทดสอบทีละช่องทาง การยืนยันว่าต้องเป็นอีเมลแน่ ๆ เป็นการ anchoring กับสมมติฐานแรก ส่วน fileless malware ไม่ได้ทำให้ขั้น Delivery หายไป
+  - c: kill-chains
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      พนักงานฝ่ายจัดซื้อที่กำลังจะลาออก ใช้บัญชีของตนเองดาวน์โหลดเอกสารราคาจาก SharePoint ไปยัง USB ไม่พบมัลแวร์หรือการติดต่อภายนอกที่ผิดปกติ ทำไม Lockheed Martin Cyber Kill Chain จึงอธิบายเหตุการณ์นี้ได้ไม่ดี
+    a: เพราะโมเดลตั้งต้นจากการบุกรุกจากภายนอกที่อาศัยมัลแวร์ ส่วนเคสนี้ไม่มี Delivery, Exploitation หรือ C2 ให้ map
+    x:
+      - เพราะ kill chain ใช้กับเหตุการณ์ที่มีการเข้ารหัสไฟล์หรือ ransomware ได้อย่างเดียว
+      - เพราะเหตุการณ์นี้ต้อง map ไปที่ขั้น Weaponization ซึ่งตรวจไม่ได้
+      - เพราะ kill chain ต้องมีหลักฐานครบทั้ง 7 ขั้นก่อนจึงจะยืนยันได้ว่าเกิด incident ขึ้นในองค์กรจริง ไม่อย่างนั้นถือว่าไม่ใช่เหตุการณ์ด้านความปลอดภัย
+    why: |
+      Cyber Kill Chain ออกแบบจากการบุกรุกภายนอกที่ใช้มัลแวร์ ภัยจากคนในที่ใช้สิทธิ์ของตนเองจึงไม่มีขั้น Delivery, Exploitation หรือ C2 ให้ map ATT&CK หรือ UKC ซึ่งมีขั้น Collection และ Exfiltration อธิบายได้ดีกว่า ส่วนความเชื่อว่าต้องเห็นครบ 7 ขั้นจึงจะนับเป็น incident ไม่ถูกต้อง โมเดลไม่ได้เป็นเกณฑ์ตัดสินว่าเกิด incident หรือไม่
+  - c: kill-chains
+    d: 2
+    f: scenario-decision
+    q: |
+      mail gateway กักอีเมลแนบไฟล์ `.one` ไว้ได้ทั้ง 14 ฉบับที่ส่งถึงฝ่ายบัญชี ไม่มีผู้ใช้คนใดได้รับ ทีมควรจัดการเหตุการณ์นี้อย่างไร
+    a: วิเคราะห์อีเมลและไฟล์แนบเพื่อดึงตัวบ่งชี้ เช่น ผู้ส่ง, URL และ C2 แล้วนำไปค้นและตรวจจับต่อ
+    x:
+      - ปิดเป็น false positive ทันที เพราะการโจมตีถูกหยุดที่ Delivery แล้ว และไม่มีผู้ใช้คนใดได้รับอีเมล จึงไม่มีอะไรต้องวิเคราะห์เพิ่ม
+      - ประกาศเป็น incident ระดับวิกฤติและแยกเครื่องฝ่ายบัญชีทั้งหมดออกจากเครือข่าย
+      - รอให้มีอีเมลรอบที่สองเข้ามาก่อน แล้วค่อยวิเคราะห์ทั้งสองรอบพร้อมกัน
+    why: |
+      แนวคิด intelligence-driven defense ของ Lockheed Martin เน้นว่าความพยายามที่ล้มเหลวก็ให้ตัวบ่งชี้ของแคมเปญ เช่น ผู้ส่ง, infrastructure และ payload ซึ่งช่วยตรวจจับรอบถัดไปและตรวจว่ามีอีเมลแบบเดียวกันหลุดผ่านช่องทางอื่นหรือไม่ การปิดเคสทันทีจึงเสียข้อมูลนี้ไป ส่วนการแยกเครื่องทั้งฝ่ายนั้นเกินกว่าหลักฐาน เพราะไม่มีผู้ใช้คนใดได้รับอีเมล
+  - c: kill-chains
+    also: [lateral-movement]
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      บน file server `FS-02` พบหลักฐานสองชิ้น ทั้งคู่มาจากเครื่อง `WS-IT-05` และไม่พบมัลแวร์บน `FS-02`
+
+      ```
+      4624  LogonType=3  TargetUserName=adm_somchai  IpAddress=10.10.20.55 (WS-IT-05)  02:41:10
+      7045  ServiceName=xsvc  ImagePath=%SystemRoot%\xsvc.exe  02:41:12
+      ```
+
+      ตาม Unified Kill Chain เหตุการณ์บน `FS-02` อยู่ในช่วงใด และสมมติฐานใดควรทดสอบต่อ
+    a: ช่วง Through (lateral movement) จึงควรสันนิษฐานว่าผู้โจมตีมีจุดยืนบน `WS-IT-05` แล้ว และตรวจหาช่วง In ที่เครื่องนั้น
+    x:
+      - ช่วง In เพราะ `FS-02` คือเครื่องแรกที่ผู้โจมตีเข้ามาจากอินเทอร์เน็ต
+      - ช่วง Out เพราะการสร้าง service แปลว่าผู้โจมตีบรรลุเป้าหมายแล้ว
+      - ไม่อยู่ในช่วงใด เพราะไม่พบมัลแวร์บน `FS-02` จึงสรุปได้ว่าเป็นงานของผู้ดูแลระบบตามปกติที่ใช้บัญชี admin ของตนเอง
+    why: |
+      การ logon แบบ network (type 3) จากเครื่องภายในด้วยบัญชี admin ตามด้วยการสร้าง service ชื่อแปลกที่รันไฟล์ไม่รู้จักภายในสองวินาที เป็นรูปแบบของ lateral movement ในช่วง Through ช่วง In จึงต้องเกิดที่อื่นก่อน และ `WS-IT-05` คือผู้ต้องสงสัยถัดไป การไม่พบมัลแวร์บน `FS-02` ไม่ได้ทำให้สรุปได้ว่าเป็นงานปกติ เพราะ capability ของ lateral movement มักเป็นเครื่องมือที่มากับระบบหรือไฟล์ที่ถูกลบไปแล้ว
+  - c: kill-chains
+    d: 3
+    f: scenario-decision
+    q: |
+      ransomware เข้ารหัส server 6 เครื่องของบริษัท สยามโลจิสติกส์ จำกัด backup ตรวจแล้วว่าสมบูรณ์และอยู่แยกจากเครือข่าย ผู้บริหารยอมรับ downtime เพิ่มได้อีก 1 วัน แต่ทีมยังไม่รู้ว่าผู้โจมตีเข้ามาทางใดและยังไม่พบกลไก persistence ข้อใดดีที่สุด
+    a: ใช้เวลาที่มีหาขั้น Delivery, Installation และ C2 ให้ได้ก่อน แล้วจึงกู้ระบบ เพื่อไม่ให้ถูกเข้ารหัสซ้ำ
+    x:
+      - กู้ server ทั้ง 6 เครื่องจาก backup และเชื่อมเข้าเครือข่ายทันที เพราะ backup สมบูรณ์แล้ว
+      - จ่ายค่าไถ่เพื่อให้ได้ระบบคืนเร็วที่สุด แล้วค่อยหาทางเข้าของผู้โจมตีภายหลัง
+      - กู้ระบบก่อน แล้วตั้ง alert ไว้รอดูว่าผู้โจมตีจะกลับมาทางไหน จากนั้นค่อยปิดช่องทางนั้นตามหลักฐานที่ได้จากการโจมตีรอบที่สอง
+    why: |
+      การเข้ารหัสคือขั้น Actions on Objectives ถ้ายังไม่รู้ขั้นก่อนหน้า ทั้ง initial access, persistence และ C2 ยังอาจเปิดอยู่ และระบบที่กู้คืนจะถูกโจมตีซ้ำ เมื่อผู้บริหารยอมรับ downtime ได้อีก 1 วัน การหาขั้นก่อนหน้าก่อนกู้จึงทำได้และคุ้มค่า การกู้แล้วรอดูผู้โจมตีกลับมาเป็นการยอมรับความเสียหายซ้ำโดยไม่จำเป็น
+  - c: kill-chains
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      ทีมเรียง timeline ตาม kill chain โดยตั้งต้นว่าการโจมตีเริ่มจากอีเมล phishing ที่ถึงผู้ใช้ `nida` เมื่อ 3 พ.ย. แต่ต่อมาพบ webshell `upload.aspx` บน web server ที่เปิดสู่อินเทอร์เน็ต ไฟล์นี้ถูกสร้างเมื่อ 28 ต.ค. และ IIS log แสดง POST ไปยังไฟล์นี้จาก IP ภายนอกตั้งแต่ 28 ต.ค. ข้อสรุปใดมีหลักฐานรองรับดีที่สุด
+    a: initial access น่าจะมาจากการเจาะ web server ก่อน ส่วน phishing อาจเป็นขั้นถัดมาหรือเหตุแยก จึงต้องทดสอบความเชื่อมโยงใหม่
+    x:
+      - phishing ยังเป็นจุดเริ่มต้น เพราะ Delivery ทางอีเมลอยู่ต้นของ kill chain เสมอ
+      - webshell เกิดหลัง phishing แน่นอน เพราะผู้โจมตีต้องได้ credential จากอีเมลก่อน
+      - ตัด webshell ออกจาก timeline เพราะไม่เข้ากับสมมติฐานที่ทีมตั้งไว้แต่แรกและจะทำให้รายงานสับสน
+    why: |
+      หลักฐานที่มีเวลาเก่ากว่าย่อมมีน้ำหนักกว่าลำดับที่โมเดลคาดไว้ webshell ที่ใช้งานตั้งแต่ 28 ต.ค. ชี้ว่า initial access อาจเป็นการเจาะ public-facing application (T1190) ก่อนอีเมลเกือบหนึ่งสัปดาห์ การยึดว่า phishing ต้องเป็นจุดเริ่มเพราะอยู่ต้น kill chain คือการใช้โมเดลแทนหลักฐาน และการตัดหลักฐานที่ไม่เข้ากับภาพออกเป็น confirmation bias
+  # ── mitre-attack ──
+  - c: mitre-attack
+    d: 1
+    f: concept-check
+    q: |
+      ใน MITRE ATT&CK ความต่างระหว่าง **tactic** กับ **technique** คือข้อใด
+    a: tactic คือเป้าหมายว่าผู้โจมตีทำเพื่ออะไร ส่วน technique คือวิธีที่ใช้ไปถึงเป้าหมายนั้น
+    x:
+      - tactic คือเครื่องมือที่กลุ่มผู้โจมตีใช้ ส่วน technique คือชื่อของกลุ่มที่ใช้เครื่องมือนั้น
+      - tactic คือวิธีย่อยที่เจาะจงที่สุด ส่วน technique คือหมวดใหญ่ที่รวม tactic หลายตัวเข้าด้วยกันตามลำดับเวลา
+      - tactic ใช้กับ Windows เท่านั้น ส่วน technique ใช้ได้กับทุก platform
+    why: |
+      tactic (TA####) ตอบว่า "ทำเพื่ออะไร" เช่น Credential Access ส่วน technique (T####) ตอบว่า "ทำอย่างไร" เช่น T1003 OS Credential Dumping ความเข้าใจว่า tactic คือวิธีย่อยเป็นการกลับลำดับชั้น เพราะวิธีย่อยคือ sub-technique ที่อยู่ใต้ technique
+  - c: mitre-attack
+    d: 1
+    f: concept-check
+    q: |
+      รหัส **T1059.001** ใน ATT&CK หมายถึงอะไร
+    a: sub-technique PowerShell ภายใต้ technique T1059 Command and Scripting Interpreter
+    x:
+      - tactic ลำดับที่ 1 ของ Execution ซึ่งทำงานก่อน tactic อื่น
+      - procedure ของกลุ่ม APT ที่ใช้ PowerShell เป็นรายแรก ซึ่ง MITRE ตั้งรหัสตามลำดับการค้นพบในปีนั้น
+      - mitigation สำหรับปิดการใช้งาน PowerShell
+    why: |
+      รูปแบบ T####.### คือ sub-technique ใต้ technique T#### ในที่นี้คือ PowerShell ใต้ Command and Scripting Interpreter รหัส tactic ขึ้นต้นด้วย TA และ mitigation ขึ้นต้นด้วย M ส่วนเลขหลังจุดไม่ได้บอกลำดับเวลาหรือกลุ่มผู้โจมตี
+  - c: mitre-attack
+    d: 1
+    f: concept-check
+    q: |
+      ก่อนเกิดเหตุ ทีมบังคับใช้ multi-factor authentication กับ VPN ทุกบัญชี เพื่อให้รหัสผ่านที่รั่วไหลใช้ logon ไม่ได้ทันที มาตรการนี้จัดอยู่ใน D3FEND tactic ใด
+    a: Harden
+    x:
+      - Evict
+      - Isolate
+      - Detect
+    why: |
+      D3FEND มี tactic ฝั่งป้องกันคือ Model, Harden, Detect, Isolate, Deceive, Evict และ Restore การตั้งค่าที่ทำให้ระบบถูกโจมตียากขึ้นก่อนเกิดเหตุคือ Harden ส่วน Evict คือการเอาผู้โจมตีที่อยู่ในระบบแล้วออกไป เช่น revoke credential หรือลบ persistence ซึ่งเป็นงานหลังเกิดเหตุ
+  - c: mitre-attack
+    d: 1
+    f: concept-check
+    q: |
+      ใน ATT&CK คำว่า **procedure** หมายถึงอะไร
+    a: วิธีที่กลุ่มหรือมัลแวร์รายใดรายหนึ่งลงมือทำ technique นั้นจริง
+    x:
+      - ขั้นตอนมาตรฐานที่ทีม IR ต้องทำเมื่อพบ technique นั้น
+      - ลำดับ tactic ที่ผู้โจมตีทุกกลุ่มต้องทำตามจากซ้ายไปขวาใน matrix
+      - ค่า config ของ detection rule ที่ MITRE เผยแพร่ให้ใช้ใน SIEM ทุกยี่ห้อ เพื่อตรวจจับ technique นั้นโดยตรง
+    why: |
+      procedure คือระดับที่เจาะจงที่สุดของ TTP เช่น กลุ่มหนึ่งใช้ `rundll32` เรียก `comsvcs.dll` เพื่อ dump LSASS ดูได้จาก Procedure Examples ในหน้า technique การเข้าใจว่าเป็นขั้นตอนของทีม IR เป็นการสับสนกับ playbook ส่วน tactic ใน matrix ก็ไม่จำเป็นต้องเกิดตามลำดับจากซ้ายไปขวา
+  - c: mitre-attack
+    d: 2
+    f: artifact-analysis
+    q: |
+      Sysmon Event ID 1 บนเครื่อง `WS-ACC-07` บันทึก command line นี้
+
+      ```
+      ParentImage: C:\Windows\System32\cmd.exe
+      Image: C:\Windows\System32\schtasks.exe
+      CommandLine: schtasks /create /tn "OneDriveSync" /tr "C:\Users\Public\svc.exe" /sc onlogon /ru SYSTEM
+      ```
+
+      technique ใน ATT&CK ใดตรงกับพฤติกรรมนี้มากที่สุด
+    a: T1053.005 Scheduled Task
+    x:
+      - T1547.001 Registry Run Keys / Startup Folder
+      - T1543.003 Windows Service
+      - T1059.003 Windows Command Shell
+    why: |
+      `schtasks /create` ที่ตั้งให้รันเมื่อ logon และรันด้วยสิทธิ์ SYSTEM คือ T1053.005 Scheduled Task ซึ่งใช้ได้ทั้ง Execution, Persistence และ Privilege Escalation แม้ parent จะเป็น `cmd.exe` แต่พฤติกรรมหลักที่ command line แสดงคือการสร้าง task ส่วน Run key และ Windows Service เป็นกลไก persistence ที่ต่างออกไปและไม่ปรากฏใน event นี้
+  - c: mitre-attack
+    d: 2
+    f: artifact-analysis
+    q: |
+      EDR บันทึก process นี้บน `SRV-APP-01` ขณะนั้น `lsass.exe` มี PID 624
+
+      ```
+      Image: C:\Windows\System32\rundll32.exe
+      CommandLine: rundll32.exe C:\Windows\System32\comsvcs.dll, MiniDump 624 C:\Windows\Temp\d.dmp full
+      User: CORP\adm_somchai
+      ```
+
+      technique ใดอธิบาย **เป้าหมาย** ของคำสั่งนี้ได้ดีที่สุด
+    a: "T1003.001 OS Credential Dumping: LSASS Memory"
+    x:
+      - "T1218.011 System Binary Proxy Execution: Rundll32"
+      - T1005 Data from Local System เพราะคำสั่งอ่านข้อมูลบนเครื่องแล้วเขียนลงไฟล์ใน `C:\Windows\Temp`
+      - T1490 Inhibit System Recovery
+    why: |
+      `comsvcs.dll` ที่ถูกเรียกด้วย `MiniDump` พร้อม PID ของ lsass คือการ dump memory ของ LSASS เพื่อเอา credential ไปใช้ ตรงกับ T1003.001 การใช้ rundll32 อาจ map เพิ่มเป็น T1218.011 ได้ แต่นั่นคือวิธีรัน ไม่ใช่เป้าหมาย ส่วน T1005 กว้างเกินไปและไม่ได้บอกว่าข้อมูลที่ถูกอ่านคือ credential
+  - c: mitre-attack
+    d: 2
+    f: scenario-decision
+    q: |
+      หลังเหตุการณ์ ทีมทำ Navigator layer แล้วเห็นว่า T1021.001 Remote Desktop Protocol เป็นสีเขียว เพราะมี SIEM rule สำหรับ Event ID 4624 LogonType 10 อยู่แล้ว แต่ระหว่าง investigation กลับพบว่า server กลุ่มหนึ่งไม่ได้ส่ง Security log เข้า SIEM เลย ทีมควรทำอย่างไรกับ layer นี้
+    a: ลดสถานะ coverage ของ server กลุ่มนั้น แล้วทดสอบ rule ด้วยการจำลอง RDP จริงหลังแก้การส่ง log
+    x:
+      - คงสีเขียวไว้ เพราะ rule เขียนถูกต้องแล้ว และ coverage วัดจากจำนวน rule ที่มีในระบบ
+      - เปลี่ยน T1021.001 เป็นสีแดงทั้ง matrix และลบ rule เดิมทิ้ง แล้วเขียนใหม่ทั้งหมด
+      - ซ่อน T1021.001 ออกจาก layer เพราะ RDP เป็นการใช้งานปกติของผู้ดูแลระบบ
+    why: |
+      coverage ที่แท้จริงต้องมีทั้ง telemetry ที่ส่งเข้ามาจริงและ rule ที่ทดสอบแล้วว่าทำงาน rule ที่ไม่มี log ป้อนเข้าไม่สามารถตรวจจับอะไรได้ การคงสีเขียวไว้จึงทำให้ผู้บริหารเข้าใจผิด ส่วนการลบ rule ทั้งหมดก็เกินจำเป็น เพราะปัญหาอยู่ที่แหล่ง log ไม่ใช่ตัว rule
+  - c: mitre-attack
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      EDR แจ้ง alert ชื่อ "Mimikatz detected" เพราะ hash ของไฟล์ `C:\Users\Public\m.exe` ตรงกับ signature ทีมค้น Sysmon Event ID 1 และ Event ID 10 ของเครื่องนี้แล้วไม่พบการรันไฟล์นี้ และไม่พบการเข้าถึง `lsass.exe` ทั้งที่ Sysmon ทำงานตลอดช่วงเวลานั้น การ map ATT&CK ใดมีหลักฐานรองรับดีที่สุดในตอนนี้
+    a: T1105 Ingress Tool Transfer เพราะยืนยันได้แค่ว่าเครื่องมือถูกนำเข้ามา ยังไม่มีหลักฐานว่าถูกรัน
+    x:
+      - T1003.001 LSASS Memory เพราะชื่อ alert ระบุว่าเป็น Mimikatz ซึ่งใช้ dump credential จาก LSASS
+      - T1558.003 Kerberoasting เพราะ Mimikatz ขอ service ticket ได้
+      - ไม่ต้อง map เลย และปิด alert เป็น false positive เพราะไม่พบการรันไฟล์ใน Sysmon แม้แต่ครั้งเดียวตลอดช่วงที่ตรวจ
+    why: |
+      การมีไฟล์อยู่บนดิสก์พิสูจน์ได้แค่ว่ามีการนำเครื่องมือเข้ามา ยังไม่พิสูจน์ Credential Access และ Sysmon ที่ทำงานตลอดก็ไม่พบทั้งการรันและการเข้าถึง lsass การ map ตามชื่อ alert จึงเกินหลักฐาน แต่การปิดเป็น false positive ก็ผิดเช่นกัน เพราะไฟล์ Mimikatz ที่มีคนนำมาวางไว้เป็นสัญญาณจริงที่ต้องหาต่อว่าใครนำมาและมาจากที่ไหน
+  - c: mitre-attack
+    also: [lateral-movement]
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      ยืนยันแล้วว่าเกิด T1003.001 LSASS Memory บนเครื่อง `WS-IT-05` (10.10.20.55) ซึ่งบัญชี `adm_somchai` เคย logon อยู่ สมมติฐานถัดไปคือผู้โจมตีนำ credential ไปใช้เคลื่อนที่ข้ามเครื่อง หลักฐานใดทดสอบสมมติฐานนี้ได้ตรงที่สุด
+    a: Event ID 4624 บน server อื่นที่ logon ด้วย `adm_somchai` จาก 10.10.20.55 หลังเวลาที่ dump
+    x:
+      - Event ID 4625 จำนวนมากบน `WS-IT-05` ก่อนเวลาที่ dump ซึ่งแสดงว่ามีคนพยายามเดารหัสผ่านอยู่นาน
+      - Event ID 4688 ของ `lsass.exe` ตอนเครื่อง boot
+      - รายชื่อกลุ่ม APT ใน ATT&CK ที่ใช้ T1003.001
+    why: |
+      ถ้า credential ถูกนำไปใช้ เครื่องปลายทางจะบันทึก logon สำเร็จ (4624) ด้วยบัญชีนั้นจากเครื่องต้นทาง และเวลาหลังการ dump ทำให้ลำดับเหตุการณ์สอดคล้องกัน 4625 ก่อนเวลา dump เป็นคำถามเรื่องการเข้าถึงครั้งแรก ไม่ได้ทดสอบการใช้ credential ส่วนรายชื่อกลุ่มไม่ใช่หลักฐานจากระบบของเรา
+  - c: mitre-attack
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      ข้อมูลจาก DC และ server มีดังนี้
+
+      ```
+      4769  ServiceName=svc_sql, svc_backup, svc_web (+37 SPN)  TicketEncryptionType=0x17  Client=10.10.30.21  03:02-03:04
+      4624  LogonType=3  TargetUserName=svc_sql  IpAddress=10.10.30.21  Host=DB-01  05:47
+      ```
+
+      ลำดับการ map ATT&CK ใดมีหลักฐานรองรับดีที่สุด
+    a: "T1558.003 Kerberoasting แล้วตามด้วย T1078.002 Valid Accounts: Domain Accounts"
+    x:
+      - T1003.001 LSASS Memory แล้วตามด้วย T1021.001 Remote Desktop Protocol
+      - T1110.001 Password Guessing แล้วตามด้วย T1078.002 Valid Accounts เพราะมีการขอ ticket จำนวนมากในเวลาสั้นจากเครื่องเดียว
+      - T1558.001 Golden Ticket แล้วตามด้วย T1021.002 SMB/Windows Admin Shares
+    why: |
+      การขอ service ticket ที่เข้ารหัสแบบ RC4 (0x17) ให้ SPN จำนวนมากจากเครื่องเดียวในสองนาทีคือลักษณะของ Kerberoasting ราว 2 ชั่วโมงต่อมา บัญชี `svc_sql` ซึ่งอยู่ในรายการนั้นก็ logon จากเครื่องเดียวกัน จึงสอดคล้องกับการ crack รหัสผ่านได้แล้วนำบัญชีโดเมนไปใช้ Password Guessing จะทิ้ง 4625 หรือ 4771 ที่ล้มเหลวจำนวนมาก ไม่ใช่ 4769 ที่สำเร็จ ส่วน LogonType 3 ไม่ใช่ RDP
+  - c: mitre-attack
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      ทีมนำ layer ของ technique ที่พบในเหตุการณ์ (T1566.001, T1059.001, T1053.005, T1003.001, T1021.001) ไปซ้อนกับ layer ของกลุ่ม APT-X ใน Navigator แล้วพบว่าตรงกันทั้ง 5 ตัว ผู้จัดการต้องการให้รายงานระบุว่า "APT-X เป็นผู้โจมตี" ข้อใดเป็นการตอบที่ถูกต้องที่สุด
+    a: technique เหล่านี้ใช้กันแพร่หลายในหลายกลุ่ม จึงใช้จัดลำดับการ hunt ได้ แต่เป็นหลักฐาน attribution ที่อ่อน
+    x:
+      - ระบุว่าเป็น APT-X ด้วยความเชื่อมั่นสูง เพราะตรงกันครบ 100% ของ technique ที่พบในเหตุการณ์
+      - ระบุว่าไม่ใช่ APT-X เพราะกลุ่มนี้มี technique ใน ATT&CK มากกว่า 5 ตัว
+      - ระบุว่าเป็น APT-X ก็ต่อเมื่อพบ technique ของกลุ่มนี้ครบทุกตัวที่ ATT&CK บันทึกไว้ในหน้าของกลุ่มเท่านั้น
+    why: |
+      technique ระดับนี้ เช่น PowerShell และ Scheduled Task มีหลายกลุ่มที่ใช้ การที่ layer ซ้อนกันได้จึงไม่ได้แยก APT-X ออกจากกลุ่มอื่น เป็นได้แค่เบาะแสว่าควร hunt technique อื่นของกลุ่มนั้นต่อ การตรงกันครบ 100% ฟังดูน่าเชื่อ แต่เป็นการวัดจากชุดที่ไม่มีความจำเพาะ attribution ต้องใช้หลักฐานที่จำเพาะกว่านี้ เช่น infrastructure หรือ procedure เฉพาะของกลุ่ม พร้อมระบุระดับความเชื่อมั่น
+  - c: mitre-attack
+    d: 3
+    f: prioritization
+    q: |
+      หลังเหตุการณ์ ทีมมีงบปิดช่องว่าง detection ได้ 1 จุดในไตรมาสนี้ ข้อมูลมีดังนี้
+
+      - T1021.001 RDP: ผู้โจมตีใช้ในเหตุการณ์นี้ และ server ส่วนใหญ่ไม่ส่ง log เข้า SIEM
+      - T1566.001 Spearphishing Attachment: ใช้ในเหตุการณ์นี้ และ mail gateway ตรวจจับได้และทดสอบแล้ว
+      - T1200 Hardware Additions: ไม่พบในเหตุการณ์ และ intel ไม่พบว่ากลุ่มที่เล็งอุตสาหกรรมเดียวกันใช้
+      - T1059.001 PowerShell: ใช้ในเหตุการณ์ และมี Script Block Logging ที่ทดสอบแล้ว
+
+      ควรเลือกจุดใด
+    a: T1021.001 RDP เพราะถูกใช้จริงในเหตุการณ์ และยังไม่มี telemetry
+    x:
+      - T1566.001 เพราะเป็น initial access จึงสำคัญที่สุดเสมอ แม้ว่าจะตรวจจับได้และทดสอบแล้วก็ตาม
+      - T1200 เพราะยังไม่มี coverage เลย
+      - T1059.001 เพราะ PowerShell ถูกใช้มากที่สุดใน ATT&CK
+    why: |
+      การจัดลำดับควรเลือกจุดที่ทั้งถูกใช้จริง (หรือมี intel ว่าจะถูกใช้) และยังตรวจจับไม่ได้ RDP ตรงทั้งสองเงื่อนไข การเลือก initial access เพราะอยู่ต้นสายฟังดูดี แต่จุดนั้นมี detection ที่ทดสอบแล้ว ส่วน T1200 เป็นช่องว่างจริง แต่ไม่มีหลักฐานหรือ intel ว่าเกี่ยวข้องกับเรา
+  # ── diamond-model ──
+  - c: diamond-model
+    d: 1
+    f: concept-check
+    q: |
+      core features สี่อย่างของ Diamond Model of intrusion analysis คือข้อใด
+    a: Adversary, Capability, Infrastructure, Victim
+    x:
+      - Actor, Behavior, Location, Evidence
+      - Find, Fix, Finish, Exploit
+      - Reconnaissance, Delivery, Exploitation, Command and Control
+    why: |
+      Diamond Model (Caltagirone, Pendergast และ Betz, 2013) มองทุก event ว่ามี adversary ใช้ capability ผ่าน infrastructure ต่อ victim Actor, Behavior, Location, Evidence คือโครงสมมติฐาน ABLE ของ PEAK ส่วน Find, Fix, Finish, Exploit เป็นส่วนหนึ่งของ F3EAD
+  - c: diamond-model
+    d: 1
+    f: concept-check
+    q: |
+      ข้อใดเป็น **meta-feature** ใน Diamond Model ไม่ใช่ core feature
+    a: Timestamp
+    x:
+      - Victim
+      - Infrastructure
+      - Capability
+    why: |
+      meta-features คือข้อมูลประกอบของ event ได้แก่ Timestamp, Phase, Result, Direction, Methodology และ Resources ส่วน Victim, Infrastructure และ Capability เป็นจุดยอดของเพชร (core features) ร่วมกับ Adversary
+  - c: diamond-model
+    d: 1
+    f: concept-check
+    q: |
+      ใน Diamond Model **activity thread** คืออะไร
+    a: event หลายตัวที่เรียงตาม phase และเชื่อมกันด้วยความสัมพันธ์เชิงเหตุผล
+    x:
+      - รายชื่อ IOC ทั้งหมดที่ได้จากเหตุการณ์เดียว เรียงตามวันที่ที่พบ เพื่อส่งให้ SOC นำไปบล็อก
+      - กลุ่มผู้โจมตีที่ถูกระบุชื่อแล้วด้วยความเชื่อมั่นสูง
+      - ลำดับขั้นตอนของ playbook ที่ทีม IR ใช้ตอบสนอง
+    why: |
+      activity thread คือการนำ event มาเรียงตาม phase (เช่น ขั้นใน kill chain) แล้วเชื่อมด้วย arc ที่บอกว่าเหตุการณ์หนึ่งนำไปสู่อีกเหตุการณ์หนึ่ง arc ที่ยังไม่มีหลักฐานจะถูกบันทึกเป็นสมมติฐาน รายการ IOC ไม่มีโครงสร้างเชิงเหตุผลแบบนี้ ส่วนการจัดกลุ่มผู้โจมตีคือ activity group
+  - c: diamond-model
+    d: 1
+    f: concept-check
+    q: |
+      ใน Diamond Model infrastructure แบบ **Type 2** หมายถึงอะไร
+    a: infrastructure ของคนกลางที่ผู้โจมตีแอบใช้ เช่น เว็บไซต์ที่ถูกเจาะแล้วใช้วาง payload
+    x:
+      - infrastructure ที่ผู้โจมตีเป็นเจ้าของและควบคุมเองทั้งหมด
+      - infrastructure ภายในองค์กรของเหยื่อ ที่ผู้โจมตีใช้เป็นเป้าหมายสุดท้ายของการโจมตีครั้งนั้น
+      - ผู้ให้บริการอย่าง ISP หรือ registrar
+    why: |
+      Type 2 คือ infrastructure ของคนกลางที่อาจไม่รู้ตัว ซึ่งช่วยบังตัวผู้โจมตี ส่วน Type 1 คือของที่ผู้โจมตีควบคุมเองทั้งหมด และ service providers แยกเป็นอีกกลุ่ม ระบบของเหยื่อเป็นส่วนของ victim ไม่ใช่ infrastructure
+  - c: diamond-model
+    d: 2
+    f: scenario-decision
+    q: |
+      ทีมวิเคราะห์ backdoor ที่พบบนเครื่อง `WS-HR-03` แล้วได้โดเมน C2 `sync.example.org` ที่ฝังอยู่ใน config เป้าหมายตอนนี้คือหาว่ามีเครื่องอื่นในองค์กรติดด้วยหรือไม่ ควร pivot อย่างไรต่อ
+    a: จาก infrastructure ไปหา victim โดยค้น DNS และ proxy log ภายในเพื่อหาเครื่องที่ติดต่อโดเมนนี้
+    x:
+      - จาก infrastructure ไปหา adversary โดยค้น WHOIS และข่าวต่างประเทศเพื่อหาชื่อกลุ่มที่อยู่เบื้องหลังโดเมนนี้
+      - จาก capability ไปหา capability โดยส่ง sample ให้ sandbox หลายเจ้าเพื่อเทียบผล
+      - บล็อกโดเมนที่ firewall แล้วปิดเคส เพราะเป็นการตัดขั้น C2
+    why: |
+      เมื่อเป้าหมายคือ scope ภายใน การ pivot จาก infrastructure ไปหา victim ผ่าน log ภายในตอบคำถามได้ตรงที่สุด การหาชื่อกลุ่มอาจน่าสนใจ แต่ไม่ได้บอกว่าเครื่องใดของเราติด ส่วนการบล็อกแล้วปิดเคสทำให้เครื่องอื่นที่ติดแล้วยังคงอยู่ในระบบ
+  - c: diamond-model
+    d: 2
+    f: artifact-analysis
+    q: |
+      passive DNS ของ IP C2 ที่พบในเหตุการณ์ให้ผลดังนี้
+
+      ```
+      203.0.113.45  first_seen=2024-02-11  last_seen=2026-11-30  domains_resolved=412
+        sync.example.org        2026-10-20 .. 2026-11-30
+        bakery-shop.example.com 2025-01-03 .. 2026-11-30
+        clinic-dental.example.net 2024-06-18 .. 2026-11-30
+        ... (409 more)
+      ```
+
+      ข้อมูลนี้ **ไม่ได้** พิสูจน์ข้อใด
+    a: โดเมนอื่นที่ resolve ไปยัง IP เดียวกันเป็นของผู้โจมตีรายเดียวกัน
+    x:
+      - "`sync.example.org` resolve ไปยัง 203.0.113.45 ในช่วงที่เกิดเหตุการณ์"
+      - IP นี้ถูกใช้ร่วมกันโดยโดเมนจำนวนมาก ซึ่งเป็นลักษณะของ shared hosting หรือบริการ cloud ทั่วไป
+      - "`sync.example.org` เริ่ม resolve ไปยัง IP นี้หลังจากโดเมนอื่นบางโดเมน"
+    why: |
+      IP ที่มีมากกว่า 400 โดเมนและใช้งานต่อเนื่องหลายปีมักเป็น shared hosting การมีโดเมนอยู่บน IP เดียวกันจึงไม่ได้เชื่อมโยงเจ้าของเข้าด้วยกัน การ pivot จาก IP นี้ไปหาโดเมนอื่นให้ผลที่เชื่อถือได้ต่ำ ส่วนอีกสามข้ออ่านได้ตรงจากข้อมูลในตาราง
+  - c: diamond-model
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      สองเหตุการณ์ในปีเดียวกันใช้ RAT ตระกูลเดียวกันที่ขายและแจกจ่ายทั่วไปในฟอรัม แต่ C2 infrastructure ต่างกันทั้งหมด และเหยื่ออยู่คนละอุตสาหกรรม (โรงพยาบาลกับร้านค้าออนไลน์) สมมติฐานใดมีหลักฐานรองรับดีที่สุด
+    a: ยังสรุปไม่ได้ว่าเป็นผู้โจมตีเดียวกัน เพราะมีจุดร่วมเพียง capability ที่หาได้ทั่วไป
+    x:
+      - เป็นผู้โจมตีรายเดียวกัน เพราะใช้มัลแวร์ตระกูลเดียวกัน
+      - เป็นคนละผู้โจมตีแน่นอน เพราะ infrastructure ต่างกัน และผู้โจมตีรายเดียวจะไม่เปลี่ยน infrastructure ระหว่างเหยื่อสองรายในปีเดียวกัน
+      - เป็นผู้โจมตีเดียวกัน เพราะเหยื่อทั้งสองอยู่ในประเทศเดียวกัน
+    why: |
+      capability ที่ขายหรือแจกทั่วไปเป็นจุดร่วมที่อ่อน เพราะหลายกลุ่มใช้ได้ เมื่อ infrastructure และ victim ไม่ตรงกันเลย หลักฐานจึงไม่พอจะรวมเป็น activity group เดียวกัน แต่การฟันธงว่าเป็นคนละรายก็เกินหลักฐานเช่นกัน เพราะผู้โจมตีเปลี่ยน infrastructure ระหว่างเหยื่อได้
+  - c: diamond-model
+    d: 2
+    f: artifact-analysis
+    q: |
+      รายงานการวิเคราะห์ระบุว่า
+
+      > payload ถูกดาวน์โหลดจาก `https://www.faculty-arts.example.edu/wp-content/uploads/2026/11/doc.zip` ซึ่งเป็นเว็บไซต์ของมหาวิทยาลัยที่ถูกเจาะ ผู้ดูแลเว็บไม่ทราบเรื่อง
+
+      ใน Diamond Model เว็บไซต์นี้ควรถูกบันทึกเป็นอะไร
+    a: Infrastructure แบบ Type 2
+    x:
+      - Infrastructure แบบ Type 1
+      - Adversary
+      - Victim ของเหตุการณ์ที่กำลังสอบสวน
+    why: |
+      เว็บไซต์ของคนกลางที่ถูกเจาะแล้วใช้วาง payload โดยเจ้าของไม่รู้ตัว คือ infrastructure แบบ Type 2 Type 1 ต้องเป็นของที่ผู้โจมตีควบคุมเอง มหาวิทยาลัยเป็นเหยื่อของการเจาะเว็บในอีก event หนึ่ง แต่ใน event ที่เรากำลังสอบสวน เว็บไซต์นั้นทำหน้าที่เป็น infrastructure และการบันทึกเป็น adversary จะทำให้ attribution ผิด
+  - c: diamond-model
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      activity thread ของเหตุการณ์มี event ที่ยืนยันแล้วสองตัว คือ Delivery (อีเมลแนบ `invoice.iso` เวลา 09:12) และ C2 (beacon เริ่ม 09:16) แต่ยังไม่มีหลักฐานว่าไฟล์ถูกเปิดและติดตั้งอย่างไร ควรบันทึกช่วงที่ขาดนี้อย่างไร
+    a: บันทึกเป็น event สมมติฐาน (dashed arc) พร้อมระบุหลักฐานที่ต้องหา เช่น การ mount ISO และ process ที่เกิดหลัง 09:12
+    x:
+      - เติม Exploitation และ Installation ลงไปเป็นข้อเท็จจริง เพราะ kill chain บอกว่าขั้นเหล่านี้ต้องเกิด
+      - ลบ event Delivery ออก เพราะเชื่อมกับ C2 ไม่ได้
+      - ทิ้งช่องว่างไว้ ไม่ต้องบันทึกอะไร และรายงานเฉพาะสิ่งที่ยืนยันแล้ว เพราะการบันทึกสมมติฐานไว้ใน thread จะทำให้ผู้อ่านรายงานเข้าใจผิด
+    why: |
+      Diamond Model แยก arc ที่ยืนยันแล้วออกจาก arc ที่เป็นสมมติฐาน และใช้ช่องว่างเป็นตัวบอกว่าต้องหาหลักฐานอะไรต่อ การเติมเป็นข้อเท็จจริงทั้งที่ยังไม่มีหลักฐานคือการเอาโมเดลมาแทนหลักฐาน ส่วนการไม่บันทึกอะไรเลยก็ทำให้เสียแนวทางการตรวจต่อ
+  - c: diamond-model
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      C2 ของเหตุการณ์คือ `203.0.113.77` ผู้โจมตีเริ่มใช้ IP นี้ตั้งแต่ 2026-10-15 (ดูจาก passive DNS ของโดเมน C2 และ beacon แรกในเครือข่ายเรา) ทีมพบว่าบริษัทคู่ค้าเคยส่ง log ที่มี IP เดียวกันมาให้ โดยเป็นการเชื่อมต่อเมื่อ 2026-03-02 IP นี้เป็นของ VPS provider ที่หมุนเวียน IP ให้ลูกค้า ข้อสรุปใดมีหลักฐานรองรับดีที่สุด
+    a: ความเชื่อมโยงกับคู่ค้าอ่อนมาก เพราะ timestamp อยู่ก่อนที่ผู้โจมตีเริ่มใช้ IP นี้หลายเดือน
+    x:
+      - คู่ค้าถูกโจมตีโดยผู้โจมตีรายเดียวกันก่อนเรา จึงควรประกาศว่าเป็นแคมเปญที่ต่อเนื่องจากคู่ค้า และแจ้งคู่ค้าให้เริ่ม incident response ทันที
+      - คู่ค้าน่าจะเป็นต้นทางของการโจมตีเข้ามายังเรา
+      - IP เดียวกันแปลว่าเป็น infrastructure เดียวกันเสมอ จึงรวมสอง event เป็น activity thread เดียว
+    why: |
+      meta-feature Timestamp ใช้หักล้างความเชื่อมโยงได้ การเชื่อมต่อของคู่ค้าเกิดก่อนที่ผู้โจมตีจะเริ่มใช้ IP นี้หลายเดือน และ IP ของ VPS ถูกหมุนเวียนให้ลูกค้าคนอื่นได้ จึงน่าจะเป็นผู้ใช้คนละราย การรีบประกาศว่าเป็นแคมเปญต่อเนื่องจากคู่ค้าคือการ pivot จาก infrastructure โดยไม่ตรวจเวลา ถ้าต้องการยืนยันจริง ต้องมีหลักฐานจากช่วงเวลาที่ซ้อนกัน
+  - c: diamond-model
+    d: 3
+    f: scenario-decision
+    q: |
+      วันที่สองของ investigation ทีมยืนยัน capability (backdoor ที่ทำเอง ไม่พบในแหล่งสาธารณะ) และ infrastructure (โดเมน C2 สองโดเมน) ได้แล้ว ยังไม่มีข้อมูลด้าน adversary ผู้บริหารขอคำตอบภายในวันนี้ว่า "ใครโจมตีเรา" ทีมควรรายงานอย่างไร
+    a: ระบุว่า adversary ยังไม่ทราบ ตั้งชื่อเป็น activity group ภายใน และรายงานสิ่งที่ยืนยันแล้วกับผลต่อการตัดสินใจ
+    x:
+      - เลือกกลุ่ม APT ที่ vendor report ล่าสุดพูดถึงมากที่สุดแล้วรายงานไป เพื่อให้ผู้บริหารมีคำตอบตามที่ขอภายในวันนี้
+      - ปฏิเสธที่จะรายงานจนกว่าจะรู้ชื่อผู้โจมตี
+      - รายงานว่าเป็นกลุ่มที่รัฐสนับสนุน เพราะมัลแวร์ทำเองซึ่งต้องใช้ทรัพยากรสูง
+    why: |
+      เมื่อจุดยอด adversary ยังว่าง วิธีที่ถูกคือบอกตรง ๆ ว่ายังไม่ทราบ ใช้ชื่อ activity group ภายในเพื่อติดตาม และรายงานสิ่งที่ยืนยันแล้ว เช่น infrastructure ที่บล็อกได้และ scope ที่รู้แล้ว การหยิบชื่อกลุ่มจาก vendor report เป็นการเดาที่ทำให้ผู้บริหารตัดสินใจผิดได้ ส่วนมัลแวร์ที่ทำเองบอกเพียงว่าผู้โจมตีมีความสามารถ ไม่ได้บอกว่ารัฐสนับสนุน
+  - c: diamond-model
+    d: 3
+    f: prioritization
+    q: |
+      ทีมมีเวลาจำกัด และเป้าหมายเร่งด่วนคือหาเครื่องที่ติดทั้งหมดในองค์กรก่อน containment พรุ่งนี้ มีทาง pivot ให้เลือกดังนี้ ควรทำทางใดก่อน
+    a: ค้นใน EDR และ DNS log ทั้งองค์กร หาเครื่องที่มี hash หรือติดต่อโดเมน C2 ที่ยืนยันแล้ว
+    x:
+      - ค้น passive DNS หาโดเมนอื่นบน IP เดียวกับ C2 แล้วทำรายการไว้ใช้บล็อกต่อในอนาคตทั้งหมด เพื่อให้ครอบคลุม infrastructure ของผู้โจมตีให้มากที่สุด
+      - ค้นหา forum ใต้ดินเพื่อหาว่าใครขาย backdoor ตัวนี้
+      - วิเคราะห์ socio-political ว่าทำไมผู้โจมตีเลือกบริษัทเรา
+    why: |
+      เมื่อเป้าหมายคือ scope ก่อน containment การ pivot จาก capability และ infrastructure ที่ยืนยันแล้วไปหา victim ภายในตอบคำถามได้ตรงที่สุด การขยาย infrastructure ผ่าน passive DNS มีประโยชน์ระยะยาว แต่ไม่ได้บอกว่าเครื่องใดของเราติด ส่วนการหาผู้ขายและแรงจูงใจไม่ช่วย containment ในวันพรุ่งนี้
+  # ── iocs-pyramid-of-pain ──
+  - c: iocs-pyramid-of-pain
+    d: 1
+    f: concept-check
+    q: |
+      Pyramid of Pain ของ David Bianco เรียงชนิด indicator จาก **ล่างสุด** (ผู้โจมตีเปลี่ยนได้ง่ายที่สุด) ไป **บนสุด** อย่างไร
+    a: Hash values, IP addresses, Domain names, Network/Host artifacts, Tools, TTPs
+    x:
+      - IP addresses, Hash values, Tools, Domain names, TTPs, Network/Host artifacts
+      - TTPs, Tools, Network/Host artifacts, Domain names, IP addresses, Hash values
+      - Domain names, IP addresses, Hash values, Tools, Network/Host artifacts, TTPs
+    why: |
+      ฐานของพีระมิดคือ hash ซึ่งเปลี่ยนได้ง่ายมาก (trivial) ตามด้วย IP (easy), โดเมน (simple), network/host artifacts (annoying), tools (challenging) และ TTPs (tough) ที่ยอด ลำดับที่ขึ้นต้นด้วย TTPs คือลำดับเดียวกันที่กลับหัว ซึ่งไม่ตรงกับคำถามที่ให้เริ่มจากล่างสุด
+  - c: iocs-pyramid-of-pain
+    d: 1
+    f: concept-check
+    q: |
+      ตาม TLP 2.0 ของ FIRST ข้อมูลที่ติดป้าย **TLP:AMBER+STRICT** ส่งต่อได้ถึงใคร
+    a: เฉพาะคนภายในองค์กรของผู้รับเท่านั้น ตามความจำเป็น
+    x:
+      - ภายในองค์กรของผู้รับและลูกค้าขององค์กร ตามความจำเป็น
+      - ทุกคนในชุมชนเดียวกัน เช่น สมาชิก ISAC แต่ห้ามเผยแพร่ต่อสาธารณะ
+      - เฉพาะบุคคลที่ผู้ส่งระบุชื่อไว้ในการประชุมหรืออีเมลเท่านั้น
+    why: |
+      AMBER+STRICT จำกัดการส่งต่อไว้เฉพาะภายในองค์กรของผู้รับ ส่วน TLP:AMBER แบบปกติส่งต่อให้ลูกค้าขององค์กรได้ด้วย ชุมชนเดียวกันคือ TLP:GREEN และการจำกัดไว้เฉพาะผู้รับที่ระบุชื่อคือ TLP:RED
+  - c: iocs-pyramid-of-pain
+    d: 1
+    f: concept-check
+    q: |
+      ความต่างระหว่าง **STIX** กับ **TAXII** คือข้อใด
+    a: STIX คือรูปแบบข้อมูลที่ใช้อธิบาย threat intel ส่วน TAXII คือโปรโตคอลที่ใช้รับส่งข้อมูลนั้น
+    x:
+      - STIX คือโปรโตคอลรับส่ง ส่วน TAXII คือรูปแบบข้อมูล JSON
+      - STIX ใช้ติดป้ายระดับการแบ่งปัน ส่วน TAXII ใช้ให้คะแนนความน่าเชื่อถือของแหล่งข้อมูลตามระบบ Admiralty ของ NATO
+      - STIX ใช้กับ IOC อย่างเดียว ส่วน TAXII ใช้กับ TTP อย่างเดียว
+    why: |
+      STIX 2.1 คือรูปแบบ JSON ที่มี object เช่น Indicator, Malware และ Relationship ส่วน TAXII 2.1 คือ API บน HTTPS สำหรับรับส่ง STIX การสลับบทบาทของทั้งสองเป็นความสับสนที่พบบ่อย ส่วนการติดป้ายการแบ่งปันเป็นหน้าที่ของ TLP
+  - c: iocs-pyramid-of-pain
+    d: 1
+    f: concept-check
+    q: |
+      ทำไม IOC ประเภท **IP address** จึงมีอายุใช้งาน (shelf life) สั้น
+    a: เพราะผู้โจมตีย้ายได้ง่าย และ IP ของ cloud อาจถูกส่งต่อให้คนอื่น
+    x:
+      - เพราะ IPv4 ถูกยกเลิกแล้ว IOC ทุกตัวจึงต้องเป็น IPv6
+      - เพราะ firewall เก็บ IP blocklist ได้ไม่เกิน 30 วัน
+      - เพราะ IP ทุกตัวที่ผู้โจมตีใช้จะถูก ISP ระงับโดยอัตโนมัติภายในไม่กี่ชั่วโมงหลังจากมีรายงาน
+    why: |
+      IP อยู่ระดับ easy ในพีระมิด ผู้โจมตีย้ายเซิร์ฟเวอร์ได้ในเวลาไม่นาน และ IP ที่เลิกใช้แล้วอาจถูก cloud provider ส่งต่อให้ลูกค้ารายอื่นที่ไม่เกี่ยวข้อง IOC จึงต้องมีวันหมดอายุ ส่วนความเชื่อว่า ISP ระงับ IP ให้อัตโนมัติไม่เป็นความจริง
+  - c: iocs-pyramid-of-pain
+    d: 2
+    f: artifact-analysis
+    q: |
+      วันนี้คือ 2026-12-19 ทีมได้รับ STIX object นี้จาก ISAC
+
+      ```json
+      {
+        "type": "indicator",
+        "spec_version": "2.1",
+        "pattern": "[ipv4-addr:value = '198.51.100.23']",
+        "pattern_type": "stix",
+        "valid_from": "2026-09-01T00:00:00Z",
+        "valid_until": "2026-10-01T00:00:00Z"
+      }
+      ```
+
+      การใช้งานใดเหมาะสมที่สุด
+    a: ค้นย้อนหลังใน log ช่วง 1 ก.ย. ถึง 1 ต.ค. 2026 แต่ไม่นำไปบล็อกหรือตั้ง alert ถาวร
+    x:
+      - เพิ่มลง firewall blocklist ถาวร เพราะ IP ที่เคยเป็น C2 ย่อมไม่ปลอดภัยตลอดไป
+      - ทิ้ง indicator นี้ไปทั้งหมด เพราะหมดอายุแล้ว
+      - ตั้ง alert ระดับวิกฤติสำหรับทุกการเชื่อมต่อไปยัง IP นี้ตั้งแต่วันนี้เป็นต้นไป เพื่อไม่ให้พลาดหากผู้โจมตีกลับมาใช้ IP เดิมอีก
+    why: |
+      `valid_until` บอกว่าหลัง 1 ต.ค. 2026 indicator นี้ไม่ควรใช้ตรวจจับปัจจุบันแล้ว แต่ยังมีค่าสำหรับค้นย้อนหลังในช่วงเวลาที่ indicator ยังใช้ได้ เพื่อหาว่าเราเคยถูกโจมตีหรือไม่ การบล็อกถาวรเสี่ยงต่อ false positive เพราะ IP อาจถูกส่งต่อให้ผู้ใช้อื่นแล้ว ส่วนการทิ้งไปเลยก็ทำให้เสียโอกาสในการ retro-hunt
+  - c: iocs-pyramid-of-pain
+    d: 2
+    f: scenario-decision
+    q: |
+      ทีมได้รับรายงาน IOC ที่ติดป้าย **TLP:AMBER** จาก CERT ระดับชาติ การกระทำใดอยู่ในขอบเขตที่อนุญาต
+    a: ส่งให้ทีม SOC และทีม server ขององค์กรที่ต้องบล็อกและค้นหา IOC เหล่านั้น
+    x:
+      - โพสต์ลงกลุ่มสาธารณะของผู้ดูแลระบบในอุตสาหกรรม เพื่อให้หลายองค์กรได้ป้องกันได้ทันเวลา
+      - เผยแพร่ใน blog ขององค์กรเพื่อเตือนลูกค้าทั่วไป
+      - ส่งต่อให้ผู้สื่อข่าวที่ติดต่อมาสอบถาม
+    why: |
+      TLP:AMBER อนุญาตให้ส่งต่อภายในองค์กรของผู้รับ (และลูกค้าขององค์กร) ตามความจำเป็นต้องรู้ ทีมภายในที่ต้องใช้ IOC จึงอยู่ในขอบเขต การโพสต์ลงกลุ่มอุตสาหกรรมดูเหมือนช่วยเหลือ แต่เกินขอบเขตของ AMBER ถ้าต้องการแบ่งปันกว้างขึ้นต้องขออนุญาตผู้ส่งก่อน
+  - c: iocs-pyramid-of-pain
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      vendor report เผยแพร่ SHA-256 ของ loader 12 ค่าจากแคมเปญที่เล็งบริษัทขนส่ง ทีมค้นใน EDR ทั้งองค์กรย้อนหลัง 90 วันแล้วไม่พบเลย ข้อสรุปใดมีหลักฐานรองรับดีที่สุด
+    a: ยืนยันได้แค่ว่าไม่พบไฟล์ที่ตรง hash เหล่านี้ ควร hunt ต่อด้วยพฤติกรรมของแคมเปญ
+    x:
+      - องค์กรไม่ได้ถูกแคมเปญนี้โจมตี และปิดการตรวจสอบได้
+      - EDR ทำงานผิดพลาด เพราะ vendor report ระบุว่าแคมเปญเล็งบริษัทขนส่งทุกแห่ง จึงต้องเปลี่ยน EDR
+      - hash ทั้งหมดผิด เพราะถ้าถูกต้องจะต้องพบอย่างน้อยหนึ่งค่า
+    why: |
+      hash อยู่ฐานของพีระมิด ผู้โจมตีอาจ recompile หรือ pack loader ใหม่ให้เหยื่อแต่ละราย การไม่พบ hash จึงพิสูจน์ได้แค่ว่าไม่มีไฟล์ชุดนั้น ไม่ได้พิสูจน์ว่าไม่ถูกโจมตี การ hunt ตาม artifact และ TTP ของแคมเปญจึงจำเป็น การสรุปว่าปลอดภัยจึงเป็นการตีความ absence of evidence ผิด
+  - c: iocs-pyramid-of-pain
+    d: 2
+    f: prioritization
+    q: |
+      ทีม detection มีเวลาพอทำงานได้ 1 ชิ้นในสัปดาห์นี้ ตาม Pyramid of Pain งานใดสร้างความลำบากให้ผู้โจมตีได้มากที่สุด
+    a: rule ตรวจจับ process ที่ไม่ใช่ระบบเปิด handle เพื่ออ่าน memory ของ `lsass.exe`
+    x:
+      - นำเข้า hash มัลแวร์ 5,000 ค่าจาก feed สาธารณะลง EDR blocklist ให้ครบทุกค่า
+      - บล็อก IP ของ C2 จากเหตุการณ์ล่าสุดที่ firewall
+      - บล็อกโดเมน C2 จากเหตุการณ์ล่าสุดที่ DNS
+    why: |
+      การตรวจจับพฤติกรรมการเข้าถึง memory ของ LSASS อยู่ระดับ TTP ผู้โจมตีต้องเปลี่ยนวิธีขโมย credential จึงจะหลบได้ ส่วน hash, IP และโดเมนอยู่ระดับล่างและเปลี่ยนได้ในเวลาไม่นาน hash จำนวนมากฟังดูครอบคลุม แต่ไม่ได้เพิ่มต้นทุนให้ผู้โจมตีที่ compile ใหม่ได้ตลอด
+  - c: iocs-pyramid-of-pain
+    d: 2
+    f: artifact-analysis
+    q: |
+      IOC IP `192.0.2.80` จาก feed ทำให้เกิด match ใน proxy log จำนวนมาก
+
+      ```
+      2026-12-18T08:01:12Z 10.10.40.15 CONNECT 192.0.2.80:443 sni=static.shop-cdn.example.com bytes=48211
+      2026-12-18T08:01:19Z 10.10.41.22 CONNECT 192.0.2.80:443 sni=static.shop-cdn.example.com bytes=51002
+      2026-12-18T08:02:03Z 10.10.12.07 CONNECT 192.0.2.80:443 sni=static.shop-cdn.example.com bytes=47730
+      ... (2,140 rows from 1,380 hosts today)
+      ```
+
+      การตีความใดเหมาะสมที่สุด
+    a: น่าจะเป็น CDN edge ที่ใช้ร่วมกัน match นี้จึงอ่อน ควรดู SNI, domain และรูปแบบการเชื่อมต่อของแต่ละเครื่อง
+    x:
+      - เครื่อง 1,380 เครื่องถูกเจาะแล้ว ต้องแยกออกจากเครือข่ายทั้งหมดทันที
+      - feed ผิดทั้ง feed จึงควรเลิกใช้ feed นี้ถาวร
+      - บล็อก IP นี้ที่ firewall ทันที เพราะ IOC จาก feed ได้รับการยืนยันแล้ว และ SNI ปลอมได้ง่ายจึงไม่ต้องดู
+    why: |
+      การเชื่อมต่อจากเครื่องจำนวนมากไปยัง SNI เดียวกันของ CDN ที่ดูปกติ เป็นลักษณะของ IP ที่ใช้ร่วมกันซึ่งทำให้ IOC แบบ IP เกิด false positive ควรแยกเครื่องที่ผิดปกติด้วย SNI หรือ domain อื่นที่ขอ จังหวะ beacon และ process ต้นทาง การแยกเครื่อง 1,380 เครื่องเพราะ match IP เดียวเป็นการเชื่อ IOC ที่ไม่มี context ส่วนการบล็อกทันทีจะทำให้บริการที่ถูกต้องใช้ไม่ได้
+  - c: iocs-pyramid-of-pain
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      ทีมได้รับ IOC โดเมน `portal-sync.example.net` ข้อมูล WHOIS บอกว่าโดเมนนี้หมดอายุแล้วถูกจดใหม่เมื่อ 2026-08-10 และแคมเปญเริ่มใช้หลังวันนั้น การค้น DNS log พบสองเครื่อง
+
+      ```
+      WS-SALES-02  2026-05-14 09:30  query portal-sync.example.net  (1 ครั้ง)
+      WS-FIN-11    2026-11-02 ถึงปัจจุบัน  query ทุก ~300 วินาที
+      ```
+
+      ข้อสรุปใดมีหลักฐานรองรับดีที่สุด
+    a: "`WS-FIN-11` น่าสงสัยสูง ส่วน `WS-SALES-02` น่าจะติดต่อเจ้าของโดเมนรายเก่า จึงมีน้ำหนักต่ำ"
+    x:
+      - ทั้งสองเครื่องถูกเจาะ โดย `WS-SALES-02` เป็นเครื่องแรก เพราะติดต่อโดเมนก่อน
+      - ทั้งสองเครื่องไม่น่ากังวล เพราะ DNS query ไม่ได้พิสูจน์ว่ามีการรับส่งข้อมูลจริง
+      - "`WS-SALES-02` น่าสงสัยกว่า เพราะ query ครั้งเดียวแบบเงียบ ๆ เป็นลักษณะของผู้โจมตีที่ระวังตัว"
+    why: |
+      query ของ `WS-SALES-02` เกิดก่อนโดเมนถูกจดใหม่ จึงน่าจะเป็นการติดต่อกับเจ้าของรายเก่า ซึ่งเป็นปัญหาเรื่อง shelf life และ context ของ IOC ส่วน `WS-FIN-11` query เป็นจังหวะสม่ำเสมอในช่วงที่แคมเปญใช้โดเมนนี้ จึงเข้ากับ beacon การเรียง `WS-SALES-02` เป็นเครื่องแรกตามลำดับเวลาจึงไม่ได้คำนึงถึงการเปลี่ยนเจ้าของโดเมน
+  - c: iocs-pyramid-of-pain
+    d: 3
+    f: scenario-decision
+    q: |
+      หลังปิดเหตุการณ์ ทีมต้องการแบ่งปันสิ่งที่พบให้ ISAC ของอุตสาหกรรม ข้อมูลที่มีประกอบด้วย IOC, Sigma rule ที่ตรวจพฤติกรรมของผู้โจมตี และ proxy log ดิบที่มีชื่อผู้ใช้และ URL ส่วนตัวของพนักงาน ควรแบ่งปันอย่างไร
+    a: ส่ง Sigma rule และ IOC พร้อม context และวันหมดอายุ ติด TLP ให้เหมาะ และตัดข้อมูลที่ระบุตัวพนักงานออก
+    x:
+      - ส่ง proxy log ดิบทั้งหมด เพื่อให้สมาชิกวิเคราะห์ได้เองอย่างครบถ้วนที่สุด
+      - ส่งเฉพาะ hash ของมัลแวร์ เพราะเป็น IOC ที่แม่นยำที่สุดและไม่มีข้อมูลส่วนบุคคล
+      - ไม่แบ่งปันอะไรเลย เพราะการเปิดเผยว่าเคยถูกโจมตีอาจทำให้องค์กรเสียชื่อเสียงและเสี่ยงต่อการถูกฟ้องร้อง
+    why: |
+      สิ่งที่มีค่าที่สุดสำหรับผู้รับคือ detection เชิงพฤติกรรม (ระดับบนของพีระมิด) และ IOC ที่มี context กับวันหมดอายุ ติด TLP เพื่อกำหนดขอบเขตการส่งต่อ และตัดข้อมูลส่วนบุคคลออก log ดิบมีข้อมูลส่วนบุคคลของพนักงานและเกินความจำเป็น ส่วนการส่งเฉพาะ hash ให้ประโยชน์น้อยที่สุด เพราะผู้โจมตีเปลี่ยน hash ได้ทันที
+  - c: iocs-pyramid-of-pain
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      หลังทีมบล็อก IP และ hash ของ implant ภายในหนึ่งวัน ผู้โจมตีกลับมาด้วย IP และ hash ใหม่ แต่ implant ทุกตัวยังสร้าง named pipe รูปแบบ `\\.\pipe\msupd_<4 hex>` และติดตั้ง service ชื่อ `MsUpdSvc` เหมือนเดิม การตัดสินใจใดดีที่สุดสำหรับรอบถัดไป
+    a: hunt และสร้าง detection จาก named pipe และ service name ซึ่งเป็น host artifacts ที่ผู้โจมตีไม่ได้เปลี่ยน
+    x:
+      - บล็อก IP และ hash ชุดใหม่ต่อไปทุกครั้งที่พบ เพราะเป็นวิธีที่เร็วและแม่นยำที่สุด
+      - รอจนกว่าจะได้ hash ครบทุกตัวของมัลแวร์ตระกูลนี้จาก vendor แล้วนำมาบล็อกทั้งหมดในครั้งเดียว
+      - สรุปว่าเป็นผู้โจมตีคนละราย เพราะ IP และ hash ไม่ตรงกับรอบแรก
+    why: |
+      ผู้โจมตีเปลี่ยนสิ่งที่อยู่ระดับล่าง (IP, hash) ได้ในวันเดียว แต่ยังคง artifact ที่อยู่สูงกว่าในพีระมิด detection บน named pipe และ service name จะบังคับให้ผู้โจมตีต้องแก้เครื่องมือ การไล่บล็อก IP และ hash ต่อไปเรื่อย ๆ ทำให้ทีมตามหลังทุกรอบ ส่วน artifact ที่เหมือนเดิมกลับชี้ว่าน่าจะเป็นผู้โจมตีหรือเครื่องมือเดิม ไม่ใช่คนละราย
+  # ── threat-intel-for-ir ──
+  - c: threat-intel-for-ir
+    d: 1
+    f: concept-check
+    q: |
+      intel ระดับ **strategic** เหมาะกับผู้ใช้กลุ่มใดมากที่สุด
+    a: ผู้บริหารและบอร์ด ที่ต้องตัดสินใจเรื่องความเสี่ยงและการลงทุนระยะยาว
+    x:
+      - SOC analyst ที่ต้องการ IOC สำหรับบล็อกที่ firewall วันนี้
+      - detection engineer ที่ต้องการ Sigma rule ใหม่
+      - responder ที่กำลังค้น Event ID 4624 บนเครื่องที่ถูกเจาะ เพื่อหาบัญชีที่ผู้โจมตีใช้เคลื่อนที่ข้ามเครื่อง
+    why: |
+      strategic intel ตอบคำถามระยะยาว เช่น แนวโน้มภัยในอุตสาหกรรมและสิ่งที่ควรลงทุน จึงเหมาะกับผู้บริหาร ส่วน IOC และ Sigma rule เป็น tactical intel สำหรับผู้ปฏิบัติงานที่นำไปใช้ได้ทันที
+  - c: threat-intel-for-ir
+    d: 1
+    f: concept-check
+    q: |
+      ขั้นของ **F3EAD** เรียงถูกต้องตามข้อใด
+    a: Find, Fix, Finish, Exploit, Analyze, Disseminate
+    x:
+      - Find, Filter, Fix, Evaluate, Act, Document
+      - Fix, Find, Finish, Analyze, Exploit, Disseminate
+      - Find, Fix, Finish, Escalate, Assess, Defend
+    why: |
+      F3EAD คือ Find, Fix, Finish ในฝั่ง operations แล้วตามด้วย Exploit, Analyze, Disseminate ในฝั่ง intelligence ลำดับที่สลับ Find กับ Fix ผิด เพราะต้องรู้ก่อนว่าภัยคืออะไร (Find) แล้วจึงหาตำแหน่งในเครือข่าย (Fix) และ Exploit ต้องมาก่อน Analyze เพราะต้องเก็บข้อมูลก่อนจึงจะวิเคราะห์ได้
+  - c: threat-intel-for-ir
+    d: 1
+    f: concept-check
+    q: |
+      ข้อใดเป็นตัวอย่างของ intel ระดับ **tactical**
+    a: Sigma rule และรายการ IOC พร้อมวันหมดอายุ ที่ SOC นำไปใช้ได้ทันที
+    x:
+      - รายงานหนึ่งหน้าสำหรับบอร์ด ว่าด้วยแนวโน้มการถูกเรียกค่าไถ่ในอุตสาหกรรมสาธารณสุขของภูมิภาคในสามปีข้างหน้า
+      - การประเมินเจตนาและความสามารถของแคมเปญที่กำลังเล็งองค์กรในภูมิภาค
+      - งบประมาณด้านความปลอดภัยของปีหน้า
+    why: |
+      tactical intel คือ TTPs, IOCs และ detection ที่ผู้ปฏิบัติงานนำไปใช้ได้ทันที รายงานแนวโน้มสำหรับบอร์ดเป็น strategic ส่วนการประเมินเจตนาและความสามารถของแคมเปญเป็น operational ส่วนงบประมาณเป็นการตัดสินใจที่ intel ช่วยสนับสนุน ไม่ใช่ตัว intel
+  - c: threat-intel-for-ir
+    d: 1
+    f: concept-check
+    q: |
+      **Priority Intelligence Requirement (PIR)** ที่ดีควรมีลักษณะอย่างไร
+    a: เป็นคำถามที่เจาะจงและผูกกับการตัดสินใจที่ผู้ใช้ intel ต้องทำ
+    x:
+      - เป็นรายการ IOC ทุกตัวที่ feed ส่งมาให้ในแต่ละวัน
+      - ครอบคลุมภัยทุกประเภทให้กว้างที่สุด เพื่อไม่ให้พลาดอะไร
+      - เป็นรายชื่อกลุ่ม APT ทุกกลุ่มใน ATT&CK ที่องค์กรต้องติดตามข่าวให้ครบทุกสัปดาห์
+    why: |
+      requirement เป็นจุดเริ่มของ intelligence cycle ถ้าไม่เจาะจงและไม่ผูกกับการตัดสินใจ ทีมจะเก็บข้อมูลมากแต่นำไปใช้ไม่ได้ การตั้ง requirement ให้กว้างที่สุดฟังดูรัดกุม แต่ทำให้การเก็บข้อมูลไม่มีจุดโฟกัส ส่วนรายการ IOC เป็นผลผลิต ไม่ใช่ requirement
+  - c: threat-intel-for-ir
+    d: 2
+    f: scenario-decision
+    q: |
+      ทีม reset credential ลบ persistence และยืนยันแล้วว่าผู้โจมตีถูก evict ออกไป (Finish) ตาม F3EAD ทีมควรทำอะไรต่อ
+    a: Exploit คือรวบรวม artifacts, IOCs, TTPs และ timeline จากเหตุการณ์
+    x:
+      - Disseminate ทันที โดยส่งรายงานให้ผู้บริหารแล้วปิดเคส
+      - กลับไป Find เพื่อหาผู้โจมตีรายใหม่
+      - ลบ disk image และ log ที่เก็บไว้ เพื่อคืนพื้นที่ให้ระบบหลังจากเหตุการณ์จบลงแล้ว
+    why: |
+      หลัง Finish ฝั่ง intelligence เริ่มที่ Exploit คือการเก็บทุกอย่างที่ได้จากเหตุการณ์ เพื่อนำไป Analyze และ Disseminate ต่อ การข้ามไป Disseminate ทันทีจะได้รายงานที่ยังไม่ผ่านการวิเคราะห์ และไม่ได้ detection ใหม่ ส่วนการลบหลักฐานทำให้ Exploit ทำไม่ได้เลย
+  - c: threat-intel-for-ir
+    also: [credential-attacks]
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      intel จาก ISAC ระบุว่าแคมเปญที่กำลังเล็งโรงพยาบาลมักทำ Kerberoasting (T1558.003) หลังได้ initial access เหตุการณ์ของโรงพยาบาลสมมติแห่งหนึ่งมี initial access คล้ายกับที่รายงานบรรยาย ทีมควรใช้ intel นี้อย่างไร
+    a: ตั้งสมมติฐานที่ทดสอบได้ แล้วค้น Event ID 4769 ที่มี Ticket Encryption Type `0x17` จำนวนมากจากเครื่องเดียว
+    x:
+      - สรุปว่าเกิด Kerberoasting แล้ว และ reset รหัสผ่าน service account ทุกบัญชีโดยไม่ต้องตรวจ log
+      - ระบุในรายงานว่าผู้โจมตีคือแคมเปญนั้น เพราะ initial access ตรงกับที่รายงานบรรยายไว้
+      - ไม่ต้องใช้ intel นี้ เพราะ intel จากภายนอกไม่ได้มาจากเครือข่ายของเรา จึงไม่เกี่ยวข้องกับเหตุการณ์นี้
+    why: |
+      intel ที่ดีทำหน้าที่สร้างสมมติฐาน "ถ้ามี Kerberoasting จะต้องเห็นอะไรใน log" แล้วให้หลักฐานใน DC เป็นผู้ตัดสิน การสรุปว่าเกิดแล้วโดยไม่ตรวจ log คือการเอา intel มาแทนหลักฐาน และอาจทำให้พลาดเทคนิคที่ผู้โจมตีใช้จริง ส่วนการทิ้ง intel ไปเลยก็เสียทางลัดที่ช่วยให้รู้ว่าควรค้นตรงไหน
+  - c: threat-intel-for-ir
+    d: 2
+    f: artifact-analysis
+    q: |
+      threat intel platform แสดงรายการนี้
+
+      ```
+      indicator: update-check.example.org
+      source: Partner CERT feed
+      admiralty_rating: B3
+      first_reported: 2026-12-10
+      ```
+
+      `B3` ในระบบ Admiralty หมายถึงอะไร
+    a: แหล่ง usually reliable และข้อมูล possibly true
+    x:
+      - แหล่ง completely reliable และข้อมูล confirmed by other sources
+      - แหล่ง fairly reliable และข้อมูล doubtful
+      - ระดับความรุนแรงที่ 3 จาก 5 ของ indicator ซึ่งต้องบล็อกภายใน 3 วันหลังได้รับ
+    why: |
+      ระบบ Admiralty ให้คะแนนสองแกนแยกกัน ตัวอักษร A ถึง F คือความน่าเชื่อถือของแหล่ง (B = usually reliable) และตัวเลข 1 ถึง 6 คือความน่าเชื่อถือของข้อมูล (3 = possibly true) ไม่ใช่ระดับความรุนแรง แหล่งที่ดีจึงส่งข้อมูลที่ยังไม่ยืนยันมาได้ และควรตรวจสอบก่อนใช้ตัดสินใจครั้งใหญ่
+  - c: threat-intel-for-ir
+    d: 2
+    f: scenario-decision
+    q: |
+      วันแรกของเหตุการณ์ ยังไม่รู้ว่ามีเครื่องติดกี่เครื่อง และผู้โจมตียังมี C2 ที่ทำงานอยู่ CISO ขอให้ทีมใช้เวลาวันนี้หาว่า "เป็น APT กลุ่มไหน" ทีมควรตอบอย่างไร
+    a: ขอทำ scoping และ containment ก่อน แล้วรายงานสมมติฐานเรื่องกลุ่มพร้อมความเชื่อมั่นภายหลัง
+    x:
+      - ทุ่มทั้งทีมไปทำ attribution ตามคำขอ เพราะเมื่อรู้ชื่อกลุ่มแล้วจะรู้ทุกอย่างที่ผู้โจมตีจะทำต่อจาก ATT&CK
+      - ตอบชื่อกลุ่มที่เป็นข่าวล่าสุดเพื่อให้ CISO พอใจ แล้วกลับไปทำงานต่อ
+      - หยุด investigation ทั้งหมดจนกว่าจะมีคนจาก vendor มาช่วยระบุตัวกลุ่ม
+    why: |
+      เมื่อ scope ยังไม่รู้และ C2 ยังทำงานอยู่ คำถามที่ลดความเสียหายได้คือผู้โจมตีอยู่ตรงไหนและทำอะไรไปแล้ว ไม่ใช่ว่าเป็นใคร attribution แทบไม่เปลี่ยนขั้นตอน containment การทุ่มทั้งทีมไปทำ attribution เพราะเชื่อว่าชื่อกลุ่มจะบอกทุกอย่าง จึงเสี่ยงต่อ anchoring และทำให้เสียเวลาที่สำคัญ
+  - c: threat-intel-for-ir
+    d: 2
+    f: prioritization
+    q: |
+      ทีม IR ของโรงพยาบาลเอกชนสมมติจะเริ่มทำ threat intel program และเลือก intelligence requirement แรกได้ 1 ข้อ ควรเลือกข้อใด
+    a: กลุ่ม ransomware ใดที่กำลังโจมตีโรงพยาบาลในภูมิภาค และเข้ามาทางช่องทางใด
+    x:
+      - ภัยคุกคามทุกชนิดทั่วโลกที่อาจเกิดกับองค์กรใดก็ได้
+      - ข่าวการแฮกล่าสุดที่เป็นกระแสในสื่อสังคมออนไลน์แต่ละวัน
+      - รายชื่อกลุ่ม APT ทั้งหมดที่เคยถูกบันทึกในฐานข้อมูลสาธารณะ พร้อมประวัติการโจมตีของแต่ละกลุ่มนับตั้งแต่ก่อตั้ง
+    why: |
+      requirement ที่ดีต้องเจาะจงกับองค์กรและผูกกับการตัดสินใจ คำตอบเรื่องกลุ่มที่เล็งโรงพยาบาลและช่องทางเข้าช่วยกำหนดลำดับ hardening, detection และ playbook ได้ทันที รายชื่อกลุ่ม APT ทั้งหมดดูครบถ้วน แต่ไม่ได้ช่วยให้ตัดสินใจอะไร ส่วนข่าวกระแสรายวันไม่ได้ผ่านการคัดกรองตามความเกี่ยวข้อง
+  - c: threat-intel-for-ir
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      วันแรกทีมพบ Cobalt Strike beacon บน server หนึ่งเครื่อง จึงสรุปว่าเป็นกลุ่ม APT-Y ตาม vendor report และใช้เวลาสามวัน hunt TTP ของ APT-Y แต่ไม่พบเลย ระหว่างนั้นมีหลักฐานที่ถูกพักไว้ว่าการ deploy beacon ทำผ่านบัญชีของผู้รับเหมาที่ถูกยกเลิกสัญญาแล้ว และ logon มาจาก VPN ของผู้รับเหมาเอง ข้อใดสะท้อนการให้เหตุผลที่ถูกต้องที่สุด
+    a: ทีม anchoring กับ attribution แรก ควรตั้งสมมติฐานคู่แข่ง เช่น บัญชีผู้รับเหมาถูกขโมยหรือใช้โดยคนใน แล้วทดสอบกับหลักฐาน
+    x:
+      - ควร hunt TTP ของ APT-Y ต่ออีกหนึ่งสัปดาห์ เพราะการไม่พบแปลว่าผู้โจมตีซ่อนตัวเก่ง ซึ่งเป็นลักษณะของกลุ่ม APT
+      - Cobalt Strike เป็นของ APT-Y แน่นอน ส่วนเรื่องบัญชีผู้รับเหมาเป็นเรื่องบังเอิญ
+      - ปิดเคส เพราะ hunt สามวันไม่พบอะไร
+    why: |
+      Cobalt Strike ถูกใช้โดยหลายกลุ่ม จึงเป็นจุดเริ่มที่อ่อนสำหรับ attribution การที่ทีมพักหลักฐานเรื่องบัญชีผู้รับเหมาไว้เพราะไม่เข้ากับภาพ คือ anchoring ร่วมกับ confirmation bias การตีความว่าไม่พบเพราะผู้โจมตีซ่อนเก่ง ทำให้สมมติฐานหักล้างไม่ได้เลย จึงไม่ใช่การให้เหตุผลที่ดี
+  - c: threat-intel-for-ir
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      มัลแวร์ที่พบมี string ภาษาของประเทศหนึ่ง และ PE compile timestamp ส่วนใหญ่ตกในเวลาทำงานของ time zone ประเทศนั้น ผู้บริหารถามว่ารายงานควรระบุประเทศผู้โจมตีได้หรือไม่ ข้อใดเหมาะสมที่สุด
+    a: หลักฐานทั้งสองปลอมแปลงได้ง่าย จึงใช้ได้แค่สมมติฐานความเชื่อมั่นต่ำ และต้องมีหลักฐานจำเพาะกว่านี้
+    x:
+      - ระบุประเทศได้ด้วยความเชื่อมั่นสูง เพราะหลักฐานสองชิ้นสอดคล้องกัน
+      - ระบุว่าไม่ใช่ประเทศนั้นแน่นอน เพราะผู้โจมตีที่เก่งจะทิ้ง false flag เสมอ ดังนั้นหลักฐานที่ชี้ไปทางใดจึงต้องตีความกลับด้านทุกครั้ง
+      - ระบุประเทศได้ ถ้า vendor สองรายพูดเหมือนกัน
+    why: |
+      string ภาษาและ compile timestamp แก้ไขได้ง่าย และเคยถูกใช้เป็น false flag มาแล้ว เช่น กรณี Olympic Destroyer หลักฐานสองชิ้นที่ปลอมได้ง่ายไม่ได้เพิ่มความเชื่อมั่นมากนัก แต่การตีความกลับด้านทุกครั้งก็เป็นอคติอีกแบบหนึ่งที่ไม่มีหลักฐานรองรับ จึงควรระบุเป็นสมมติฐานพร้อมระดับความเชื่อมั่นต่ำ
+  - c: threat-intel-for-ir
+    d: 3
+    f: scenario-decision
+    q: |
+      หลังเหตุการณ์ ทีมต้อง Disseminate ให้สองกลุ่ม คือบอร์ดบริหารที่ประชุมสัปดาห์หน้า และ SOC ที่ใช้ SIEM รองรับ Sigma ชุดใดจับคู่ผู้รับกับสิ่งที่ส่งได้เหมาะสมที่สุด
+    a: บอร์ดได้สรุปผลกระทบทางธุรกิจและการลงทุนที่ควรทำ ส่วน SOC ได้ Sigma rule และ IOC พร้อม context
+    x:
+      - บอร์ดได้รายการ IOC และ ATT&CK ID ทั้งหมด ส่วน SOC ได้สรุปผลกระทบทางธุรกิจ
+      - ทั้งสองกลุ่มได้ technical report ฉบับเต็ม 80 หน้าชุดเดียวกัน เพื่อให้ข้อมูลตรงกัน
+      - บอร์ดได้ชื่อกลุ่มผู้โจมตีที่คาดว่าเป็นไปได้มากที่สุด ส่วน SOC ได้ proxy log ดิบทั้งหมดของช่วงเหตุการณ์ไว้ค้นเอง
+    why: |
+      Disseminate ต้องส่งในระดับที่ผู้รับนำไปใช้ตัดสินใจได้ บอร์ดต้องการ strategic intel เรื่องผลกระทบและการลงทุน ส่วน SOC ต้องการ tactical intel ที่นำไปใช้ใน SIEM ได้ทันที การส่ง IOC ให้บอร์ดคือการส่งผิดระดับ ส่วนรายงานฉบับเต็มชุดเดียวทำให้ทั้งสองกลุ่มต้องคัดเลือกเองว่าส่วนใดใช้ได้

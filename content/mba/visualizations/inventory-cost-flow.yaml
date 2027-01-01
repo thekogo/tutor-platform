@@ -1,0 +1,33 @@
+type: calculator
+title: "ลองปรับราคาซื้อ: FIFO กับถัวเฉลี่ยต่างกันเท่าไร"
+description: >-
+  สินค้าต้นงวด 100 หน่วยราคา 10 บาท ซื้อเพิ่ม 200 หน่วยราคา 12 บาท แล้วซื้อล็อตสุดท้าย 100 หน่วย
+  ปรับราคาล็อตสุดท้ายและจำนวนที่ขาย แล้วเทียบต้นทุนขายและสินค้าคงเหลือของสองวิธี
+config:
+  inputs:
+    - {id: last, kind: range, label: ราคาซื้อล็อตสุดท้าย, min: 6, max: 24, step: 1, default: 14, unit: " บาท"}
+    - {id: sold, kind: range, label: จำนวนที่ขาย, min: 50, max: 400, step: 10, default: 250, unit: " หน่วย"}
+  values:
+    - {id: pool, label: ต้นทุนรวมที่มีไว้ขาย, formula: 3400 + 100 * last, unit: " บาท"}
+    - {id: avg, label: ต้นทุนขาย (ถัวเฉลี่ย), formula: pool / 400 * sold, unit: " บาท"}
+    - {id: fifo, label: ต้นทุนขาย (FIFO), formula: "min(sold, 100) * 10 + max(min(sold - 100, 200), 0) * 12 + max(sold - 300, 0) * last", unit: " บาท"}
+    - {id: diff, label: กำไรขั้นต้น FIFO สูงกว่า, formula: avg - fifo, unit: " บาท"}
+  chart:
+    kind: bar
+    label: ต้นทุนขายและสินค้าคงเหลือ
+    unit: " บาท"
+    max: 5800
+    highlight: สินค้าคงเหลือ
+    bars:
+      - {label: "FIFO, ต้นทุนขาย", to: fifo}
+      - {label: "FIFO, คงเหลือ", to: pool - fifo, highlight: 1}
+      - {label: "ถัวเฉลี่ย, ต้นทุนขาย", to: avg}
+      - {label: "ถัวเฉลี่ย, คงเหลือ", to: pool - avg, highlight: 1}
+  messages:
+    - {when: sold == 400, tone: ok, text: "ขายหมด ทั้งสองวิธีให้ต้นทุนขายเท่ากัน วิธีนับเปลี่ยนแค่ว่าต้นทุนไปอยู่งวดไหน ไม่ได้เปลี่ยนยอดรวม"}
+    - {when: diff > 0.5, tone: info, text: "ต้นทุนเฉลี่ยสูงกว่าล็อตแรก ๆ FIFO ตัดของเก่าที่ถูกออกก่อน จึงแสดงกำไรสูงกว่า {{diff}} ทั้งที่เงินสดเท่าเดิม"}
+    - {when: diff < -0.5, tone: info, text: "ล็อตสุดท้ายราคาตกแรง FIFO ตัดของเก่าที่แพงกว่าออกก่อน กำไรจึงต่ำกว่าถัวเฉลี่ย"}
+    - {tone: info, text: "ที่ราคานี้สองวิธีให้ผลเท่ากันพอดี"}
+cases:
+  - {values: {pool: 4800, avg: 3000, fifo: 2800, diff: 200}, tone: info}
+  - {with: {sold: 400}, values: {avg: 4800, fifo: 4800}, tone: ok}

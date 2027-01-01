@@ -1,0 +1,29 @@
+type: calculator
+title: "ลองปรับ: จุดนี้ผิดปกติหรือแค่แกว่ง"
+description: >-
+  ขีดจำกัดควบคุมของค่าเฉลี่ยความหนาแผ่นอะไหล่ ปรับจำนวนชิ้นต่อครั้ง ความแปรปรวน และค่าเฉลี่ยที่วัดได้ แล้วดูว่าหลุดขีดจำกัดหรือไม่
+config:
+  inputs:
+    - {id: n, kind: range, label: สุ่มครั้งละ, min: 1, max: 16, step: 1, default: 4, unit: " ชิ้น"}
+    - {id: s, kind: range, label: σ ของแต่ละชิ้น, min: 0.2, max: 1, step: 0.1, default: 0.6, unit: " มม."}
+    - {id: m, kind: range, label: ค่าเฉลี่ยที่วัดได้, min: 48, max: 52, step: 0.1, default: 50.7, unit: " มม."}
+  values:
+    - {id: sx, label: σ ของค่าเฉลี่ย, formula: s / sqrt(n), digits: 2, unit: " มม."}
+    - {id: ucl, label: UCL, formula: 50 + 3 * sx, digits: 2, unit: " มม."}
+    - {id: lcl, label: LCL, formula: 50 - 3 * sx, digits: 2, unit: " มม."}
+  chart:
+    kind: line
+    x: {label: จำนวนชิ้นต่อครั้ง, unit: " ชิ้น", min: 1, max: 16, whole: true}
+    y: {label: ความหนาเฉลี่ย, unit: " มม.", digits: 2, min: 47, max: 53}
+    series:
+      - {label: UCL, formula: 50 + 3 * s / sqrt(x)}
+      - {label: LCL, formula: 50 - 3 * s / sqrt(x)}
+    marks: [{x: n, y: m, label: ที่วัดได้}]
+    references: [{at: 50, label: ค่ากลาง}]
+  messages:
+    - {when: m > ucl or m < lcl, tone: error, text: "หลุดช่วง {{lcl}} ถึง {{ucl}} เป็นสัญญาณสาเหตุพิเศษ ให้หยุดหาสาเหตุ เช่น วัตถุดิบล็อตเสียหรือเครื่องหลวม"}
+    - {tone: ok, text: "ยังอยู่ในช่วง {{lcl}} ถึง {{ucl}} เป็นความแปรปรวนปกติ ปรับเครื่องตอนนี้มีแต่จะแกว่งขึ้น แต่ถ้าสุ่มครั้งละมากขึ้น ช่วงจะแคบลงและจับการเลื่อนเล็ก ๆ ได้"}
+cases:
+  - {values: {sx: 0.3, ucl: 50.9, lcl: 49.1}, tone: ok}
+  - {with: {m: 51.2}, values: {ucl: 50.9}, tone: error}
+  - {with: {n: 9}, values: {ucl: 50.6}, tone: error}

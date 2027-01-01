@@ -1,0 +1,967 @@
+lessons:
+  - concept: replication
+    body_md: |
+      # Replication: leader-follower, multi-leader, leaderless and quorums
+
+      Replication keeps copies of the same data on several machines: for fault tolerance (survive a node or zone loss), read scaling, and lower latency (a copy near the user). The hard part is keeping the copies in agreement while data changes.
+
+      ## Key ideas
+
+      **Single-leader (leader-follower, primary-replica).** All writes go to one leader, which streams its change log to followers. Reads can go to followers.
+      - Simple, no write conflicts.
+      - *Synchronous* replication waits for a follower before acknowledging: no data loss on leader failure, but higher latency, and writes stall if that follower is slow. *Asynchronous* replication acknowledges immediately: fast, but writes not yet replicated are lost on failover. A common middle ground is *semi-synchronous*: one synchronous follower, the rest async.
+      - **Failover** risks: choosing a follower that is behind (lost writes), and *split brain*, where two nodes both believe they are leader and both accept writes. Use fencing and a coordinator for election.
+
+      **Multi-leader.** Several nodes accept writes, typically one per region, and replicate to each other. Writes are fast and local in every region, and a region keeps working if it is cut off. But the same record can be changed in two places at once: **write conflicts**. Resolution strategies: last-write-wins by timestamp (simple, silently drops data), merging (CRDTs, application logic), or keeping both versions for the user to resolve.
+
+      **Leaderless (Dynamo-style).** Clients (or a coordinator node) send each write to all N replicas and wait for W acknowledgements. Reads ask R replicas and take the newest version.
+      - If **W + R > N**, every read set overlaps every write set in at least one node, so reads see the latest acknowledged write (with caveats around concurrent writes and failures).
+      - Typical: N = 3, W = 2, R = 2. Tolerates one node being down for both reads and writes.
+      - W = 1 / R = 1 gives speed and availability with weaker freshness.
+      - Repair mechanisms bring stale replicas up to date: *read repair* (fix stale replicas seen during reads), *hinted handoff* (another node holds writes for a down replica), and *anti-entropy* (background comparison with Merkle trees).
+
+      **Replication lag effects** on async followers: a user does not see their own write (*read-your-writes* violation); a user sees newer data then older data when reads hit different replicas (*monotonic reads* violation). Session guarantees fix these: route a user to the leader after a write, or pin a user to one replica.
+
+      ## Example
+
+      An N = 3, W = 2, R = 2 cluster. A write of `x = 5` reaches nodes A and B (2 acks) but not C, which is down. A read asks B and C: B returns `x = 5` (newer version), C returns `x = 4`. The client uses 5 and repairs C. Because W + R = 4 > 3, at least one node in any read quorum has the latest write.
+
+      ## Tradeoffs
+
+      | | Single-leader | Multi-leader | Leaderless |
+      |---|---|---|---|
+      | Write conflicts | none | yes | yes (concurrent writes) |
+      | Write availability | depends on the leader | high per region | high (any W nodes) |
+      | Complexity | low | high | medium-high |
+      | Typical use | most OLTP databases | multi-region, offline clients | Cassandra, Dynamo-style stores |
+
+      ## Common mistakes
+
+      - Assuming async replicas are always up to date.
+      - Failover without fencing the old leader, which causes split brain.
+      - Last-write-wins for data where losing a concurrent update matters.
+      - Thinking W + R > N gives full linearizability in every failure case.
+
+      ## In an interview
+
+      State the replication mode and what happens on failure: "single leader with one synchronous replica in another zone, so RPO is zero, plus async read replicas; reads that must see the user's own write go to the leader." One-liner: *one leader is simplest; more leaders mean conflicts; leaderless uses W + R > N quorums; always say what is lost on failover.*
+
+  - concept: consistency-cap
+    body_md: |
+      # Consistency models, CAP and PACELC
+
+      "Consistent" means different things in different contexts. In distributed data, a **consistency model** is the contract that says which values a read may return, given the writes that happened.
+
+      ## Key ideas
+
+      **Strongest to weakest:**
+      - **Linearizability (strong consistency).** The system behaves as if there were one copy of the data and every operation took effect at a single instant between its start and end. Once a write completes, every later read sees it. Needed for locks, leader election, uniqueness and account balances.
+      - **Sequential consistency.** All nodes see operations in the same order, consistent with each client's own order, but not necessarily real-time order.
+      - **Causal consistency.** Operations that are causally related (a reply after the post it answers) are seen in that order by everyone. Concurrent, unrelated operations may be seen in different orders. It is achievable without giving up availability during partitions.
+      - **Eventual consistency.** If writes stop, replicas eventually converge. No promise about what a read sees in the meantime.
+
+      **Session guarantees** (useful middle ground for user-facing apps):
+      - *Read-your-writes*: you always see your own updates.
+      - *Monotonic reads*: you never see data go back in time.
+      - *Consistent prefix*: you never see an answer before its question.
+
+      **CAP theorem.** When a network **partition** separates nodes, a system must choose between:
+      - *Consistency* (linearizable): reject or block some requests on the minority side, or
+      - *Availability*: keep answering on both sides, possibly with stale or conflicting data.
+
+      Partitions are not optional in real networks, so "CA" is not a real choice for a distributed system. And CAP only describes behaviour *during* a partition. Most of the time there is no partition.
+
+      **PACELC** completes the picture: if **P**artition, choose **A** or **C**; **E**lse (normal operation), choose **L**atency or **C**onsistency. Strong consistency costs coordination round trips even when everything is healthy, which matters a lot across regions. Examples: Dynamo-style stores are PA/EL (available, low latency, eventually consistent by default); Spanner-like systems are PC/EC (consistent, paying latency).
+
+      ## Example
+
+      A two-region deployment with a link between regions that fails.
+      - A **CP** choice for a bank ledger: the region without a majority stops accepting writes until the link returns. Some users get errors, and no balance diverges.
+      - An **AP** choice for a shopping cart: both regions keep accepting adds. When the link returns, the carts are merged (union of items), and a deleted item may reappear.
+
+      ## Tradeoffs
+
+      Linearizability is easy to reason about but costs latency (consensus round trips, cross-region waits) and availability during partitions. Eventual consistency is fast and available but pushes complexity to the application: conflicts, stale reads, and user-visible anomalies. Many systems mix: strong for money and uniqueness, eventual for feeds and counters.
+
+      ## Common mistakes
+
+      - Saying "we choose CA".
+      - Treating CAP's "C" as ACID's "C" (they are unrelated: ACID consistency means constraints hold).
+      - Promising strong consistency across continents with millisecond latency.
+      - Using eventually consistent reads for a check that must be exact (uniqueness, balance).
+
+      ## In an interview
+
+      For each piece of data, name the consistency it needs and why: "Usernames must be unique, so registration uses a linearizable store; follower counts are eventually consistent." When asked about CAP, talk about partitions concretely and add the PACELC latency point. One-liner: *strong where correctness needs it, causal or session guarantees for user experience, eventual elsewhere; CAP is only about partitions, PACELC adds latency.*
+
+  - concept: clocks-ordering
+    body_md: |
+      # Clocks and ordering: Lamport and vector clocks
+
+      In a single process, "what happened first" is obvious. Across machines it is not. Physical clocks disagree, and messages take variable time. Distributed systems need ways to order events that do not depend on perfect clocks.
+
+      ## Key ideas
+
+      **Physical clocks are unreliable for ordering.**
+      - *Time-of-day clocks* (wall clocks) are synchronised by NTP, typically within milliseconds over the internet, and can **jump backwards** or forwards when corrected. Leap seconds and VM pauses add surprises.
+      - *Monotonic clocks* never go backwards, but are only meaningful within one machine. Use them to measure durations (timeouts) and never compare them across machines.
+      - Therefore "last write wins by timestamp" across nodes can silently drop the truly later write if its node's clock is behind.
+
+      **Happens-before.** Event a *happens before* b if they are on the same process and a came first, or a is sending a message and b is receiving it, or there is a chain of these. Otherwise a and b are **concurrent**: neither could have known about the other.
+
+      **Lamport clocks.** Each node keeps a counter.
+      - Increment before each local event or send. Attach the counter to messages.
+      - On receive: counter = max(local, received) + 1.
+      - If a happens-before b, then L(a) < L(b). Ties are broken by node ID to get a total order.
+      - The reverse does not hold: L(a) < L(b) does **not** mean a happened before b. Lamport clocks cannot detect concurrency.
+
+      **Vector clocks.** Each node keeps a vector with one counter per node.
+      - Increment your own entry on each event. Send the vector. On receive, take the element-wise max and increment your own entry.
+      - Compare V(a) and V(b): if every entry of V(a) ≤ V(b) (and they differ), a happened before b. If some entries are bigger on each side, the events are **concurrent**, which means a conflict to resolve.
+      - Dynamo used vector clocks to detect conflicting cart versions and return both to the client to merge.
+      - Cost: vector size grows with the number of nodes (pruning or dotted version vectors help).
+
+      **Hybrid logical clocks (HLC)** combine physical time with a logical counter: close to wall time, but never going backwards and respecting causality. CockroachDB uses them.
+
+      **TrueTime** (Spanner) exposes clock *uncertainty* as an interval [earliest, latest] using GPS and atomic clocks. A transaction waits out the uncertainty (a few ms) before committing, so timestamp order matches real-time order.
+
+      ## Example
+
+      Nodes A and B each start with vector [A:0, B:0].
+      - A writes x = 1 → A's vector [1, 0].
+      - B, without hearing from A, writes x = 2 → [0, 1].
+      - Comparing [1, 0] and [0, 1]: neither dominates, so the writes are concurrent. Keep both (siblings) or merge, instead of letting one silently overwrite the other.
+      - If B had first received A's write, its write would carry [1, 1], which dominates [1, 0], so it would safely supersede A's.
+
+      ## Tradeoffs
+
+      Physical timestamps are simple and human-readable but unsafe for correctness decisions across nodes. Lamport clocks are cheap and give a consistent total order but miss concurrency. Vector clocks detect concurrency but cost space per node and push conflict resolution to someone.
+
+      ## Common mistakes
+
+      - Using wall-clock timestamps to decide which write wins.
+      - Measuring timeouts with the wall clock.
+      - Believing NTP makes clocks agree within microseconds.
+      - Thinking a Lamport timestamp order proves causality.
+
+      ## In an interview
+
+      When ordering or conflicts come up: "Wall clocks skew, so we don't use them to resolve conflicts; we use a version number from a single leader, or vector clocks if writes are multi-leader." One-liner: *physical clocks lie across machines; Lamport clocks give a causal total order; vector clocks detect concurrent writes.*
+
+  - concept: consensus-leader-election
+    body_md: |
+      # Consensus, leader election and gossip membership
+
+      Consensus is getting several nodes to agree on a value, such as who the leader is, or the next entry in a replicated log, even when some nodes crash and messages are delayed. It is the foundation of strongly consistent replication, configuration stores and distributed locks.
+
+      ## Key ideas
+
+      **Majority quorums.** With 2f + 1 nodes, a decision needs f + 1 votes, so the system tolerates f failures. Any two majorities overlap in at least one node, which prevents two conflicting decisions.
+      - 3 nodes tolerate 1 failure; 5 tolerate 2. Even sizes add cost without extra tolerance (4 nodes still tolerate only 1).
+      - More nodes mean more fault tolerance and slower writes (more votes to collect).
+
+      **Raft** (designed to be understandable; used by etcd, Consul, CockroachDB):
+      - Nodes are *followers*, *candidates* or a *leader*. Time is divided into numbered **terms**.
+      - If a follower hears nothing from a leader within a randomised election timeout, it becomes a candidate, increments the term and asks for votes. A node votes for at most one candidate per term, and only for one whose log is at least as up to date as its own. A majority makes a leader.
+      - The leader appends client commands to its log and replicates them. An entry is **committed** once a majority has stored it. Then it is applied to the state machine.
+      - A leader that discovers a higher term steps down. That is how a stale leader (for example, one that was partitioned away) is stopped from committing.
+      - Paxos solves the same problem. Multi-Paxos is the log-replication variant, and ZooKeeper uses the similar Zab protocol.
+
+      **FLP impossibility** says no deterministic algorithm can guarantee consensus in a fully asynchronous network if even one node may crash. Real systems use timeouts, which means they may stall (elect no leader for a while), but they never decide two different values.
+
+      **Use, don't build.** Rather than implementing consensus, applications use a coordination service (etcd, ZooKeeper, Consul) for leader election ("whoever holds this lease is leader"), configuration and service discovery.
+
+      **Gossip membership.** For large clusters (hundreds of nodes) that do not need strong agreement on everything, nodes periodically exchange state with a few random peers. Information spreads epidemically in O(log N) rounds. It is used for membership ("who is alive"), failure detection (phi-accrual detectors in Cassandra; the SWIM protocol in Consul's Serf library), and spreading metadata. Gossip is eventually consistent and scales well, but is not a substitute for consensus when you need one agreed answer.
+
+      ## Example
+
+      A 5-node etcd cluster across 3 availability zones (2 + 2 + 1). Losing any one zone leaves at least 3 nodes, still a majority, so writes continue. If the 2-node zone is partitioned away, those two nodes cannot elect a leader (2 < 3). They reject writes rather than diverge, while the other three carry on.
+
+      ## Tradeoffs
+
+      Consensus gives linearizable agreement, at the cost of a majority round trip per write, a cluster size that is kept small (3-7 nodes), and unavailability for the minority side during partitions. Gossip gives scalable, partition-tolerant dissemination without a single answer at any moment.
+
+      ## Common mistakes
+
+      - Even-sized clusters ("4 nodes for safety").
+      - Spreading a 3-node cluster across 2 zones (losing the zone with 2 nodes loses the majority).
+      - Rolling your own election with heartbeats and no terms or fencing, which leads to split brain.
+      - Putting high-volume application data into etcd or ZooKeeper (they are for small, critical metadata).
+
+      ## In an interview
+
+      When you need a single leader, a lock or a consistent config: "use etcd/ZooKeeper (Raft/Zab) with 3 or 5 nodes across 3 zones". When you need cluster membership at scale: "gossip". One-liner: *majorities of 2f + 1 decide; Raft elects a leader per term and commits on majority; use an existing coordinator; gossip for scalable membership.*
+
+  - concept: locks-leases-fencing
+    body_md: |
+      # Distributed locks, leases and fencing tokens
+
+      A distributed lock makes sure only one worker does something at a time: processes a job, acts as leader, writes a file. It is harder than a local mutex, because the lock holder can pause or be cut off without knowing it.
+
+      ## Key ideas
+
+      **Locks are leases.** A distributed lock must expire. Otherwise a crashed holder blocks everyone forever. So a lock is really a **lease**: "you own this for 30 seconds, renew before then".
+
+      **The pause problem.** A client acquires a 30 s lease, then pauses: a long GC, a VM migration, a slow disk, a network delay. The lease expires, another client acquires it and starts writing. The first client wakes up, still believing it holds the lock, and writes too. Two writers, corrupted data. Checking "do I still hold the lock?" before writing does not help: the pause can happen right after the check.
+
+      **Fencing tokens.** The lock service issues a **monotonically increasing token** with every grant (33, then 34...). The client sends the token with every write, and the **storage rejects** any write carrying a token lower than one it has already seen. The paused client with token 33 is rejected once the new holder has written with 34. Safety then depends on the resource checking tokens, not on timing assumptions. ZooKeeper's zxid or znode version, and etcd's revision numbers, can serve as tokens.
+
+      **Choosing a lock service.**
+      - *Consensus-based* (etcd, ZooKeeper, Consul): leases tied to sessions, linearizable, and they provide revision numbers usable as fencing tokens. The right choice when correctness matters.
+      - *Single Redis instance* (`SET key value NX PX 30000`, release with a check-and-delete script): fast and simple, but a failover with async replication can lose the lock, so two clients may hold it. Fine for **efficiency** locks (avoid duplicate work) where an occasional double is harmless.
+      - *Redlock* (acquire the lock on a majority of independent Redis nodes) was proposed for more safety. It was criticised (notably by Martin Kleppmann) because it relies on timing assumptions about clocks and pauses and provides no fencing tokens. Treat it as an efficiency lock, not a correctness lock.
+
+      **Efficiency vs. correctness locks.** Ask what happens if two holders overlap. If it only wastes work (two workers send the same report email), a simple lock is fine. If it corrupts data or double-charges, you need fencing or a design that does not need a lock (idempotent operations, conditional writes, a single partition owner).
+
+      **Avoiding locks.** Often better: make the operation idempotent, use a conditional/compare-and-set write in the database, or partition work so each item has exactly one owner (for example, Kafka partitions assigned to consumers).
+
+      ## Example
+
+      Two report workers share an etcd lease lock.
+      1. Worker A gets the lease with revision 101 and starts a long job.
+      2. A pauses for 40 s (GC). The 30 s lease expires.
+      3. Worker B gets the lease with revision 102 and writes the report with token 102. Storage records 102.
+      4. A resumes and tries to write with token 101. Storage rejects it (101 < 102). No corruption.
+
+      ## Tradeoffs
+
+      Fencing requires the protected resource to understand tokens, which not every system supports. Short leases mean faster recovery after a crash but more renewals and more risk of losing the lease during a hiccup. Lock-free designs (idempotency, ownership) are often simpler and more robust.
+
+      ## Common mistakes
+
+      - Locks without expiry.
+      - Assuming a lease holder knows when it lost the lease.
+      - Using a single Redis instance or Redlock for correctness-critical locks without fencing.
+      - Releasing a lock with a plain `DEL` (you may delete someone else's lock after yours expired; compare the value first).
+
+      ## In an interview
+
+      Say whether the lock is for efficiency or correctness. For correctness: "etcd lease plus fencing token checked by the storage". Better still, show how to avoid the lock. One-liner: *a distributed lock is a lease that can expire under you, so protect the resource with fencing tokens, or design so no lock is needed.*
+
+questions:
+  # ── replication ──
+  - c: replication
+    d: 1
+    f: concept-check
+    q: |
+      What is the main risk of **asynchronous** leader-follower replication when the leader fails?
+    a: Acknowledged writes not yet copied to a follower are lost on failover
+    x:
+      - Every write must wait for all followers to confirm, so writes become very slow under normal operation
+      - Followers cannot serve reads
+      - Two followers always become leader at the same time
+    why: |
+      Async replication acknowledges before followers have the data, so a promoted follower may be missing the latest writes, which means RPO > 0. Waiting for followers describes synchronous replication.
+  - c: replication
+    d: 1
+    f: concept-check
+    q: |
+      In a leaderless store with N replicas, what condition makes every read quorum overlap every write quorum?
+    a: W + R > N
+    x: ["W + R = N", "W = R = 1", "W > N"]
+    why: |
+      If W + R > N, any set of R replicas shares at least one node with any set of W replicas, so a read reaches at least one node holding the latest acknowledged write. W > N is impossible, and W = R = 1 gives no overlap guarantee.
+  - c: replication
+    d: 1
+    f: concept-check
+    q: |
+      What is the main new problem that **multi-leader** replication introduces?
+    a: Write conflicts when the same record is changed on two leaders at once
+    x:
+      - Writes in each region become slower, because they must cross to a single central leader
+      - Followers can no longer replicate from a leader
+      - Reads become impossible during normal operation
+    why: |
+      Multiple leaders accept writes independently, so concurrent updates to the same data must be detected and resolved. Local, fast writes per region are the benefit, not the problem.
+  - c: replication
+    d: 1
+    f: concept-check
+    q: |
+      What is **split brain** in a replicated database?
+    a: Two nodes both act as leader and accept writes, so data diverges
+    x:
+      - A replica storing half of the data on each of two disks
+      - The leader splitting a large write into two transactions to improve throughput
+      - Reads and writes going to different datacenters
+    why: |
+      Split brain happens when failover promotes a new leader while the old one is still alive and accepting writes, for example after a network partition. Fencing the old leader and electing through a consensus-based coordinator prevent it.
+  - c: replication
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Orders must survive the loss of the leader with **zero** data loss, but write latency should not depend on the slowest of 5 replicas. Which setup fits?
+    a: Semi-synchronous: one synchronous follower (another zone) and the rest async
+    x:
+      - Fully synchronous replication to all 5 replicas before acknowledging
+      - Fully asynchronous replication to all 5 replicas, promoting the most up-to-date one on failure
+      - No replication, with nightly backups
+    why: |
+      One synchronous follower guarantees every acknowledged write exists on two nodes, while the async followers do not slow writes. Waiting for all 5 ties latency to the slowest replica, and fully async replication can lose recent writes.
+  - c: replication
+    d: 2
+    f: estimation
+    q: |
+      A leaderless cluster has N = 5 replicas per key. With W = 3 and R = 3, how many replicas can be unavailable while both reads and writes still succeed?
+    a: 2
+    x: ["0", "1", "3"]
+    why: |
+      Writes need 3 of 5 replicas and reads need 3 of 5, so up to 2 can be down. W + R = 6 > 5, so reads still overlap writes.
+  - c: replication
+    d: 2
+    f: failure-scenario
+    q: |
+      A user posts a comment, the page reloads, and the comment is missing. On the next refresh it appears, then on another refresh it disappears again. Reads are load-balanced across async replicas with different lag. Which guarantees are violated?
+    a: Read-your-writes and monotonic reads
+    x:
+      - Atomicity and durability, because the comment was not written to disk on the leader
+      - Linearizability only, which no replicated system can provide in practice
+      - Write skew and phantom reads
+    why: |
+      The user does not see their own write (read-your-writes), and later reads go back in time when they hit a more lagged replica (monotonic reads). Pinning a user to one replica and reading recent writes from the leader fix both.
+    also: [consistency-cap]
+  - c: replication
+    d: 2
+    f: concept-check
+    q: |
+      What does **hinted handoff** do in a Dynamo-style store?
+    a: A substitute node holds writes for a down replica and forwards them later
+    x:
+      - The client hands its request to the least-loaded node, which then becomes the coordinator for that key
+      - The leader hands leadership to a follower during planned maintenance
+      - Replicas hand their data to a backup system every night
+    why: |
+      Hinted handoff keeps writes available when a preferred replica is down: a substitute node holds the write with a "hint" naming the intended replica and delivers it once that replica is back.
+    also: [case-dynamo]
+  - c: replication
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A note-taking app must let users edit offline on their phone and laptop and sync later. Which replication approach matches this need?
+    a: Multi-leader, where each device accepts writes, with conflict resolution (for example CRDTs)
+    x:
+      - Single-leader with the server as leader, rejecting edits made while offline
+      - Leaderless quorums with W = N, so that every write reaches every replica before it is accepted
+      - Synchronous replication between devices
+    why: |
+      Offline editing means each device must accept writes independently, which is multi-leader by nature, and concurrent edits must merge. Single-leader rejects offline writes, and W = N or synchronous replication cannot work while disconnected.
+  - c: replication
+    d: 3
+    f: failure-scenario
+    q: |
+      A two-region system uses multi-leader replication with **last-write-wins** based on each server's wall clock. Region B's clock runs 2 seconds behind. A user changes their address in region A, and then, 1 second later, changes it again in region B. After sync, the first (older) address remains. Why?
+    a: B's later write carries an earlier timestamp because of clock skew, so LWW discards it
+    x:
+      - Replication between the two regions is slower than 1 second, so the second write was dropped as a duplicate
+      - Region A has a higher priority in LWW by default, because it is the original leader
+      - LWW keeps the first write it receives, not the last write that was actually made by the user
+    why: |
+      LWW trusts timestamps, so a write stamped by a lagging clock looks older and loses, even though it really happened later. Version vectors, a single authority per record, or conflict-free merges avoid relying on wall clocks.
+    also: [clocks-ordering]
+  - c: replication
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A leaderless store uses N = 3. A team wants the **fastest possible writes** and can tolerate stale reads for a few seconds, but must not lose writes when a single node fails. Which W and R settings fit best?
+    a: W = 2, R = 1
+    x: ["W = 1, R = 1", "W = 3, R = 3", "W = 1, R = 3"]
+    why: |
+      W = 2 means every acknowledged write lives on two nodes, so one node failing loses nothing, and R = 1 keeps reads fast at the cost of possible staleness. W = 1 can lose a write if that single node dies before replicating, and W = 3 makes writes wait for the slowest node and fail if any node is down.
+  - c: replication
+    d: 3
+    f: failure-scenario
+    q: |
+      A network blip makes the failover system think the leader is dead, and it promotes a follower. The old leader is actually alive and keeps accepting writes from some clients for 30 seconds. What mechanism should have prevented this?
+    a: Fencing the old leader, through consensus-based election and token checks
+    x:
+      - A longer TTL on the clients' DNS cache, so they keep sending writes to the original leader
+      - Adding a second follower so that failover has more candidates to choose from
+      - Asynchronous replication, so the old leader's writes reach the new leader eventually
+    why: |
+      Safe failover must make sure the old leader stops accepting writes: STONITH or fencing at the storage, and a leader that steps down when it loses its lease or sees a higher term. Without that, two leaders accept conflicting writes (split brain).
+    also: [locks-leases-fencing]
+
+  # ── consistency-cap ──
+  - c: consistency-cap
+    d: 1
+    f: concept-check
+    q: |
+      What does **linearizability** guarantee?
+    a: The system behaves like a single copy: once a write completes, every later read sees it
+    x:
+      - Replicas converge eventually if writes stop
+      - Each client sees its own writes, but other clients may see them later
+      - Writes are applied in the order of the wall-clock timestamps that the clients attach to them
+    why: |
+      Linearizability means each operation appears to take effect atomically at one point in real time. Eventual convergence and read-your-writes are weaker guarantees, and wall-clock ordering is not the definition.
+  - c: consistency-cap
+    d: 1
+    f: concept-check
+    q: |
+      According to the CAP theorem, when does a system have to choose between consistency and availability?
+    a: Only during a network partition between its nodes
+    x:
+      - On every request, even when the network is healthy and every node can talk to every other
+      - Only when a node runs out of disk space
+      - Only during software deployments
+    why: |
+      CAP is about behaviour when nodes cannot communicate: either some requests are refused (choosing consistency) or answers may be inconsistent (choosing availability). The latency-vs-consistency trade-off in normal operation is what PACELC adds.
+  - c: consistency-cap
+    d: 1
+    f: concept-check
+    q: |
+      Why is "CA" (consistent and available, not partition tolerant) not a realistic choice for a distributed system?
+    a: Networks do partition, so a system must decide what to do when that happens
+    x:
+      - CA systems are too expensive to build
+      - Because CAP forbids any system from ever being consistent, whether or not a partition happens
+      - CA only applies to systems with more than 10 nodes
+    why: |
+      Partitions are a fact of real networks, not a design option. Only a single-node system avoids them, and a single node is not a distributed system.
+  - c: consistency-cap
+    d: 1
+    f: concept-check
+    q: |
+      What does **causal consistency** guarantee?
+    a: Causally related operations, like a reply and its post, are seen in that order by everyone
+    x:
+      - All operations are seen by everyone in the exact real-time order they happened
+      - Nothing; it is the same as eventual consistency
+      - Every operation is acknowledged only after it has reached all of the replicas in the cluster
+    why: |
+      Causal consistency preserves cause-before-effect ordering, while concurrent, unrelated operations may be seen in different orders. It is stronger than eventual consistency and weaker than linearizability, and it can stay available during partitions.
+  - c: consistency-cap
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Which data most needs **linearizable** reads and writes?
+    a: Username registration, where each username may be taken by only one account
+    x:
+      - The view counter on a video
+      - A social feed's list of recent posts
+      - Product recommendations, which are recomputed from user behaviour every few hours
+    why: |
+      Uniqueness needs a single agreed answer at the moment of the decision, so two concurrent registrations must not both succeed. Counters, feeds and recommendations tolerate staleness.
+  - c: consistency-cap
+    d: 2
+    f: tradeoff-choice
+    q: |
+      During a partition between two regions, a shopping cart service keeps accepting "add item" in both regions and merges carts when the link returns. Which CAP choice is this?
+    a: AP: stays available and reconciles divergent data afterwards
+    x:
+      - CP, because every cart is eventually consistent after the merge
+      - CA, because the partition is temporary and the merge restores consistency
+      - Neither; CAP does not apply to shopping carts
+    why: |
+      Continuing to accept writes on both sides of a partition favours availability, and accepting temporary divergence plus a merge is the AP trade-off. A CP system would reject writes on at least one side.
+  - c: consistency-cap
+    d: 2
+    f: concept-check
+    q: |
+      What does the "ELC" part of **PACELC** add to CAP?
+    a: With no partition, the trade-off is between latency and consistency
+    x:
+      - Else, choose Linearizability or Causality during the partition itself
+      - Every system must be Eventually consistent, Low latency and Correct, whatever happens
+      - When a partition ends, logs must be compacted
+    why: |
+      PACELC: if Partition, choose Availability or Consistency. Else, choose Latency or Consistency. Strong consistency needs coordination round trips even when nothing is failing, which costs latency, especially across regions.
+  - c: consistency-cap
+    d: 2
+    f: failure-scenario
+    q: |
+      A team uses an eventually consistent replica to check "does this coupon code still have uses left?" before accepting an order. During a promotion, coupons are redeemed far more times than allowed. What is the root cause?
+    a: Enforcing a limit needs an atomic decrement, not a stale read
+    x:
+      - The coupon cache TTL was too long, so the replicas did not see the updated limit
+      - The replica needs more memory to hold all of the coupon codes in the promotion
+      - The orders were processed in the wrong order by the application servers
+    why: |
+      Concurrent redemptions read stale counts from replicas, and each believes uses remain. An enforced limit needs a single authoritative conditional update, for example UPDATE ... SET uses = uses - 1 WHERE uses > 0 on the primary.
+    also: [inventory-contention]
+  - c: consistency-cap
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A social app shows users their own profile edits and comments. Showing other users' updates a few seconds late is fine. Which consistency level is the best fit at the lowest cost?
+    a: Eventual consistency plus per-session read-your-writes
+    x:
+      - Linearizability for every read and write in the system
+      - Pure eventual consistency, with no session guarantees at all
+      - Serializable transactions spanning all regions, for every operation
+    why: |
+      Session guarantees make each user's own experience coherent without paying for global coordination on every read. Pure eventual consistency causes "my comment vanished" bugs, and global linearizability or serializability is unnecessary for this data.
+  - c: consistency-cap
+    d: 3
+    f: estimation
+    q: |
+      A database replicates synchronously between regions about 80 ms apart (round-trip time), and every write needs one cross-region round trip to commit. What is the minimum commit latency per write, and which PACELC trade-off does this illustrate?
+    a: At least about 80 ms; with no partition, choosing consistency costs latency (EC)
+    x:
+      - About 1 ms, because synchronous replication runs in parallel with the local write and its latency is hidden
+      - About 160 ms, and it illustrates the partition trade-off (PC) rather than the normal-operation trade-off
+      - About 80 µs, and it shows that consistency is free in normal operation
+    why: |
+      Waiting for the remote region adds at least one round trip of about 80 ms to every commit, even when everything is healthy. That is the ELC side of PACELC: strong consistency costs latency in normal operation. 160 ms would mean two round trips.
+  - c: consistency-cap
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A global payments ledger must never show diverging balances, even during a partition between regions. Which behaviour must the system accept?
+    a: Writes are refused or delayed on the side of the partition without a majority
+    x:
+      - Both sides keep accepting writes and merge balances later
+      - Writes are acknowledged locally and replicated asynchronously after the partition heals
+      - The partition is ignored, because consensus protocols prevent partitions from happening
+    why: |
+      Choosing consistency (CP) means a minority side cannot commit, because it might conflict with the majority. Accepting writes on both sides and merging is the AP choice that allows divergence. No protocol prevents partitions.
+    also: [consensus-leader-election]
+  - c: consistency-cap
+    d: 3
+    f: failure-scenario
+    q: |
+      A user replies to a comment. Another user sees the reply but not the comment it answers, which appears a moment later. Each replica applies writes as they arrive. Which consistency guarantee is missing?
+    a: Causal consistency (consistent prefix): effects must not be seen before their causes
+    x:
+      - Durability, because the original comment was written but not yet stored on disk
+      - Linearizability, which would be the only model that can fix this problem
+      - Read-your-writes, because the second user cannot see their own earlier writes
+    why: |
+      The reply causally depends on the comment, and showing it first breaks causal ordering. Causal consistency fixes it without full linearizability. Read-your-writes concerns a user's own writes, which is not the problem here.
+
+  # ── clocks-ordering ──
+  - c: clocks-ordering
+    d: 1
+    f: concept-check
+    q: |
+      Why should timeouts and durations be measured with a **monotonic** clock instead of the time-of-day clock?
+    a: The time-of-day clock can jump backwards or forwards when NTP corrects it
+    x:
+      - Monotonic clocks are synchronised across all machines in the cluster, so they are safe to compare
+      - The time-of-day clock is only accurate to one minute
+      - Monotonic clocks include time zone information
+    why: |
+      NTP corrections can move the wall clock, so a duration computed from it can be negative or wildly off. Monotonic clocks only move forward, but they are local to one machine and must not be compared across machines.
+  - c: clocks-ordering
+    d: 1
+    f: concept-check
+    q: |
+      What does a **Lamport clock** guarantee?
+    a: If event a happened before event b, then L(a) < L(b)
+    x:
+      - If L(a) < L(b), then a happened before b
+      - Lamport timestamps equal real time to within one millisecond, as long as NTP is running on every node
+      - Concurrent events always get equal timestamps
+    why: |
+      Lamport clocks respect causality in one direction only. A smaller timestamp does not prove that a caused b, because concurrent events can be ordered either way. Detecting concurrency needs vector clocks.
+  - c: clocks-ordering
+    d: 1
+    f: concept-check
+    q: |
+      What can **vector clocks** detect that Lamport clocks cannot?
+    a: That two events are concurrent: neither happened before the other
+    x:
+      - The exact wall-clock time of each event
+      - The physical network distance between two nodes, based on how long their messages take to arrive
+      - Which node has the most accurate clock
+    why: |
+      Comparing two vectors tells you whether one dominates (causally after) or neither does (concurrent, so a conflict). Lamport clocks give a total order but hide concurrency. Neither measures real time.
+  - c: clocks-ordering
+    d: 1
+    f: concept-check
+    q: |
+      Two events happen on different machines, and no message connects them, directly or through a chain. What is their happens-before relationship?
+    a: They are concurrent; neither happened before the other
+    x:
+      - The one with the earlier wall-clock timestamp happened first
+      - The one on the node with the lower ID happened first
+      - The one that was logged first in the central logging system happened first
+    why: |
+      Happens-before comes only from same-process order and message chains. Without such a chain, neither event could have influenced the other, so they are concurrent, whatever their timestamps say.
+  - c: clocks-ordering
+    d: 2
+    f: failure-scenario
+    q: |
+      An audit log merges events from 20 servers and sorts them by wall-clock timestamp. Investigators find "payment confirmed" listed before "payment requested" for the same order. What is the most likely cause?
+    a: Clock skew; the confirming server's clock was behind the requesting server's
+    x:
+      - The events were written to the log in the wrong order by the database
+      - The logging library rounds timestamps to the nearest minute, which can reorder some events
+      - One server is in a different time zone
+    why: |
+      Wall clocks across machines differ by milliseconds or more, so a causally later event can carry an earlier timestamp. Propagating a logical clock or trace context through the request preserves the causal order. Time zones do not matter when timestamps are stored in UTC.
+  - c: clocks-ordering
+    d: 2
+    f: estimation
+    q: |
+      Node A has Lamport clock 7 and receives a message stamped 12. What is A's clock after processing the receive event?
+    a: "13"
+    x: ["8", "12", "19"]
+    why: |
+      On receive, the clock becomes max(local, received) + 1 = max(7, 12) + 1 = 13. That keeps the receive event after the send event (12) in Lamport order.
+  - c: clocks-ordering
+    d: 2
+    f: concept-check
+    q: |
+      Version A has vector clock [n1:2, n2:1] and version B has [n1:1, n2:2]. What is their relationship?
+    a: Concurrent: neither dominates, so they conflict
+    x:
+      - A happened before B, because A's first entry is larger
+      - B happened before A, because B's last entry is larger
+      - They are identical
+    why: |
+      A is ahead on n1 and B is ahead on n2, so neither dominates. The updates were made independently and must be merged or kept as siblings.
+  - c: clocks-ordering
+    d: 2
+    f: concept-check
+    q: |
+      Version A has vector clock [n1:3, n2:2] and version B has [n1:2, n2:2]. What should a replica do when it holds both?
+    a: Keep A and discard B, since A dominates B
+    x:
+      - Keep both as siblings, because they conflict
+      - Keep B, because it has smaller counters
+      - Keep the version written by the node with the lower node ID
+    why: |
+      Every entry of A is at least B's and one is larger, so A descends from B and B can be safely dropped. Siblings are only needed when neither vector dominates.
+  - c: clocks-ordering
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A multi-leader key-value store must never silently lose one of two concurrent updates to the same key. Which mechanism fits?
+    a: Version vectors, keeping concurrent versions for merging
+    x:
+      - Last-write-wins using each server's wall-clock timestamp
+      - Lamport timestamps with last-write-wins
+      - Accept whichever write reaches the busiest replica first
+    why: |
+      Version vectors identify true concurrency, so both versions survive for an application- or CRDT-level merge. LWW by wall clock or Lamport timestamp picks one write and drops the other, even when they were concurrent.
+    also: [replication]
+  - c: clocks-ordering
+    d: 3
+    f: failure-scenario
+    q: |
+      A job scheduler decides whether a lease has expired by comparing a timestamp written by node A with the current time on node B. Leases are sometimes treated as expired while A is still actively renewing them. Why?
+    a: It compares wall clocks across machines; skew makes leases look expired early
+    x:
+      - The lease length is too long, which makes renewals fail under load
+      - Node A uses a monotonic clock, which runs faster than wall-clock time on node B
+      - The scheduler stores timestamps in seconds instead of milliseconds
+    why: |
+      Cross-machine wall-clock comparisons inherit any skew. If B's clock is ahead, A's renewals look old. Leases should be judged by one party's monotonic clock with safety margins, or managed by a coordination service.
+    also: [locks-leases-fencing]
+  - c: clocks-ordering
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A database wants transaction timestamps that stay close to real time (for "as of 10:00" queries), never go backwards on a node, and respect causality across nodes, without special hardware. Which clock design fits?
+    a: Hybrid logical clocks: physical time plus a logical counter, advanced on message receipt
+    x:
+      - Plain NTP wall-clock timestamps
+      - Pure Lamport clocks, which are always equal to real time on every node in the cluster
+      - Vector clocks with one entry for every client that has ever connected
+    why: |
+      HLCs track physical time closely but bump a logical component so timestamps never decrease and always exceed those of causally earlier messages, as in CockroachDB. Plain wall clocks can go backwards. Lamport clocks lose any link to real time. Per-client vectors grow without bound.
+  - c: clocks-ordering
+    d: 3
+    f: concept-check
+    q: |
+      Spanner's TrueTime returns a time interval [earliest, latest] instead of a single timestamp. Why does a transaction wait before its commit becomes visible?
+    a: Waiting out the uncertainty guarantees later transactions get larger timestamps (external consistency)
+    x:
+      - To let the network deliver all pending writes before the transaction's own write becomes visible to readers
+      - To batch more transactions together and improve throughput
+      - To synchronise all clocks in the datacenter before each commit
+    why: |
+      By waiting until the commit timestamp is definitely in the past everywhere ("commit wait", a few milliseconds thanks to GPS and atomic clocks), Spanner makes timestamp order match real-time order across the globe. It is not batching, and it does not resynchronise clocks.
+
+  # ── consensus-leader-election ──
+  - c: consensus-leader-election
+    d: 1
+    f: estimation
+    q: |
+      How many node failures can a 5-node Raft cluster tolerate while still committing writes?
+    a: "2"
+    x: ["1", "3", "4"]
+    why: |
+      Commits need a majority, 3 of 5, so 2 nodes can fail. A 3-node cluster tolerates 1, and a 4-node cluster also tolerates only 1, which is why odd sizes are used.
+  - c: consensus-leader-election
+    d: 1
+    f: concept-check
+    q: |
+      Why are consensus clusters usually sized at an odd number of nodes (3, 5, 7)?
+    a: An even size adds a node without tolerating more failures, since the majority grows too
+    x:
+      - Raft cannot run on an even number of nodes
+      - Odd numbers make leader elections finish instantly
+      - Even-sized clusters cannot store data replicated across more than one availability zone
+    why: |
+      With 4 nodes the majority is 3, so only 1 failure is tolerated, the same as 3 nodes but with more cost and slower writes. Raft works with any size, but odd sizes are the efficient choice.
+  - c: consensus-leader-election
+    d: 1
+    f: concept-check
+    q: |
+      In Raft, when is a log entry considered **committed**?
+    a: When a majority of nodes have stored it
+    x:
+      - When the leader writes it to its own disk
+      - When every node in the cluster has applied it to its state machine and replied to the leader
+      - When the client receives the acknowledgement
+    why: |
+      Majority storage makes the entry durable across any minority of failures, and any future leader must already have it, because leaders need a majority vote and an up-to-date log. Waiting for every node would stall on any single failure.
+  - c: consensus-leader-election
+    d: 1
+    f: tradeoff-choice
+    q: |
+      An application needs exactly one active scheduler instance among three replicas, with automatic takeover if it dies. What is the recommended approach?
+    a: Leader election via a lease in a coordination service such as etcd or ZooKeeper
+    x:
+      - Each replica pings the others and the one with the lowest IP address becomes leader
+      - A custom Paxos implementation inside the scheduler code, written specifically for this one service
+      - Run all three schedulers and deduplicate jobs afterwards
+    why: |
+      Coordination services provide tested consensus with leases and watches, so the replica holding the lease is leader and others take over when it expires. Home-grown ping schemes split-brain under partitions, and writing your own Paxos is a large source of risk.
+  - c: consensus-leader-election
+    d: 2
+    f: failure-scenario
+    q: |
+      A 3-node etcd cluster runs with 2 nodes in zone A and 1 in zone B. Zone A has an outage. What happens?
+    a: The remaining node cannot form a majority, so the cluster stops accepting writes
+    x:
+      - The node in zone B becomes leader and continues normally, since it holds a full copy
+      - Nothing; etcd automatically shrinks the cluster to 1 node
+      - The cluster accepts writes but replicates them later
+    why: |
+      One of three nodes is not a majority, so no leader can be elected and no writes commit. Spreading nodes across 3 zones (1 + 1 + 1) survives the loss of any single zone.
+  - c: consensus-leader-election
+    d: 2
+    f: concept-check
+    q: |
+      In Raft, what happens when a leader that was partitioned away rejoins and sees messages with a **higher term**?
+    a: It steps down, and its uncommitted entries may be overwritten
+    x:
+      - It forces the cluster back to its own term and keeps leading
+      - It merges its log with the new leader's log by timestamp
+      - It shuts down permanently and must be replaced by a new node
+    why: |
+      Terms order leadership. A node that sees a higher term knows it is stale and becomes a follower. Entries it accepted without a majority were never committed and are replaced by the current leader's log.
+  - c: consensus-leader-election
+    d: 2
+    f: concept-check
+    q: |
+      Why does Raft use **randomised** election timeouts?
+    a: So followers rarely become candidates at the same time and split the vote
+    x:
+      - To make leadership rotate fairly among all nodes
+      - To hide the leader's identity from clients, which protects it from targeted attacks
+      - To compensate for clock skew between nodes
+    why: |
+      If all followers timed out together, they would all vote for themselves and no one would win. Random timeouts let one node usually start first and win, which keeps elections short.
+  - c: consensus-leader-election
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A 500-node storage cluster needs every node to learn which nodes are alive, within seconds, without a central server. Exact agreement at every instant is not required. Which mechanism fits?
+    a: A gossip protocol with a failure detector such as SWIM or phi-accrual
+    x:
+      - A 500-node Raft cluster where every membership change is a committed log entry
+      - Each node pinging all 499 others every second
+      - A single heartbeat server that every node reports to
+    why: |
+      Gossip spreads membership information in O(log N) rounds with low per-node load and no single point of failure. A 500-member Raft group would be very slow, all-to-all pings cost O(N²) messages, and a central server is a single point of failure.
+  - c: consensus-leader-election
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Which data belongs in a ZooKeeper or etcd cluster?
+    a: Small, critical metadata: leader identity, config, shard maps
+    x:
+      - User-uploaded photos
+      - The full order history of an e-commerce site
+      - High-volume clickstream events, written at hundreds of thousands per second
+    why: |
+      Coordination services replicate every write through consensus and keep data in memory. They are built for small, critical, strongly consistent state, not bulk or high-throughput data.
+  - c: consensus-leader-election
+    d: 3
+    f: failure-scenario
+    q: |
+      A team writes its own leader election: each node sends heartbeats, and if a node hears nothing from the leader for 5 s, it declares itself leader. After a network partition heals, two leaders are both writing to the database. What is missing?
+    a: Majority votes with terms, plus fencing of the old leader
+    x:
+      - Shorter heartbeat intervals, so that the partition is detected sooner
+      - A longer election timeout, so that nodes wait 30 s before taking over
+      - Encryption on the heartbeat messages
+    why: |
+      Without majority voting, both sides of a partition can elect leaders, and without terms or fencing an old leader does not know it was replaced. Changing timing parameters only changes how often split brain happens.
+    also: [locks-leases-fencing]
+  - c: consensus-leader-election
+    d: 3
+    f: estimation
+    q: |
+      A 5-node Raft cluster spans three regions with these round-trip times from the leader: 2 followers at 1 ms, and 2 followers at 70 ms. What is the approximate minimum time for the leader to commit an entry?
+    a: About 1 ms: leader plus the two near followers is a majority
+    x:
+      - About 70 ms, since a commit waits for every follower
+      - About 140 ms, two round trips to the farthest followers
+      - About 35 ms, the average round-trip time
+    why: |
+      A commit needs 3 of 5 copies: the leader's own plus the two nearby followers, so about 1 ms. If one nearby follower fails, commits wait for a 70 ms follower. Placement decides commit latency.
+  - c: consensus-leader-election
+    d: 3
+    f: concept-check
+    q: |
+      The FLP impossibility result says no deterministic consensus algorithm can guarantee progress in a fully asynchronous system with even one crash. How do practical systems like Raft cope?
+    a: Timeouts may stall progress for a while, but they never decide two different values
+    x:
+      - They assume no node ever crashes
+      - They use synchronised atomic clocks on every node to remove the asynchrony from the network
+      - They sacrifice safety, so occasional conflicting decisions are accepted
+    why: |
+      Real systems keep safety unconditional (never two leaders committing conflicting entries in one term) and get liveness only when the network behaves well enough for timeouts to work. During bad periods they may be unavailable, but never inconsistent.
+
+  # ── locks-leases-fencing ──
+  - c: locks-leases-fencing
+    d: 1
+    f: concept-check
+    q: |
+      Why must a distributed lock have an expiry (be a lease)?
+    a: So a crashed or partitioned holder cannot block everyone else forever
+    x:
+      - Because lock services charge per second of lock time
+      - To make acquiring the lock faster, since an expiring lock needs fewer network round trips
+      - Because locks without expiry cannot be stored in memory
+    why: |
+      A holder can crash without releasing the lock. Expiry lets someone else proceed, which introduces the risk that a slow but alive holder loses the lease without noticing.
+  - c: locks-leases-fencing
+    d: 1
+    f: concept-check
+    q: |
+      What is a **fencing token**?
+    a: A number that grows with each lock grant, so storage can reject writes from stale holders
+    x:
+      - A secret key that encrypts the lock
+      - A token bucket that limits how often a lock can be acquired by a single client in a given window
+      - A firewall rule that blocks the old lock holder's IP address
+    why: |
+      Each lock grant gets a higher token, writes carry it, and the resource refuses tokens lower than the highest seen. Safety then no longer depends on the holder knowing whether its lease is still valid.
+  - c: locks-leases-fencing
+    d: 1
+    f: concept-check
+    q: |
+      What is the difference between an **efficiency** lock and a **correctness** lock?
+    a: A failed efficiency lock duplicates work; a failed correctness lock corrupts data
+    x:
+      - Efficiency locks are faster to acquire but expire sooner
+      - Correctness locks only work inside a single process and cannot be shared between machines
+      - There is no difference; every lock protects correctness
+    why: |
+      Asking "what happens if two holders overlap?" decides how much machinery you need: a simple lock for efficiency, fencing or a lock-free design for correctness.
+  - c: locks-leases-fencing
+    d: 1
+    f: concept-check
+    q: |
+      Why should releasing a Redis lock check that the stored value is still yours before deleting it, instead of a plain DEL?
+    a: Your lock may have expired and been taken; DEL would remove theirs
+    x:
+      - DEL is much slower than a compare-and-delete script
+      - Redis does not allow deleting keys that have a TTL set on them
+      - A plain DEL removes the entire Redis database, not just the lock key
+    why: |
+      If your lease expired and another client acquired the lock, an unconditional DEL releases their lock and lets a third client in. The release must compare the unique value and delete atomically, for example in a Lua script.
+  - c: locks-leases-fencing
+    d: 2
+    f: failure-scenario
+    q: |
+      Worker A holds a 10-second lock on a file and pauses for 15 seconds in a garbage collection. Worker B acquires the lock and writes. A resumes and writes too, corrupting the file. A checked "do I hold the lock?" right before its pause. Why didn't the check help?
+    a: The pause came after the check, so the lease expired between the check and the write
+    x:
+      - The check should have been done twice in a row
+      - The lock service lost the lock record during the pause, so the check returned a stale answer
+      - GC pauses do not happen in production systems
+    why: |
+      Any check-then-act sequence by the holder has a window in which it can lose the lease. Only the resource rejecting stale holders (fencing tokens) closes it.
+  - c: locks-leases-fencing
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A cron job runs on 3 servers, and a lock ensures only one sends the daily digest email. If two occasionally send, users get a duplicate email, which is tolerable. Which lock is appropriate?
+    a: A simple Redis lock (SET NX with expiry)
+    x:
+      - A 5-node etcd cluster with fencing tokens checked by the email provider
+      - Redlock across 5 Redis masters, plus fencing tokens checked by the email provider
+      - No lock at all; let all three servers send the digest and rely on spam filters
+    why: |
+      This is an efficiency lock: a rare overlap only duplicates an email, so a single Redis lock is enough. Consensus and fencing add cost the use case does not need, and no lock triples every email.
+  - c: locks-leases-fencing
+    d: 2
+    f: estimation
+    q: |
+      A lock service grants token 41 to client A, whose lease expires; then token 42 to client B, which writes successfully. Then A, unaware, tries to write with token 41. The storage has recorded 42 as the highest token. What happens?
+    a: The write is rejected, because 41 < 42
+    x:
+      - The write succeeds, because A held the lock first
+      - Both writes are merged by timestamp
+      - The storage asks the lock service whether A still holds the lock
+    why: |
+      Fencing means the resource compares tokens itself: 41 is older than the 42 it has already accepted, so A is a stale holder. No call back to the lock service is needed.
+  - c: locks-leases-fencing
+    d: 2
+    f: concept-check
+    q: |
+      What is the main criticism of **Redlock** as a correctness lock?
+    a: It relies on timing assumptions about clocks and pauses, and has no fencing tokens
+    x:
+      - It requires a single Redis node, which is a single point of failure for every lock
+      - It is too slow for any production use
+      - It cannot set expiry times on locks
+    why: |
+      Redlock assumes bounded clock drift and process pauses. A pause or clock jump can let two clients believe they hold the lock, and without fencing tokens the resource cannot tell them apart. It is fine as an efficiency lock.
+  - c: locks-leases-fencing
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Orders must each be processed exactly once by a pool of 20 workers. Which design avoids needing a distributed lock per order?
+    a: Partition orders across workers (e.g. one consumer per queue partition) and make processing idempotent
+    x:
+      - Every worker takes a Redlock on each order before processing it, released after the order is done
+      - Every worker processes every order and the database keeps the last result
+      - A single worker processes all orders and the other 19 stand by in case it fails
+    why: |
+      Single ownership per partition plus idempotent processing gives effectively-once handling with no per-item locks. A Redlock per order is costly and not safe for correctness. Processing everything everywhere wastes work and races.
+    also: [queues-vs-streams]
+  - c: locks-leases-fencing
+    d: 3
+    f: failure-scenario
+    q: |
+      A lock is held in a single Redis primary with async replication to a replica. Client A acquires the lock; the primary crashes before replicating it; the replica is promoted; client B acquires the same lock. What property was violated and why?
+    a: Mutual exclusion; async failover lost the lock record, so both clients hold the lock
+    x:
+      - Durability of the data protected by the lock, because the primary crashed before writing it
+      - Liveness; the lock can never be acquired again after a failover until Redis is restarted
+      - Nothing; Redis guarantees lock safety across failovers
+    why: |
+      The new primary never saw A's lock, so it grants it again. This is why single-Redis locks are efficiency locks, while correctness needs consensus-backed locks and fencing.
+    also: [replication]
+  - c: locks-leases-fencing
+    d: 3
+    f: design-step
+    q: |
+      A leader-elected service writes to a storage bucket that cannot check tokens. You need to make sure a stale leader (paused, then resumed) cannot overwrite the new leader's data. What is the best design?
+    a: Put a token-checking layer in front (or use conditional writes), so stale-leader writes fail
+    x:
+      - Make the lease longer, so that a paused leader is very unlikely to lose it before it resumes
+      - Have the leader check its lease immediately before every write
+      - Run two leaders at all times and compare their outputs
+    why: |
+      If the resource cannot enforce fencing, put enforcement next to it: a proxy or metadata store that checks tokens, or conditional writes keyed on a version or generation. Longer leases and pre-write checks only shrink the race window.
+  - c: locks-leases-fencing
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A team holds a database row lock (SELECT ... FOR UPDATE) while calling a slow external API that takes up to 20 seconds, to prevent double processing of an invoice. Lock waits and timeouts are piling up. What is the better approach?
+    a: Claim the invoice with a quick conditional update, then call the API with an idempotency key
+    x:
+      - Raise the database's lock timeout to 60 seconds
+      - Replace the row lock with a Redis lock that is held for the same 20 seconds
+      - Remove the lock entirely and rely on the API being fast enough most of the time
+    why: |
+      Claiming the work with a short atomic state transition releases database locks immediately, and the idempotency key makes retries of the external call safe. Longer locks or moving the same long lock to Redis keep the contention, and no lock reintroduces double processing.
+    also: [retries-idempotency]

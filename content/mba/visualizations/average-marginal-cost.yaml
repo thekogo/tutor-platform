@@ -1,0 +1,33 @@
+type: calculator
+title: "ลองปรับ: รับงานที่ราคาต่ำกว่า AC ได้ไหม"
+description: >-
+  ต้นทุนเฉลี่ย (AC) และต้นทุนส่วนเพิ่ม (MC) ของสยามแพ็กตามจำนวนกล่อง ปรับปริมาณที่ผลิตอยู่ ราคาที่ลูกค้าใหม่เสนอ และต้นทุนคงที่
+  แล้วดูกำไรส่วนเพิ่มจากงานใหม่ 2,000 กล่อง
+config:
+  inputs:
+    - {id: q, kind: range, label: ผลิตอยู่แล้ว, min: 4000, max: 18000, step: 1000, default: 10000, unit: " กล่อง"}
+    - {id: offer, kind: range, label: ราคาที่ลูกค้าใหม่เสนอ, min: 40, max: 100, step: 1, default: 65, unit: " บาท"}
+    - {id: fixed, kind: range, label: ต้นทุนคงที่ต่อเดือน, min: 100000, max: 600000, step: 50000, default: 300000, unit: " บาท"}
+  values:
+    - {id: ac, label: AC ตอนนี้, formula: fixed / q + 50, digits: 2, unit: " บาท"}
+    - {id: mc, label: MC, formula: 50, unit: " บาท"}
+    - {id: gain, label: กำไรส่วนเพิ่มจากงานใหม่, formula: (offer - mc) * 2000, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: จำนวนกล่องต่อเดือน, min: 2000, max: 20000}
+    y: {label: ต้นทุนต่อกล่อง, unit: " บาท", digits: 1, min: 0, max: 200}
+    series:
+      - {label: AC, formula: fixed / x + 50}
+      - {label: MC, formula: 50}
+    marks: [{x: q, y: ac, label: AC ตอนนี้}]
+    references: [{at: offer, label: ราคาที่เสนอ}]
+  messages:
+    - {when: offer < mc, tone: error, text: "ราคาต่ำกว่า MC ทุกกล่องทำให้เสียเพิ่ม ไม่ควรรับ"}
+    - {when: offer == mc, tone: info, text: "ราคาเท่ากับ MC พอดี รับหรือไม่รับกำไรก็เท่าเดิม"}
+    - {when: offer < ac, tone: ok, text: "ราคาต่ำกว่า AC แต่สูงกว่า MC งานนี้เพิ่มกำไร {{gain}} ลองเลื่อนต้นทุนคงที่ดู คำตอบไม่เปลี่ยนเลย"}
+    - {tone: ok, text: "ราคาสูงกว่าทั้ง AC และ MC รับได้สบาย กำไรเพิ่ม {{gain}}"}
+cases:
+  - {values: {ac: 80, gain: 30000}, tone: ok}
+  - {with: {q: 15000}, values: {ac: 70}}
+  - {with: {offer: 45}, values: {gain: -10000}, tone: error}
+  - {with: {fixed: 600000}, values: {gain: 30000}}

@@ -1,0 +1,777 @@
+lessons:
+  - concept: packet-tracer-ios-basics
+    body_md: |
+      ## Key ideas
+
+      Every CCNA skill is practised the same way: build a small network, configure it from the IOS command line, and prove it works with `show` commands and pings. This Lesson sets up that workflow in Cisco Packet Tracer, and teaches the IOS CLI habits the rest of the Course assumes.
+
+      ### Packet Tracer in five minutes
+
+      Packet Tracer (PT) is Cisco's free network simulator (download it from Cisco Networking Academy / Skills for All with a free account). It emulates a subset of IOS on routers, switches and a few other devices, plus end hosts with a simple desktop.
+
+      | Area | What it is for |
+      |---|---|
+      | Device-type selection box (bottom left) | Pick a category (Network Devices → Routers / Switches / Wireless; End Devices), then a model, then drag it onto the workspace |
+      | Connections (lightning bolt) | Cables. *Automatically Choose Connection Type* is fine for quick builds, but pick cables yourself while learning |
+      | Realtime / Simulation tabs (bottom right) | Realtime runs the network normally. Simulation steps through each packet, so you can inspect every layer (your packet capture tool) |
+      | Device window → **Physical** | Power switch and expansion modules (add a module only with the power off) |
+      | Device window → **Config** | GUI forms. Handy, but the exam is CLI, so use the CLI tab |
+      | Device window → **CLI** | The IOS console |
+      | PC → **Desktop** | IP Configuration, Command Prompt, Web Browser, Terminal (console via a rollover cable) |
+
+      Models used in this Course: **2960-24TT** (access switch), **3650-24PS** (multilayer switch with PoE; add a power supply in the Physical tab before you power it on), **ISR4331** and **2911** (routers), **PC-PT**, **Laptop-PT**, **Server-PT**, plus wireless devices in the wireless Lesson.
+
+      Link lights: green means up, amber on a switch port means the port is in the spanning-tree listening/learning state (wait ~30 s or use **Fast Forward Time**), and red means down (shut down, wrong cable, or the other end is off).
+
+      ### Cables
+
+      | Cable | Use |
+      |---|---|
+      | Copper Straight-Through | Unlike devices: PC–switch, switch–router, router–hub |
+      | Copper Cross-Over | Like devices: switch–switch, router–router, PC–PC, PC–router. Modern ports do **auto-MDIX** and fix the wrong cable for you; PT also does this on most gigabit ports |
+      | Fiber | SFP/fiber ports (e.g. 3650 uplinks with a fiber module) |
+      | Console (rollover) | PC RS-232 → device Console port, then Desktop → Terminal |
+      | Serial DCE/DTE | Legacy WAN links on older routers; the DCE end sets `clock rate` |
+
+      ### IOS modes
+
+      IOS is modal. The prompt tells you where you are, and each command only works in its mode.
+
+      | Mode | Prompt | Enter with | Typical commands |
+      |---|---|---|---|
+      | User EXEC | `R1>` | log in | `ping`, `traceroute`, limited `show` |
+      | Privileged EXEC | `R1#` | `enable` | all `show`, `copy`, `reload`, `debug`, `clear` |
+      | Global configuration | `R1(config)#` | `configure terminal` | `hostname`, `enable secret`, `ip route`, `banner motd` |
+      | Interface configuration | `R1(config-if)#` | `interface g0/0/0` | `ip address`, `no shutdown`, `description` |
+      | Line configuration | `R1(config-line)#` | `line console 0` / `line vty 0 4` | `password`, `login`, `exec-timeout` |
+      | Router configuration | `R1(config-router)#` | `router ospf 1` | `network`, `router-id` |
+
+      `exit` goes up one level; `end` or **Ctrl+Z** goes straight to privileged EXEC. To run an EXEC command from configuration mode, prefix it with `do` (for example `do show ip interface brief`).
+
+      ### CLI habits that save time
+
+      - `?` lists what can come next (`show ?`, `ip route ?`); `sh?` lists commands that start with `sh`.
+      - **Tab** completes a keyword. Any unambiguous abbreviation works: `conf t`, `int g0/0/0`, `sh ip int br`.
+      - `no` in front of a configuration command removes it (`no shutdown`, `no ip address`).
+      - Up-arrow / **Ctrl+P** recalls history; **Ctrl+A** / **Ctrl+E** jump to the start/end of the line; **Ctrl+Shift+6** interrupts a running ping or traceroute.
+      - A mistyped word is treated as a hostname to Telnet to ("Translating... domain server"). Stop that with `no ip domain-lookup` in global configuration.
+      - `logging synchronous` under the console line stops log messages from breaking up what you type.
+      - Filter long output with a pipe: `show running-config | include hostname`, `| section interface`, `| begin line vty`.
+
+      ### Interface names
+
+      Interfaces are named type + slot/subslot/port. Routers: `GigabitEthernet0/0/0` on an ISR4331, `GigabitEthernet0/0` on a 2911. Switches: `FastEthernet0/1` to `0/24` and `GigabitEthernet0/1–0/2` on a 2960-24TT; `GigabitEthernet1/0/1` on a 3650. Check the real names with `show ip interface brief` before you type `interface`.
+
+      Router interfaces are **administratively down** by default and need `no shutdown`. Switch ports are up by default.
+
+      ### Running-config, startup-config and reload
+
+      | Config | Where | Survives reload? |
+      |---|---|---|
+      | `running-config` | RAM | No. It is what the device is doing right now. Every command applies immediately |
+      | `startup-config` | NVRAM | Yes. Copied into RAM at boot |
+
+      Save with `copy running-config startup-config` (or `write memory`, `wr`). `reload` reboots: anything not saved is lost (IOS asks "System configuration has been modified. Save?"). `erase startup-config` followed by `reload` returns a device to factory settings. On switches, VLANs live in `flash:vlan.dat`, so delete that file too to wipe VLANs (`delete flash:vlan.dat`).
+
+      Packet Tracer also saves the device state in the `.pkt` file, but practise `copy run start` anyway: the exam and real devices expect it.
+
+      ### Basic device hardening you will type every time
+
+      ```text
+      hostname R1
+      no ip domain-lookup
+      enable secret Cisco123!
+      banner motd # Authorized access only #
+      line console 0
+       password ConPass1
+       login
+       logging synchronous
+       exec-timeout 10 0
+      service password-encryption
+      ```
+
+      `enable secret` is stored as a strong hash; `enable password` is stored in clear text (or the weak type 7 if `service password-encryption` is on) and is ignored when a secret exists. Remote access (SSH, VTY lines, local users) is covered in the device access Lesson.
+
+      ## Example
+
+      Configuring a router interface and checking it, step by step:
+
+      ```text
+      Router>enable
+      Router#configure terminal
+      Router(config)#hostname R1
+      R1(config)#interface g0/0/0
+      R1(config-if)#description LAN to SW1
+      R1(config-if)#ip address 192.168.10.1 255.255.255.0
+      R1(config-if)#no shutdown
+      %LINK-5-CHANGED: Interface GigabitEthernet0/0/0, changed state to up
+      %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/0/0, changed state to up
+      R1(config-if)#end
+      R1#show ip interface brief
+      Interface              IP-Address      OK? Method Status                Protocol
+      GigabitEthernet0/0/0   192.168.10.1    YES manual up                    up
+      GigabitEthernet0/0/1   unassigned      YES unset  administratively down down
+      GigabitEthernet0/0/2   unassigned      YES unset  administratively down down
+      R1#copy running-config startup-config
+      Destination filename [startup-config]?
+      Building configuration...
+      [OK]
+      ```
+
+      Read the Status/Protocol pair: `up/up` works; `administratively down/down` means `shutdown` is configured; `down/down` means no physical link (cable unplugged, other side off or shut); `up/down` means Layer 1 is fine but Layer 2 is not (encapsulation or keepalive mismatch, mostly on serial links).
+
+      ## IOS commands
+
+      | Command | Mode | Purpose |
+      |---|---|---|
+      | `enable` / `disable` | user / priv | Enter / leave privileged EXEC |
+      | `configure terminal` | priv | Enter global configuration |
+      | `hostname R1` | global | Set the device name (changes the prompt) |
+      | `interface g0/0/0` | global | Enter interface configuration |
+      | `ip address 10.0.0.1 255.255.255.0` | interface | Set an IPv4 address |
+      | `no shutdown` | interface | Enable an interface |
+      | `description TEXT` | interface | Document the link |
+      | `do show ...` | any config | Run an EXEC command without leaving config mode |
+      | `show running-config` / `show startup-config` | priv | Show the active / saved configuration |
+      | `show ip interface brief` | priv | One line per interface: IP, status, protocol |
+      | `show version` | priv | IOS version, uptime, model, memory, config register |
+      | `copy running-config startup-config` | priv | Save |
+      | `erase startup-config` + `reload` | priv | Factory reset (plus `delete flash:vlan.dat` on switches) |
+      | `no ip domain-lookup` | global | Stop typos from being resolved as hostnames |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+         PC1 ───── Fa0/1 [SW1 2960-24TT] Gi0/1 ───── G0/0/0 [R1 ISR4331] G0/0/1 ───── PC2
+                                                                  (console from PC3)
+      ```
+
+      Devices: 1 × ISR4331, 1 × 2960-24TT, 3 × PC-PT. Cables: straight-through PC1–SW1 and SW1–R1, cross-over R1–PC2, console PC3 RS-232 → R1 Console.
+
+      ### Addressing
+
+      | Device | Interface | IPv4 address | Gateway |
+      |---|---|---|---|
+      | R1 | G0/0/0 | 192.168.10.1/24 | — |
+      | R1 | G0/0/1 | 192.168.20.1/24 | — |
+      | SW1 | VLAN 1 | 192.168.10.2/24 | 192.168.10.1 |
+      | PC1 | NIC | 192.168.10.10/24 | 192.168.10.1 |
+      | PC2 | NIC | 192.168.20.10/24 | 192.168.20.1 |
+
+      ### Tasks
+
+      1. Build the topology. Open PC3 → Desktop → Terminal → OK. You are now on R1's console (this is how you meet a new device in real life).
+      2. Basic settings on R1:
+
+      ```text
+      Router>enable
+      Router#configure terminal
+      Router(config)#hostname R1
+      R1(config)#no ip domain-lookup
+      R1(config)#enable secret Cisco123!
+      R1(config)#banner motd # Authorized access only #
+      R1(config)#line console 0
+      R1(config-line)#password ConPass1
+      R1(config-line)#login
+      R1(config-line)#logging synchronous
+      R1(config-line)#exit
+      R1(config)#service password-encryption
+      ```
+
+      3. Interfaces on R1:
+
+      ```text
+      R1(config)#interface g0/0/0
+      R1(config-if)#description LAN-A to SW1
+      R1(config-if)#ip address 192.168.10.1 255.255.255.0
+      R1(config-if)#no shutdown
+      R1(config-if)#interface g0/0/1
+      R1(config-if)#description LAN-B to PC2
+      R1(config-if)#ip address 192.168.20.1 255.255.255.0
+      R1(config-if)#no shutdown
+      R1(config-if)#end
+      R1#copy running-config startup-config
+      ```
+
+      4. Give SW1 a management address (a Layer 2 switch has no routed ports; its IP lives on an SVI):
+
+      ```text
+      Switch(config)#hostname SW1
+      SW1(config)#interface vlan 1
+      SW1(config-if)#ip address 192.168.10.2 255.255.255.0
+      SW1(config-if)#no shutdown
+      SW1(config-if)#exit
+      SW1(config)#ip default-gateway 192.168.10.1
+      SW1(config)#end
+      SW1#write memory
+      ```
+
+      5. On PC1 and PC2: Desktop → IP Configuration → Static, and enter the address, mask and gateway from the table.
+
+      ### Verify
+
+      ```text
+      R1#show ip interface brief
+      GigabitEthernet0/0/0   192.168.10.1    YES manual up      up
+      GigabitEthernet0/0/1   192.168.20.1    YES manual up      up
+      R1#show running-config | section interface
+      R1#show running-config | include secret|hostname
+      ```
+
+      From PC1's Command Prompt: `ping 192.168.10.1` (gateway), `ping 192.168.20.10` (PC2, across R1) and `ping 192.168.10.2` (SW1). The first ping may lose one reply while ARP resolves; that is normal. Then `reload` R1 without saving a change (for example a new `description`) and confirm the change is gone after the reboot.
+
+      Finally, switch to **Simulation** mode, filter for ICMP, ping PC2 from PC1 and click each envelope: you can see the Ethernet header change at R1 while the IP addresses stay the same.
+
+      ### Break it and fix it
+
+      1. On R1, `interface g0/0/1` → `shutdown`. Ping PC2 from PC1. Look at `show ip interface brief`.
+      2. On PC2, change the gateway to 192.168.20.254. Ping PC1 from PC2, then ping 192.168.20.1 from PC2.
+
+      ### Fix
+
+      1. The interface shows `administratively down down`, so packets to 192.168.20.0/24 have no connected route (`show ip route` loses the C and L entries). Fix with `no shutdown`.
+      2. PC2 can still reach its own subnet (192.168.20.1 replies), but replies to anything off-subnet go to a gateway that does not exist. Fixing the gateway to 192.168.20.1 restores it. The pattern "local works, remote fails" almost always means a wrong gateway or a missing route.
+
+      ## Common mistakes
+
+      - Typing a configuration command in privileged EXEC (`% Invalid input detected at '^' marker`): check the prompt, then `conf t` or use `do`.
+      - Forgetting `no shutdown` on router interfaces, or on a switch SVI.
+      - Never saving: the lab works until the next reload, then the configuration is gone.
+      - Setting `enable password` and thinking it is secure; use `enable secret`.
+      - Giving a Layer 2 switch an `ip address` on a physical port (it has none); use an SVI plus `ip default-gateway`.
+      - Adding modules or power supplies in Packet Tracer with the device powered on.
+
+      ## Exam tips
+
+      - Know the prompt for each mode and which commands belong to which mode; simulation items expect you to move between them quickly.
+      - Status/Protocol pairs in `show ip interface brief` are a common diagnosis clue.
+      - running-config is RAM and volatile; startup-config is NVRAM. `copy run start` is the save.
+      - `enable secret` overrides `enable password`; `service password-encryption` only applies weak type 7 obfuscation to clear-text passwords.
+
+  - concept: troubleshooting-toolkit
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 2.4 asks you to troubleshoot Layer 2 and Layer 3 connectivity with `show` commands (including logs), ping, extended ping, traceroute and packet-capture output. Most of the exam's "something is broken" items are solved with the same handful of tools used in a disciplined order.
+
+      ### A method: bottom-up, then follow the packet
+
+      1. **Define the failure exactly**: who cannot reach what, by name or by IP, which protocol, since when.
+      2. **Layer 1/2**: are the interfaces up/up? Errors? Right VLAN? Is the MAC learned where you expect?
+      3. **Layer 3**: right address and mask? Right gateway? Does every router on the path have a route there *and back*?
+      4. **Above Layer 3**: ACLs, NAT, DNS, the service itself.
+      5. **Change one thing, re-test, and record it.**
+
+      Bottom-up is the default when you know little. If a ping works but a web page does not, jump straight to Layer 4–7 ("divide and conquer").
+
+      ### `show` commands that answer each question
+
+      | Question | Command | What to look for |
+      |---|---|---|
+      | Is the interface up and addressed? | `show ip interface brief` | up/up; correct IP |
+      | Why is it down / dropping? | `show interfaces g0/0/0` | status line, duplex/speed, input errors, CRC, collisions, drops |
+      | Which VLAN is a port in? | `show vlan brief`, `show interfaces status` | port listed in the right VLAN; status connected/notconnect/err-disabled |
+      | Which trunks carry which VLANs? | `show interfaces trunk` | allowed and forwarding VLANs, native VLAN |
+      | Where is a MAC address? | `show mac address-table [address M]` | port the MAC was learned on |
+      | IP-to-MAC mapping? | `show arp` (router), `show ip arp` | Incomplete entries mean ARP gets no reply |
+      | Is there a route? | `show ip route [destination]` | longest match, next hop, exit interface |
+      | What happened recently? | `show logging` | interface flaps, err-disable events, duplex mismatch, OSPF adjacency changes |
+      | Who are my neighbours? | `show cdp neighbors`, `show lldp neighbors` | device ID, local and remote port |
+      | Is a filter in the way? | `show access-lists`, `show ip interface` | hit counters; which ACL is applied in which direction |
+
+      ### ping
+
+      IOS `ping` sends five ICMP echo requests (100-byte by default) with a 2-second timeout. Each reply is printed as one character:
+
+      | Char | Meaning |
+      |---|---|
+      | `!` | Echo reply received |
+      | `.` | Timed out: no reply within the timeout |
+      | `U` | Destination unreachable received (a router has no route, or an ACL denies with unreachables) |
+      | `Q` | Source quench (congestion) |
+      | `M` | Could not fragment (DF set, packet larger than the MTU) |
+      | `?` | Unknown packet type |
+      | `&` | TTL exceeded |
+
+      `.!!!!` (80%) on the first ping is normal: the first packet was spent waiting for ARP. `U.U.U` means a router answered "unreachable" (IOS rate-limits unreachables, so you see one per 500 ms). `.....` means silence: no route back, a down link, an ACL that drops quietly, or the destination host firewall.
+
+      A ping tests the **round trip**. If R1 can reach R3 but R3 has no route back to R1's source address, the ping fails even though the forward path is fine.
+
+      ### Extended ping
+
+      Type `ping` alone in privileged EXEC to get the prompts, or set options inline:
+
+      ```text
+      R1#ping 10.3.3.3 source g0/0/1 repeat 100 size 1500 df-bit
+      ```
+
+      | Option | Why |
+      |---|---|
+      | `source` interface/IP | Test that the far side has a route back to *this LAN*, not just to the link address. The default source is the exit interface's IP |
+      | `repeat` | More packets to catch intermittent loss |
+      | `size` + `df-bit` | Find MTU problems (an `M` reply means a hop could not forward without fragmenting) |
+      | `timeout` | Longer wait on slow links |
+
+      Classic exam case: `ping 10.3.3.3` works from R1, but hosts on R1's LAN cannot reach 10.3.3.3. `ping 10.3.3.3 source g0/0/1` (the LAN interface) fails, proving the remote side lacks a route back to the LAN subnet.
+
+      ### traceroute
+
+      IOS `traceroute` sends UDP probes (to high ports, starting at 33434) with TTL 1, 2, 3...; each router that decrements TTL to 0 returns ICMP **Time Exceeded**, which reveals that hop. Three probes per hop. The destination answers with ICMP **Port Unreachable**, which ends the trace. Windows `tracert` uses ICMP echo instead of UDP (relevant when an ACL permits one but not the other).
+
+      ```text
+      R1#traceroute 10.3.3.3
+        1 10.1.12.2 1 msec 0 msec 1 msec
+        2 10.1.23.3 2 msec 1 msec 1 msec
+        3  *  *  *
+      ```
+
+      `* * *` = no reply for that hop: the path breaks after the last hop that answered, or that hop does not send Time Exceeded (filtered). A trace that bounces between the same two addresses (`10.1.12.2`, `10.1.12.1`, `10.1.12.2`...) is a **routing loop**: two routers point at each other. `!H` = host unreachable, `!N` = network unreachable, `!A` = administratively prohibited (ACL).
+
+      ### Logs
+
+      `show logging` lists the buffered log. A message looks like:
+
+      ```text
+      *Mar 1 00:12:33: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/1, changed state to down
+      ```
+
+      `%FACILITY-SEVERITY-MNEMONIC` (severity 0 = emergency ... 7 = debug). In troubleshooting, scan for `UPDOWN`, `CDP-4-DUPLEX_MISMATCH`, `PM-4-ERR_DISABLE`, `SW_MATM-4-MACFLAP_NOTIF` (MAC flapping = likely a loop), `OSPF-5-ADJCHG`. The syslog Lesson covers severities and remote logging.
+
+      ### Packet capture
+
+      On real gear you capture with Wireshark on a SPAN port or with Embedded Packet Capture. In Packet Tracer, **Simulation mode** is the capture: each event shows *At Device / Last Device / Type*, and clicking it opens the **OSI Model** view (in/out layers with the reason a device dropped a packet) and **Inbound/Outbound PDU Details** (every header field).
+
+      What to read in a capture:
+
+      - **Ethernet**: source/destination MAC; destination `FFFF.FFFF.FFFF` = broadcast (ARP request, DHCP Discover); an 802.1Q tag shows the VLAN.
+      - **ARP**: request "who has 10.1.1.1, tell 10.1.1.10" (broadcast) and reply (unicast). No reply = wrong subnet, wrong VLAN or host down.
+      - **IP**: source/destination stay the same end to end (unless NAT); TTL drops by 1 per router; the protocol field (1 ICMP, 6 TCP, 17 UDP).
+      - **TCP**: SYN, SYN-ACK, ACK. A SYN answered by RST = nothing listening on that port; a SYN with no answer = filtered or no route.
+      - **ICMP**: type 8 echo request, 0 echo reply, 3 unreachable, 11 time exceeded.
+
+      ## Example
+
+      Symptom: PC1 (10.1.1.10/24, gateway 10.1.1.1 on R1) cannot ping server 10.3.3.100 behind R3. Path R1 → R2 → R3.
+
+      ```text
+      R1#ping 10.3.3.100
+      !!!!!
+      R1#ping 10.3.3.100 source 10.1.1.1
+      .....
+      R3#show ip route 10.1.1.0
+      % Network not in table
+      R3#show ip route
+      Gateway of last resort is not set
+      C    10.1.23.0/24 is directly connected, GigabitEthernet0/0/0
+      S    10.1.12.0/24 [1/0] via 10.1.23.2
+      C    10.3.3.0/24 is directly connected, GigabitEthernet0/0/1
+      ```
+
+      Reading it: from R1 the default source is the R1–R2 link address 10.1.12.1, and R3 has a static route back to 10.1.12.0/24, so it works. Sourced from the LAN (10.1.1.1), the echo reaches the server but R3 has no route back to 10.1.1.0/24, so replies die. Fix: on R3, `ip route 10.1.1.0 255.255.255.0 10.1.23.2` (or a default route toward R2). Extended ping with a LAN source found it in two commands.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `show ip interface brief` | Interface state and IPs at a glance |
+      | `show interfaces [int]` | Counters, duplex/speed, errors |
+      | `show interfaces status` (switch) | Port, VLAN, duplex, speed, connected/notconnect/err-disabled |
+      | `show logging` | Buffered log messages |
+      | `show ip route [addr]` | Route lookup for a destination |
+      | `show arp` / `show mac address-table` | L3→L2 and L2→port mappings |
+      | `ping A.B.C.D [source X] [repeat N] [size N] [df-bit]` | Reachability, round trip, MTU |
+      | `traceroute A.B.C.D` | Hop-by-hop path |
+      | `clear arp-cache`, `clear mac address-table dynamic` | Force relearning |
+      | `terminal monitor` | Show log messages on a VTY (SSH) session |
+      | `debug ip icmp` / `undebug all` | Watch ICMP events live (lab only) |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+      PC1 ── SW1 ── G0/0/1[R1]G0/0/0 ───── G0/0/0[R2]G0/0/1 ───── G0/0/0[R3]G0/0/1 ── SW3 ── SRV1
+                       10.1.12.0/24            10.1.23.0/24
+      ```
+
+      Devices: 3 × ISR4331, 2 × 2960-24TT, 1 × PC-PT, 1 × Server-PT. Straight-through cables everywhere (the ISR4331 gigabit ports do auto-MDIX router-to-router; use cross-over if your PT version shows the link red).
+
+      ### Addressing
+
+      | Device | Interface | Address | Gateway |
+      |---|---|---|---|
+      | R1 | G0/0/1 | 10.1.1.1/24 | — |
+      | R1 | G0/0/0 | 10.1.12.1/24 | — |
+      | R2 | G0/0/0 | 10.1.12.2/24 | — |
+      | R2 | G0/0/1 | 10.1.23.2/24 | — |
+      | R3 | G0/0/0 | 10.1.23.3/24 | — |
+      | R3 | G0/0/1 | 10.3.3.1/24 | — |
+      | PC1 | NIC | 10.1.1.10/24 | 10.1.1.1 |
+      | SRV1 | NIC | 10.3.3.100/24 | 10.3.3.1 |
+
+      ### Tasks
+
+      1. Address every interface (`ip address`, `no shutdown`) and the hosts.
+      2. Static routes (static routing gets its own Lesson; type these for now):
+
+      ```text
+      R1(config)#ip route 0.0.0.0 0.0.0.0 10.1.12.2
+      R2(config)#ip route 10.1.1.0 255.255.255.0 10.1.12.1
+      R2(config)#ip route 10.3.3.0 255.255.255.0 10.1.23.3
+      R3(config)#ip route 10.1.12.0 255.255.255.0 10.1.23.2
+      ```
+
+      Notice that R3 has deliberately **no** route to 10.1.1.0/24.
+
+      3. From PC1: `ping 10.3.3.100` fails. Now troubleshoot with the method instead of guessing:
+
+      ```text
+      R1#ping 10.3.3.100
+      R1#ping 10.3.3.100 source g0/0/1
+      R1#traceroute 10.3.3.100
+      R3#show ip route
+      ```
+
+      4. Fix R3 with `ip route 10.1.1.0 255.255.255.0 10.1.23.2` and re-test from PC1. Then from PC1 run `tracert 10.3.3.100`.
+      5. Capture: switch to Simulation, Edit Filters → show only ICMP and ARP. Clear R1's ARP cache (`clear arp-cache`) and ping from PC1. Step through: the ARP broadcast from PC1, the ARP reply, then the ICMP echo. At R1, open the PDU and compare the inbound and outbound Ethernet headers and the IP TTL.
+      6. Extended ping for MTU: on R1 `ping 10.3.3.100 size 1500 df-bit` (succeeds), then on R2 `interface g0/0/1` → `ip mtu 1400` and repeat. Look for `M`. (Remove the `ip mtu` afterwards.)
+
+      ### Verify
+
+      ```text
+      PC1> tracert 10.3.3.100
+        1   0 ms  0 ms  0 ms   10.1.1.1
+        2   0 ms  0 ms  0 ms   10.1.12.2
+        3   0 ms  0 ms  0 ms   10.1.23.3
+        4   0 ms  0 ms  0 ms   10.3.3.100
+      R1#show logging | include UPDOWN
+      ```
+
+      > **Packet Tracer note:** PT's `ping` output and the extended-ping prompts match IOS closely, but not every `debug` and `show` option exists, and `show logging` only holds what the PT buffer recorded. If `size`/`df-bit` inline options are rejected, type `ping` alone and answer the prompts (*Extended commands [n]: y*).
+
+      ### Break it and fix it
+
+      1. On R2 change the route to `ip route 10.3.3.0 255.255.255.0 10.1.12.1` (pointing back at R1). Traceroute from PC1.
+      2. On SW3, put SRV1's port into VLAN 99 (`interface fa0/1`, `switchport access vlan 99`). Ping SRV1 from R3 and check R3's ARP table.
+
+      ### Fix
+
+      1. The traceroute alternates between 10.1.12.2 and 10.1.12.1 until it hits the hop limit: a routing loop (R1's default route points at R2 and R2 now points at R1). Restore R2's route via 10.1.23.3.
+      2. R3's ARP entry for 10.3.3.100 stays `Incomplete` because the ARP broadcast is flooded only in VLAN 1 and SRV1 is in VLAN 99. `show vlan brief` on SW3 shows it. Move the port back (`switchport access vlan 1`).
+
+      ## Common mistakes
+
+      - Pinging only from the router with the default source and declaring the network fine; source from the LAN.
+      - Reading `.....` as "the destination is down" when it can equally be a missing return route or a silent ACL.
+      - Forgetting that the first ping drops a packet for ARP and chasing a non-problem.
+      - Changing several things at once, so you never learn which change fixed it.
+      - Leaving `debug all` on a production router (it can overwhelm the CPU).
+      - Ignoring `show logging`, which often names the problem outright (err-disable, duplex mismatch, MAC flap).
+
+      ## Exam tips
+
+      - Memorise the ping characters `! . U M` and the traceroute markers `* !H !N !A`.
+      - Extended ping with `source` is the standard way to test the return path to a LAN.
+      - A traceroute that alternates between two hops = routing loop; one that stops after hop N = trouble after hop N.
+      - Read captures by layer: MAC changes per hop, IP stays the same, TTL decrements.
+
+questions:
+  # ── packet-tracer-ios-basics ─────────────────────────────
+  - c: packet-tracer-ios-basics
+    d: 1
+    f: concept-check
+    q: |
+      Which prompt shows that a Cisco router is in global configuration mode?
+    a: R1(config)#
+    x: [R1#, R1>, R1(config-if)#]
+    why: |
+      Global configuration mode shows `(config)` after the hostname and is entered with `configure terminal` from privileged EXEC. `R1#` is privileged EXEC, where you run show and copy commands but cannot change the configuration directly.
+  - c: packet-tracer-ios-basics
+    d: 1
+    f: concept-check
+    q: |
+      Where is a Cisco router's startup-config stored, and when is it used?
+    a: In NVRAM; it is loaded into RAM at boot
+    x:
+      - In RAM; it holds every command entered since the last boot and is lost on reload
+      - In flash; it is the IOS image that loads at boot
+      - In NVRAM; it is applied only when you type configure terminal
+    why: |
+      The startup-config lives in non-volatile RAM and survives a reload; at boot it becomes the running-config in RAM. The running-config is the volatile copy holding current changes, which is why you save with `copy running-config startup-config`.
+  - c: packet-tracer-ios-basics
+    d: 1
+    f: command-choice
+    q: |
+      A new ISR4331 interface shows `administratively down` in `show ip interface brief`. Which command, in interface configuration mode, brings it up?
+    a: no shutdown
+    x: [enable, interface up, ip routing]
+    why: |
+      Router interfaces are shut down by default, and `no shutdown` removes the `shutdown` command. `enable` moves from user to privileged EXEC and has nothing to do with interface state.
+  - c: packet-tracer-ios-basics
+    d: 1
+    f: concept-check
+    q: |
+      Which cable does Packet Tracer use to reach a new router's CLI from a PC with no IP configuration?
+    a: "A console (rollover) cable to the Console port"
+    x:
+      - "A straight-through cable to the G0/0/0 port"
+      - "A cross-over cable to the router's Console port"
+      - "A serial DCE cable to the router's AUX port"
+    why: |
+      Out-of-band console access needs no IP: a rollover cable to the Console port, then Desktop → Terminal on the PC. Ethernet cables need IP addressing and a remote-access service such as SSH, which a factory-default router does not have.
+  - c: packet-tracer-ios-basics
+    d: 2
+    f: command-choice
+    q: |
+      You are at `SW1(config-if)#` and want to check the interface's state without leaving configuration mode. Which command works?
+    a: do show ip interface brief
+    x: [show ip interface brief, exec show ip interface brief, end show ip interface brief]
+    why: |
+      The `do` prefix runs a privileged EXEC command from any configuration mode. Typing the show command alone in config mode is rejected on IOS with an invalid-input error.
+  - c: packet-tracer-ios-basics
+    d: 2
+    f: troubleshooting
+    q: |
+      An engineer configures a router, tests it successfully and goes home. After a power cut the next morning, the router boots with no hostname and no IP addresses. What most likely happened?
+    a: The running-config was never saved
+    x:
+      - The IOS image in flash was corrupted by the power cut
+      - The configuration register was set to boot from ROMmon
+      - The enable secret erased the configuration on reload
+    why: |
+      Changes take effect in the running-config in RAM and are lost on reload unless saved with `copy running-config startup-config`. A corrupt IOS image would stop the router from booting normally at all, not just drop its configuration.
+  - c: packet-tracer-ios-basics
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      R1#show ip interface brief
+      Interface              IP-Address      OK? Method Status                Protocol
+      GigabitEthernet0/0/0   10.1.1.1        YES manual up                    up
+      GigabitEthernet0/0/1   10.1.2.1        YES manual down                  down
+      GigabitEthernet0/0/2   unassigned      YES unset  administratively down down
+      ```
+      What is the most likely problem with G0/0/1?
+    a: No physical link, such as an unplugged cable
+    x:
+      - The interface was disabled with the shutdown command
+      - The IP address on the interface is in the wrong subnet
+      - Layer 1 is up but the Layer 2 encapsulation does not match
+    why: |
+      `down/down` with no "administratively" means IOS sees no carrier on the interface: a Layer 1 problem. A `shutdown` interface shows `administratively down`, and a Layer 2 mismatch shows `up/down`.
+  - c: packet-tracer-ios-basics
+    d: 2
+    f: concept-check
+    q: |
+      A router has both `enable password Easy1` and `enable secret Hard2` configured. What does a user type at the `Password:` prompt after `enable`?
+    a: "Hard2, because the secret takes precedence"
+    x:
+      - "Easy1, because it was configured first on the router"
+      - "Either one, because IOS accepts both"
+      - "Easy1 then Hard2, checked in order"
+    why: |
+      When both exist, IOS uses only the `enable secret`, which is stored as a strong hash. The `enable password` is ignored, which is one reason it should not be used at all.
+  - c: packet-tracer-ios-basics
+    d: 2
+    f: command-choice
+    q: |
+      Every time you mistype a command at the router's privileged prompt, the router freezes for several seconds showing `Translating "shw"...domain server (255.255.255.255)`. Which global command stops this?
+    a: no ip domain-lookup
+    x: [no ip domain-name, no ip name-server, no ip dns server enable]
+    why: |
+      IOS treats an unknown word as a hostname and tries to resolve it by DNS broadcast; `no ip domain-lookup` disables that lookup. Removing the domain name does not stop the lookup, and the domain name is needed later to generate SSH keys.
+  - c: packet-tracer-ios-basics
+    d: 3
+    f: troubleshooting
+    q: |
+      A 2960 switch has `interface vlan 1` with `ip address 192.168.10.2 255.255.255.0` and `no shutdown`. PCs in 192.168.10.0/24 can ping it, but a management station at 192.168.50.20 (behind router 192.168.10.1) cannot. What is missing on the switch?
+    a: ip default-gateway 192.168.10.1
+    x: [ip route 0.0.0.0 0.0.0.0 vlan 1, an IP address on the uplink port to the router, ip routing]
+    why: |
+      A Layer 2 switch does not route, so to answer hosts in other subnets it needs `ip default-gateway`. Its physical ports are switchports with no IP address, and `ip routing` turns a multilayer switch into a router rather than fixing management reachability on a 2960.
+  - c: packet-tracer-ios-basics
+    d: 3
+    f: command-choice
+    q: |
+      You must return a lab switch to factory defaults, including its VLAN database, so that no configured VLANs remain after it reboots. Which sequence does that?
+    a: erase startup-config, then delete flash:vlan.dat, then reload without saving
+    x:
+      - erase startup-config, then reload, then answer yes to save the configuration
+      - delete flash:vlan.dat, then copy running-config startup-config, then reload
+      - erase running-config, then delete nvram:vlan.dat, then reload
+    why: |
+      VLANs are stored in `flash:vlan.dat`, separate from the startup-config, so both must be removed, and you must not save the running-config before the reload. Saving at the prompt, or copying run to start, writes the old configuration straight back.
+  - c: packet-tracer-ios-basics
+    d: 3
+    f: troubleshooting
+    q: |
+      In Packet Tracer, PC1 connects to SW1 Fa0/1 and the link light stays amber for about 30 seconds before turning green. PC1's first pings during that time fail. What explains it?
+    a: "The port is in spanning-tree listening and learning"
+    x:
+      - "Auto-MDIX is still correcting a cross-over cable fault"
+      - "The NIC fell back to half duplex"
+      - "The switch is still loading its startup-config"
+    why: |
+      A new switch port without PortFast spends time in the spanning-tree listening and learning states, shown as amber in Packet Tracer, and forwards no user frames until it reaches forwarding. A cabling or duplex fault would not resolve itself to green after a fixed delay.
+
+  # ── troubleshooting-toolkit ──────────────────────────────
+  - c: troubleshooting-toolkit
+    d: 1
+    f: output-reading
+    q: |
+      ```text
+      R1#ping 10.2.2.2
+      Type escape sequence to abort.
+      Sending 5, 100-byte ICMP Echos to 10.2.2.2, timeout is 2 seconds:
+      U.U.U
+      Success rate is 0 percent (0/5)
+      ```
+      What do the `U` characters mean?
+    a: A router returned ICMP unreachable messages
+    x:
+      - The echo requests timed out with no reply at all
+      - The destination replied but the replies were corrupted
+      - The packets exceeded the MTU and could not be fragmented
+    why: |
+      `U` means an ICMP unreachable came back, typically because a router has no route or an ACL rejects the packet with unreachables. The dots in between are rate-limited unreachables, not plain silence. Pure timeouts show only dots, and an MTU problem shows `M`.
+  - c: troubleshooting-toolkit
+    d: 1
+    f: concept-check
+    q: |
+      How does Cisco IOS `traceroute` discover each router along a path?
+    a: It raises the TTL per probe and records each ICMP time exceeded
+    x:
+      - It asks each router to append its address to the IP options field
+      - It sends ICMP echo requests and reads the whole path from the reply's IP header fields
+      - It queries the routing table of each router over SNMP
+    why: |
+      Probes leave with TTL 1, 2, 3 and so on; the router that decrements the TTL to zero returns ICMP Time Exceeded, revealing that hop. Recording route in IP options is a different, rarely used mechanism and is not how traceroute works.
+  - c: troubleshooting-toolkit
+    d: 1
+    f: concept-check
+    q: |
+      Why does the first ping from a router to a host on a directly connected LAN often show `.!!!!`?
+    a: The first echo is lost while ARP resolves the MAC
+    x:
+      - The host's firewall always drops the first ICMP packet
+      - The router must first build a route to the directly connected network before it can forward
+      - Spanning tree blocks the first frame on every port
+    why: |
+      With no ARP entry, the router cannot build the frame for the first packet, so that echo times out while ARP completes; later echoes succeed. Connected routes already exist as soon as the interface is up, so no route has to be built.
+  - c: troubleshooting-toolkit
+    d: 1
+    f: command-choice
+    q: |
+      You want to see recent interface flaps and err-disable events that the switch has recorded in its buffer. Which command shows them?
+    a: show logging
+    x: [show history, show interfaces status, show running-config]
+    why: |
+      `show logging` displays the buffered syslog messages, including `%LINEPROTO-5-UPDOWN` and `%PM-4-ERR_DISABLE`. `show history` lists the commands you typed in this session, not device events.
+  - c: troubleshooting-toolkit
+    d: 2
+    f: troubleshooting
+    q: |
+      R1's LAN is 10.1.1.0/24 on G0/0/1. `ping 10.3.3.3` from R1 succeeds, but `ping 10.3.3.3 source g0/0/1` fails and hosts on the LAN cannot reach 10.3.3.3. What is the most likely cause?
+    a: The far router has no route back to 10.1.1.0/24
+    x:
+      - R1 itself has no route to 10.3.3.0/24
+      - The LAN hosts are missing a default gateway
+      - R1's LAN interface G0/0/1 is administratively down
+    why: |
+      The plain ping uses the outgoing link's address as its source, which the far side can reach; sourcing from the LAN address fails, so replies to 10.1.1.0/24 have no path home. R1 clearly has a forward route, because the first ping worked.
+  - c: troubleshooting-toolkit
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      R1#traceroute 172.16.9.9
+        1 10.0.12.2 1 msec 1 msec 0 msec
+        2 10.0.12.1 1 msec 1 msec 1 msec
+        3 10.0.12.2 2 msec 1 msec 1 msec
+        4 10.0.12.1 2 msec 2 msec 1 msec
+      ```
+      What does this output show?
+    a: A routing loop between R1 and the router at 10.0.12.2
+    x:
+      - The destination is down and R2 is retrying the delivery
+      - An ACL on R2 is blocking the UDP probes
+      - Load balancing across two equal-cost links
+    why: |
+      The trace bounces between the same two addresses, so each router forwards the packet to the other: a loop, usually two static or default routes pointing at each other. A filtering ACL would show `* * *` or `!A`, and load balancing would show different next hops making forward progress.
+  - c: troubleshooting-toolkit
+    d: 2
+    f: command-choice
+    q: |
+      You suspect a link along the path cannot carry full-size 1500-byte packets. Which test from R1 reveals it?
+    a: ping 10.9.9.9 size 1500 df-bit
+    x: [ping 10.9.9.9 repeat 1500 source g0/0/1, traceroute 10.9.9.9 ttl 1 30, ping 10.9.9.9 timeout 1500]
+    why: |
+      Sending 1500-byte packets with the Don't Fragment bit set makes a hop with a smaller MTU drop them and return "fragmentation needed", shown as `M`. Repeat, timeout or TTL values test loss, delay and hop count, not packet size.
+  - c: troubleshooting-toolkit
+    d: 2
+    f: troubleshooting
+    q: |
+      A router's `show arp` lists `Internet 10.1.1.50  0  Incomplete  ARPA` for a server on its directly connected LAN. Pings to the server fail. What does the entry tell you?
+    a: ARP requests got no reply from 10.1.1.50
+    x:
+      - The server replied but its MAC address was malformed
+      - The router has no route to the 10.1.1.0/24 network
+      - The ARP entry has aged out and will refresh normally
+    why: |
+      `Incomplete` means ARP requests went out with no answer, so the problem is at Layer 1 or Layer 2, or the host itself: wrong VLAN, port down, wrong IP on the server, or the host is off. A missing route would mean no ARP attempt at all.
+  - c: troubleshooting-toolkit
+    d: 2
+    f: output-reading
+    q: |
+      In a Packet Tracer Simulation capture, a PC sends a frame with destination MAC `FFFF.FFFF.FFFF` carrying "Who has 192.168.1.1? Tell 192.168.1.10". What is this?
+    a: An ARP request for the gateway's MAC
+    x:
+      - A DHCP Discover asking any server for an address
+      - A gratuitous ARP announcing the PC's own address
+      - An ICMP echo request sent to the broadcast address
+    why: |
+      An ARP request is a Layer 2 broadcast asking which MAC owns a target IP; here the target is the PC's gateway. A gratuitous ARP asks about the sender's own IP, and a DHCP Discover is an IP/UDP packet, not ARP.
+  - c: troubleshooting-toolkit
+    d: 3
+    f: troubleshooting
+    q: |
+      Users report intermittent connectivity. `show logging` on SW1 repeatedly shows `%SW_MATM-4-MACFLAP_NOTIF: Host 0050.7966.6800 in vlan 10 is flapping between port Gi0/1 and port Gi0/2`. What is the most likely cause?
+    a: A Layer 2 loop between redundant links
+    x:
+      - A duplex mismatch on the host's access port
+      - An IP address conflict between two hosts in VLAN 10
+      - The MAC address table is full and aging entries out
+    why: |
+      A MAC address that keeps moving between two uplinks means the same frames arrive from both directions, the signature of a forwarding loop. An IP conflict involves two different MACs claiming one IP, and a duplex mismatch causes errors on one port, not MAC moves.
+  - c: troubleshooting-toolkit
+    d: 3
+    f: troubleshooting
+    q: |
+      A web server at 10.5.5.5 does not load in the browser on PC1, but PC1 can ping 10.5.5.5. A capture shows PC1 sending TCP SYN to port 443 and the server answering immediately with TCP RST. What is the root cause?
+    a: No service is listening on TCP port 443 on the server
+    x:
+      - A router on the path has no route back to PC1
+      - An ACL on the path is silently dropping HTTPS traffic
+      - PC1 has the wrong default gateway configured
+    why: |
+      An RST in reply to a SYN comes from the server itself and means nothing is accepting connections on that port. A routing problem or wrong gateway would also break the ping, and a silent ACL drop produces no reply at all, not an RST.
+  - c: troubleshooting-toolkit
+    d: 3
+    f: output-reading
+    q: |
+      ```text
+      R1#traceroute 10.8.8.8
+        1 10.0.12.2 1 msec 0 msec 1 msec
+        2 10.0.23.3 1 msec 1 msec 2 msec
+        3 10.0.23.3 !A  *  !A
+      ```
+      What is the best conclusion?
+    a: An ACL on the router at 10.0.23.3 denies it
+    x:
+      - The router at 10.0.23.3 has no route to 10.8.8.8
+      - The destination host 10.8.8.8 is powered off
+      - The link between R1 and 10.0.12.2 is congested
+    why: |
+      `!A` means administratively prohibited: the router at that hop sent an ICMP unreachable caused by an ACL. A missing route would give `!N` or `!H`, and a down host behind a reachable router usually gives `!H` or timeouts.

@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองเลือกปริมาณ: ทำไมต้องหยุดที่ MR = MC"
+description: >-
+  อุปสงค์ รายรับส่วนเพิ่ม (MR) และต้นทุนส่วนเพิ่ม (MC) ของไทยเทคเฮลธ์ เลือกปริมาณและปรับ MC
+  แล้วดูราคาที่ตลาดยอมรับและกำไรก่อนหักต้นทุนคงที่
+config:
+  inputs:
+    - {id: q, kind: range, label: ปริมาณที่ขาย, min: 50, max: 800, step: 25, default: 250, unit: " เครื่อง"}
+    - {id: mc, kind: range, label: MC, min: 0, max: 120, step: 10, default: 40, unit: " บาท"}
+  values:
+    - {id: p, label: ราคาที่ขายได้, formula: 200 - 0.2 * q, unit: " บาท"}
+    - {id: mr, label: MR, formula: 200 - 0.4 * q, unit: " บาท"}
+    - {id: profit, label: กำไรก่อนต้นทุนคงที่, formula: (p - mc) * q, unit: " บาท"}
+    - {id: best, label: ปริมาณที่ดีที่สุด, formula: (200 - mc) / 0.4, unit: " เครื่อง"}
+    - {id: top, label: กำไรสูงสุด, formula: (200 - 0.2 * best - mc) * best, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: ปริมาณ, unit: " เครื่อง", min: 0, max: 1000}
+    y: {label: บาทต่อเครื่อง, unit: " บาท", min: 0, max: 200}
+    series:
+      - {label: อุปสงค์ (ราคา), formula: 200 - 0.2 * x}
+      - {label: MR, formula: 200 - 0.4 * x}
+    marks: [{x: q, y: p, label: ราคา}, {x: q, label: ที่เลือก}]
+    references: [{at: mc, label: MC}]
+  messages:
+    - {when: p < mc, tone: error, text: "ราคาต่ำกว่า MC ขายทุกเครื่องแล้วขาดทุนเพิ่ม"}
+    - {when: mr > mc, tone: info, text: "MR {{mr}} ยังสูงกว่า MC {{mc}} ขายเพิ่มอีกเครื่องยังได้กำไรเพิ่ม"}
+    - {when: mr < mc, tone: info, text: "MR {{mr}} ต่ำกว่า MC {{mc}} แล้ว เครื่องท้าย ๆ ฉุดกำไรลง แม้ราคายังสูงกว่า MC"}
+    - {tone: ok, text: "MR เท่ากับ MC กำไรสูงสุด {{profit}} ที่ราคา {{p}}"}
+cases:
+  - {with: {q: 400}, values: {p: 120, profit: 32000, best: 400}, tone: ok}
+  - {with: {q: 800}, values: {p: 40, profit: 0}, tone: info}

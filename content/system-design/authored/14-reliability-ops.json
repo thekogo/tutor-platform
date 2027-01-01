@@ -1,0 +1,1612 @@
+{
+ "lessons": [
+  {
+   "concept": "observability-slos",
+   "body_md": "# Observability, SLOs and error budgets\n\nYou cannot operate what you cannot see. Observability is the ability to answer new questions about a running system from its outputs. SLOs turn \"is it working?\" into a number that guides both alerts and engineering priorities.\n\n## Key ideas\n\n**The three signals.**\n- **Metrics**: numeric time series (request rate, error rate, latency histograms, CPU, queue lag). Cheap to store and aggregate, great for dashboards and alerts. Keep label cardinality bounded: never use user ID as a metric label.\n- **Logs**: discrete events with context. Use **structured** logs (JSON with fields), including a request/trace ID, so you can search and correlate them.\n- **Traces**: the path of one request through many services, as a tree of spans with timings. They show *where* latency or errors come from in a distributed call graph. Context (trace ID, span ID) propagates in headers (W3C Trace Context, OpenTelemetry). Usually sampled: head-based (decide at the start) or tail-based (keep slow or failed traces).\n\n**What to measure per service.** RED for request-driven services: **R**ate, **E**rrors, **D**uration. USE for resources: **U**tilisation, **S**aturation, **E**rrors. Google's four golden signals: latency, traffic, errors, saturation.\n\n**SLI → SLO → SLA.**\n- **SLI** (indicator): a measure of user experience, ideally a ratio of good events to total events. \"Fraction of HTTP requests that return non-5xx within 300 ms.\" Measure it as close to the user as possible (at the load balancer or client, not just inside the service).\n- **SLO** (objective): a target over a window. \"99.9% of requests are good over 28 days.\"\n- **SLA** (agreement): a contract with consequences (refunds) if missed. It is usually looser than the internal SLO.\n\n**Error budget.** 100% − SLO = the allowed unreliability. A 99.9% SLO over 28 days allows 0.1% of requests to fail (or ~40 minutes of full downtime). While budget remains, teams ship features fast. When it is exhausted, they prioritise reliability: freeze risky launches, fix root causes. That aligns product and SRE incentives with data instead of arguments. 100% is the wrong target: it is unattainable and freezes all change.\n\n**Alert on symptoms, by burn rate.** Page humans when users are hurt, not when a CPU is at 80%. **Burn-rate alerts**: if the error rate consumes the monthly budget 14× faster than sustainable over the last hour, page. If it burns 2× over 6 hours, open a ticket. Multi-window alerts (a long and a short window) catch real problems quickly without flapping. Cause-based signals (disk filling, certificates expiring) are fine as tickets or for things that will certainly become outages.\n\n**Incident response basics.** Clear on-call ownership, runbooks for known failures, an incident commander for big incidents, mitigation first (roll back, fail over, shed load) and root cause later, then **blameless postmortems** with tracked action items.\n\n## Example\n\nA checkout API's SLO: 99.9% of requests succeed in under 500 ms over 28 days. Traffic is 30 million requests per 28 days, so the error budget is 30,000 bad requests. A bad deploy causes 2% errors at 1,000 requests/minute: 20 bad requests/min, which would exhaust the budget in about 25 hours. A burn-rate alert pages within minutes, the deploy is rolled back, and the postmortem adds a canary stage that would have caught it.\n\n## Tradeoffs\n\nMore telemetry gives better insight at higher cost (storage, cardinality, performance), so sample traces and keep metric labels bounded. Tight SLOs are expensive. Loose SLOs annoy users. Too many alerts cause fatigue, too few miss outages.\n\n## Common mistakes\n\n- Alerting on every cause (CPU, memory) and paging people for non-problems.\n- SLOs measured from inside the service, missing load balancer or network failures.\n- High-cardinality metric labels (user IDs) that blow up the metrics system.\n- Logs without request IDs, so a request cannot be followed across services.\n- Setting the SLO at 100%.\n\n## In an interview\n\n\"Metrics (RED), structured logs with trace IDs, distributed tracing; SLO 99.9% of requests good under 300 ms; error budget gates launches; burn-rate alerts on the SLI.\" One-liner: *measure what users feel, set an SLO below 100%, spend the error budget deliberately, and page on burn rate, not CPU.*\n"
+  },
+  {
+   "concept": "safe-deploys-migrations",
+   "body_md": "# Safe deployments and database migrations\n\nMost outages are caused by changes: a new binary, a config flag, a schema migration. Safe change management makes changes small, observable, gradual and reversible.\n\n## Key ideas\n\n**Progressive delivery.**\n- *Rolling deploy*: replace instances a few at a time. Old and new versions run side by side during the rollout, so they must be compatible.\n- *Blue-green*: run the new version (green) alongside the old (blue), switch traffic at once, and switch back instantly if needed. It needs double capacity during the switch.\n- *Canary*: send 1% → 5% → 25% → 100% of traffic to the new version, comparing its error rate and latency with the baseline at each step. Roll back automatically if it is worse.\n- *Feature flags*: ship code dark, then turn features on for internal users, then a percentage of users. Decouples **deploy** (code on servers) from **release** (behaviour on for users). Rollback is flipping a flag.\n- Bake time between stages; deploy region by region, not globally at once.\n\n**Backward and forward compatibility.** During any rollout, old and new code run at the same time and read the same data and messages. New code must handle old data, and old code must tolerate new data (ignore unknown fields). API and event changes are additive first.\n\n**Database migrations: expand → migrate → contract.**\n1. *Expand*: add new columns or tables in a backward-compatible way (nullable or with defaults; build indexes concurrently). Old code is unaffected.\n2. *Dual write*: deploy code that writes both old and new structures.\n3. *Backfill* existing rows in small, throttled batches.\n4. *Switch reads* to the new structure (behind a flag; verify with shadow reads comparing old vs. new).\n5. *Contract*: stop writing the old structure, then drop it, only after no running code uses it.\nEach step is separately deployable and reversible, except the final drop, which happens last and late.\n\n**Moving data to a new store** (monolith table → new service database, or one database engine → another):\n- Dual-write (or CDC) into the new store; backfill history.\n- **Shadow reads / parallel read drain**: read from both, serve the old result, and compare in the background, logging mismatches. Fix until mismatches reach zero.\n- Gradually serve reads from the new store (a percentage at a time), then move writes, keeping the old path as a fallback until confident. Finally retire the old store.\n\n**Dangerous operations.** Locking DDL on big tables (use online tools), long transactions, mass backfills without throttling, and config changes pushed globally at once (config deserves the same canarying as code).\n\n## Example\n\nSplitting `users.name` into `first_name` and `last_name` on a 300-million-row table, with zero downtime:\n1. Add the two nullable columns (instant in most modern databases).\n2. Deploy code that writes `name` and the two new columns.\n3. Backfill 5,000 rows per batch, pausing when replica lag exceeds 2 s.\n4. Behind a flag, read the new columns for 1% of requests, then 100%, comparing with `name`.\n5. Deploy code that no longer writes `name`. A week later, drop `name`.\n\n## Tradeoffs\n\nProgressive rollouts are slower to reach 100%, but they limit the blast radius. Feature flags add code paths and debt (remove old flags). Expand-contract takes several deploys instead of one, in exchange for zero downtime and a rollback path at every step.\n\n## Common mistakes\n\n- Shipping a schema change and the code that depends on it in one step.\n- Dropping or renaming a column while old code still runs.\n- Global config pushes without a canary.\n- Rollback plans that do not work because the migration was irreversible.\n- Comparing canary metrics on too little traffic or too short a time.\n\n## In an interview\n\n\"Canary deploys with automatic rollback on SLO regressions; features behind flags; schema changes via expand-migrate-contract; data moves via dual writes plus shadow reads before cut-over.\" One-liner: *small, gradual, observable, reversible: separate deploy from release and expand before you contract.*\n"
+  },
+  {
+   "concept": "backups-dr",
+   "body_md": "# Backups, disaster recovery and data retention\n\nReplication protects against a machine dying. It does **not** protect against a bad migration, a buggy deploy that corrupts rows, an engineer deleting the wrong table, or ransomware: those changes replicate instantly. Backups and disaster recovery cover what replication cannot.\n\n## Key ideas\n\n**Replication ≠ backup.** A replica is a live copy, and mistakes reach it in milliseconds. A backup is a point-in-time copy kept **separately**, so you can go back to before the mistake.\n\n**Backup types.**\n- *Full* (logical, like `pg_dump`, or physical file-level snapshots), *incremental* (changes since the last backup), and *continuous* (WAL/binlog archiving).\n- **Point-in-time recovery (PITR)**: a base backup plus archived WAL lets you restore to any second, for example 10:41:59, just before a bad `DELETE` ran at 10:42.\n- Store backups **off the primary's failure domain**: another account, another region, with **immutability** (object lock, WORM) so an attacker or a rogue script cannot delete them too.\n\n**The 3-2-1 rule**: 3 copies of data, on 2 different media or systems, 1 off-site. Add \"1 offline or immutable, 0 errors in restore tests\".\n\n**Test restores.** A backup you have never restored is a hope, not a backup. Automate regular restores into a scratch environment, verify row counts and checksums, and measure how long it takes (your real RTO). Alert when backups fail **or silently stop**: monitor the age and size of the latest backup.\n\n**RPO and RTO drive the design.**\n- *RPO* (data loss tolerated): nightly dumps give up to 24 h of loss; WAL archiving gives minutes or seconds; synchronous replication to another zone gives about 0 for hardware failure (not for logical corruption, which needs PITR).\n- *RTO* (downtime tolerated): restoring a 5 TB backup can take hours. Hot standbys fail over in minutes.\n\n**Disaster recovery strategies** (cheapest and slowest first):\n- *Backup & restore*: rebuild in another region from backups. Hours to days of RTO.\n- *Pilot light*: core data replicated to the DR region, minimal infrastructure ready, scaled up during a disaster.\n- *Warm standby*: a scaled-down but running copy of the full stack in the DR region. Minutes to tens of minutes.\n- *Multi-site active-active*: full traffic served from several regions. Near-zero RTO, but data conflicts and much higher cost and complexity.\nPractise failovers (game days). An untested DR plan usually fails on DNS, credentials or capacity.\n\n**Retention, deletion and privacy.** Keep data only as long as needed. Define retention per data class (logs 30 days, invoices 7 years for tax law), and enforce it automatically (TTLs, lifecycle rules, partition drops). Privacy laws (GDPR \"right to erasure\") require deleting a user's personal data across the database, caches, search indexes, analytics **and backups**. Common approaches: let backups age out within a bounded window, or **crypto-shredding** (encrypt each user's data with a per-user key and delete the key).\n\n## Example\n\nAn e-commerce database: synchronous replica in a second zone (hardware failures, RPO ≈ 0), continuous WAL archiving to object storage in another region with object lock (PITR to any second within 30 days), weekly restore tests that measure a 70-minute RTO for 2 TB, and a warm-standby region for regional disasters. A developer's accidental `UPDATE` without `WHERE` at 14:03 is recovered by a PITR restore to 14:02:59 into a side database, then copying the affected rows back.\n\n## Tradeoffs\n\nLower RPO/RTO cost more: continuous archiving, standby infrastructure, multi-region data. Long backup retention helps recovery but conflicts with deletion obligations. Active-active minimises downtime but forces conflict handling in the data model.\n\n## Common mistakes\n\n- Treating replicas as backups.\n- Backups stored in the same account or region as the primary (deleted together, lost together).\n- Never testing restores. Backup jobs failing silently for months.\n- No PITR, so the only option is last night's dump.\n- Forgetting backups when promising data deletion.\n\n## In an interview\n\n\"Replicas for availability; PITR from base backups plus WAL in another region, immutable; tested restores; RPO/RTO stated; warm standby or pilot light for regional DR; retention policies with deletion propagated, including backups.\" One-liner: *replication protects against hardware, backups protect against mistakes; test restores and put numbers on RPO and RTO.*\n"
+  },
+  {
+   "concept": "rate-limiting",
+   "body_md": "# Rate limiting, abuse prevention and multi-tenancy\n\nRate limiting caps how much any client can use a system. It protects services from overload and abuse (scraping, credential stuffing, spam), enforces fair use between customers, and keeps one tenant from hurting others.\n\n## Key ideas\n\n**Algorithms.**\n- *Fixed window counter*: count requests per key per calendar minute. Simple and cheap, but allows bursts at window edges: 100 requests at 12:00:59 plus 100 at 12:01:00 is 200 in two seconds.\n- *Sliding window log*: store a timestamp for every request and count those within the last 60 s. Exact, but memory grows with the request rate.\n- *Sliding window counter*: weight the previous window's count by the overlap: `current + previous × (1 − elapsed fraction)`. Close to exact with two counters per key. A popular choice.\n- *Token bucket*: a bucket holds up to B tokens and refills at R tokens/s. Each request takes a token, and if none are left, it is rejected. Allows bursts up to B while enforcing an average rate R. Widely used (AWS and Stripe-style APIs).\n- *Leaky bucket*: requests enter a queue that drains at a fixed rate. Smooths traffic into a steady output, and excess beyond the queue is dropped.\n\n**Keys: what to limit by.** API key or user ID (fairness per customer), IP address (anonymous traffic, but NAT and mobile carriers put many users behind one IP), endpoint (stricter for login or expensive searches), tenant (in B2B products), and combinations (per user per endpoint). Use several layers: a coarse per-IP limit at the edge, per-key limits at the gateway, and per-operation limits in services.\n\n**Where to enforce.** As early as possible: CDN/WAF for volumetric abuse, the API gateway for per-key quotas, and inside services for expensive operations. In a cluster, local in-memory counters per instance are fast but approximate (each of N instances allows the full limit, unless you divide it by N). A **shared store** (Redis with atomic `INCR`/`EXPIRE`, or a Lua script for token buckets) gives global limits at the cost of a network hop. Decide whether to **fail open** (allow traffic when Redis is down, protecting availability) or **fail closed** (protecting the backend).\n\n**Responses.** Return `429 Too Many Requests` with `Retry-After`, and ideally `RateLimit-Limit/Remaining/Reset` headers, so well-behaved clients back off. Silently dropping requests just makes clients retry harder.\n\n**Abuse prevention beyond limits.** Credential stuffing: limit by account *and* by IP, add progressive delays, CAPTCHAs, and breached-password checks. Bots and scraping: device fingerprinting, behavioural signals, proof-of-work. Signup spam: email and phone verification, reputation scores.\n\n**Multi-tenancy.** Many customers share one deployment.\n- *Isolation models*: shared tables with a `tenant_id` column on every row (cheapest; enforce it with row-level security or a mandatory filter), schema per tenant, database per tenant (strong isolation, more operations), or dedicated cells for the largest tenants.\n- *Noisy neighbours*: per-tenant rate limits and quotas, per-tenant queues or fair scheduling so one tenant's batch job cannot starve others, and the option to move a big tenant to its own shard or cell.\n- *Security*: every query must be scoped by tenant. A missing filter is a data breach, so enforce it centrally, not by convention.\n\n## Example\n\nA public API allows 100 requests/minute per key with bursts up to 20. Token bucket in Redis: capacity 20, refill 100/60 ≈ 1.67 tokens/s. A Lua script reads the tokens and last-refill timestamp, adds the refill, takes a token if available, and saves the state atomically. Gateway instances share Redis. If Redis is unreachable, the gateway falls back to local per-instance limits (fail open, but bounded) and alerts.\n\n## Tradeoffs\n\nExact global limits need a shared store (latency, a dependency). Local limits are fast but approximate. Token buckets allow friendly bursts, and leaky buckets smooth strictly. Strong tenant isolation (a database per tenant) is safer, while shared tables are cheaper and simpler to operate at many small tenants.\n\n## Common mistakes\n\n- Fixed windows where edge bursts matter.\n- Rate limiting only by IP (punishing users behind NAT, missed by botnets).\n- Non-atomic read-then-write counter updates in Redis.\n- No `Retry-After`, so clients hammer the API.\n- Tenant scoping left to each developer's memory.\n\n## In an interview\n\n\"Token bucket per API key in Redis via a Lua script at the gateway, plus a coarse per-IP limit at the edge; 429 with Retry-After; per-tenant quotas and fair queues for noisy neighbours.\" One-liner: *pick the algorithm by burst tolerance, key by who should be limited, enforce early with a shared atomic store, and tell clients when to come back.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "What is an **error budget**?",
+   "explanation_md": "Answer: D. With a 99.9% SLO, 0.1% of requests may fail in the window. While budget remains, teams can take release risks. When it runs out, reliability work takes priority. SLA penalties are a separate, contractual matter.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The number of bugs allowed in a release",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The money set aside to pay customers when an SLA is breached during a quarter",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The maximum number of alerts per week",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The unreliability an SLO allows (100% − SLO), which can be spent on change",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does a **distributed trace** show that metrics and logs alone do not easily show?",
+   "explanation_md": "Answer: B. A trace links spans from every service by a shared trace ID, showing where time went and which hop failed for a specific request. Metrics give aggregates, and logs are per-service events unless correlated.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The full source code of each service involved in serving the request, side by side",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The path and timing of one request across all the services it touched",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The total number of requests per day",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The average CPU usage of each server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which is the best example of an **SLI**?",
+   "explanation_md": "Answer: C. A good SLI measures user experience as a ratio of good events to total events, close to the user. CPU is a resource signal and can be high or low without users noticing.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The number of engineers on call",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The CPU utilisation of the database server, averaged over each 5-minute interval",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Share of requests answered non-5xx in under 300 ms, at the LB",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The size of the deployment package",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should metric labels **not** include values like user ID or request ID?",
+   "explanation_md": "Answer: A. Time-series databases store one series per label combination, so millions of users means millions of series, and costs and query times explode. Per-user details belong in logs and traces.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each unique label combination is a separate time series, so cardinality explodes",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "User IDs are private and cannot appear anywhere",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Labels must be booleans",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Metrics systems cannot store numbers larger than one million in a label value",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service handles 50 million requests per 30-day window with a 99.95% availability SLO. How many failed requests does the error budget allow?",
+   "explanation_md": "Answer: A. 0.05% of 50,000,000 = 25,000 failed requests. 250,000 would be a 99.5% SLO.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "25,000",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "2,500",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "250,000",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "500",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which alert should **page** an on-call engineer at 3 a.m.?",
+   "explanation_md": "Answer: B. Pages should be for user-visible, budget-threatening symptoms that need action now. Resource and cause signals that are not hurting users belong in tickets or dashboards, otherwise alert fatigue sets in.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A single server's CPU has been above 80% for 10 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Errors burning the monthly budget 14× too fast over the last hour",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A dependency's p50 latency rose by 5 ms",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Disk usage on a log volume is at 60%",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service's own metrics show 99.99% success, but customers report frequent failures. The failures are TLS errors and timeouts at the load balancer that never reach the service. What is wrong with the SLI?",
+   "explanation_md": "Answer: A. SLIs should be measured as close to the user as possible: at the load balancer, edge or client. Otherwise whole classes of failure are invisible. Changing the target or adding replicas does not fix a blind spot.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It's measured inside the service, missing failures that happen before requests reach it",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The SLO target is too high and should be lowered to 99.9% to match customer experience",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "TLS errors are not real failures",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The service needs more replicas to absorb the load balancer's errors",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team proposes an SLO of 100% availability for their API. Why is this a poor choice?",
+   "explanation_md": "Answer: D. Users cannot tell 99.99% from 100% (their own networks fail more often), and a zero budget means every deploy violates the SLO. Pick the lowest target that keeps users happy.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "100% is easy to reach with enough servers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A 100% SLO makes monitoring unnecessary, so the team would lose all of its dashboards",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "SLOs must always be exactly 99%, by industry convention",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It's unattainable, leaves no budget for change, and costs far more than users notice",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Requests pass through 7 services, and a slow request's logs are scattered across all of them. What should be added so an engineer can follow one request end to end?",
+   "explanation_md": "Answer: B. A shared ID carried through every hop (W3C Trace Context / OpenTelemetry) ties logs and spans together for one request. More verbose logs without correlation are just more noise.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Write all services' logs to one file on one server",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Propagate a trace/correlation ID in headers, log it in every service, and emit trace spans",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Add more CPU and memory metrics",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Increase the log level to DEBUG in every service, so that more details about each request are written",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team's error budget for the month was used up by day 12 because of repeated bad deploys. Product wants to ship two big features next week. According to error-budget policy, what should happen?",
+   "explanation_md": "Answer: D. The point of an error budget is that exhausting it shifts priority to reliability until the burn is under control. Moving the target or editing data defeats the mechanism.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Lower the SLO to 95% so that the budget is no longer exhausted this month",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Ship the features anyway; error budgets are only informational and never change priorities",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Delete the bad requests from the metrics",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Pause risky launches and spend the time on reliability (better tests, canaries, rollback)",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Tracing every request at 200,000 requests/s is too expensive, but engineers need traces for slow and failed requests, which are rare. Which sampling strategy fits?",
+   "explanation_md": "Answer: C. Head-based sampling decides before knowing the outcome, so it misses most rare slow or failing requests. Tail-based sampling decides after the request completes, which keeps the interesting traces at a fraction of the cost.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Head-based sampling of 0.1% of requests chosen at random when each request starts",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Trace every request, and delete traces after one minute",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Tail-based sampling that keeps all slow or failed traces",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Disable tracing and rely on metrics only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A 30-day SLO is 99.9%. An incident causes a 5% error rate for 2 hours, with traffic uniform. Roughly what fraction of the monthly error budget does it consume?",
+   "explanation_md": "Answer: C. Budget = 0.1% × 720 hours = 0.72 \"hours of full failure\". The incident = 5% × 2 h = 0.1 hour-equivalents. 0.1 ÷ 0.72 ≈ 14%. A few incidents like this use up the month's budget.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 50%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 0.5%",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 14%",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 100%",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "observability-slos"
+   ],
+   "primary_concept": "observability-slos",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **canary deployment**?",
+   "explanation_md": "Answer: D. Canarying limits the blast radius: problems affect 1-5% of traffic and trigger rollback before most users are hit. All-at-once deploys, even at night, expose everyone.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Deploying a second copy of production for load testing",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Running the new version only in a staging environment",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Deploying to all servers at once during the night, when traffic is lowest",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Releasing a new version to a small share of traffic, then widening if healthy",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What do **feature flags** let you separate?",
+   "explanation_md": "Answer: B. Code can be deployed dark and turned on gradually, or off instantly, without a new deploy. Rollback becomes a flag flip.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Reads from writes in the database",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Deploying code to servers from releasing its behaviour to users",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Frontend code from backend code in the same repository, so that each can be built separately",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Production from staging environments",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In the **expand-migrate-contract** pattern, when is the old column dropped?",
+   "explanation_md": "Answer: B. Dropping comes at the end (contract), after the expand, dual-write, backfill and read-switch steps, so that every intermediate state works with both old and new code.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Never; old columns must be kept forever",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Last, after no running code reads or writes it",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "In the same deploy that adds the new column, inside one transaction for safety",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "First, so the new column can take its place",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "During a rolling deploy, why must the new version tolerate data written by the old one, and the other way round?",
+   "explanation_md": "Answer: D. A rolling deploy replaces instances gradually, so old and new code interleave on the same data. Backward- and forward-compatible changes prevent errors during the overlap and allow rollback.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Databases reject writes from older application versions",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It is only required for blue-green deployments, where the two stacks share nothing at all",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Rolling deploys run the old version only after the new one has finished",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Both versions run at once and share the same database and message queues",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A deploy contains a migration that renames a column, and new code that uses the new name. During the rolling deploy, old instances start throwing errors, and the rollback also fails. Why?",
+   "explanation_md": "Answer: B. Coupling a destructive schema change to a code change makes both directions incompatible. Expand-contract (add a column, dual-write, switch reads, drop later) keeps every step reversible.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The database ran out of connections",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The rename broke old code, and rollback code needs the old name",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Rolling deploys cannot include database migrations under any circumstances, by design",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The new code was too slow",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team pushes a configuration change (a new timeout value) to all regions at once. It contains a typo that crashes every instance worldwide. Which practice would have limited the damage?",
+   "explanation_md": "Answer: D. Configuration changes cause outages as often as code changes. Validation plus progressive rollout with health checks catches errors while they affect a small slice. Where the config is stored does not prevent typos.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Let each engineer edit production config directly",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store configuration in environment variables instead of files, since they cannot contain typos",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Push config changes only on Fridays",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Treat config like code: validate it, canary it in one zone/region, and roll out progressively",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You are moving reads of `orders` from a monolith database to a new service's database. Data is dual-written. How do you build confidence before serving reads from the new store?",
+   "explanation_md": "Answer: A. Comparing real production reads finds subtle differences (missing fields, ordering, time zones) with no user impact, and then traffic can move gradually. Row counts can match while the contents differ.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Shadow reads from both, serving the old result and comparing",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Ask the QA team to click through the app manually for a day",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Compare the two databases' total row counts once and switch if they match",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Switch all reads to the new store at once and watch for customer complaints",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a main advantage of **blue-green** deployment over a rolling deployment?",
+   "explanation_md": "Answer: A. Blue-green keeps the old environment intact, so traffic switches at once and can switch back at once. The costs are double capacity during the switch, and the database is still shared, so schema changes must remain compatible.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Instant switch-over and instant rollback, without mixing versions",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It deploys faster on every server because it skips health checks on the green environment",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It needs no extra capacity at any point",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It makes database migrations unnecessary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A canary at 5% of traffic runs for 3 minutes, shows no errors, and is promoted to 100%. An hour later, a memory leak crashes all instances. What was wrong with the canary process?",
+   "explanation_md": "Answer: A. Slow problems (leaks, cache growth, daily jobs) need longer bake times and comparisons of resource metrics, not just error rates. Smaller canaries make detection harder.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Too short a bake time, and no resource/saturation metrics compared with baseline",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The deploy should have skipped the canary and gone straight to 100%",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Five percent is too much traffic for a canary, so the canary should start at 0.1% instead",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Canaries cannot detect memory issues by design",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You must change a column from INT to BIGINT on a 2-billion-row, high-traffic table, because IDs will soon overflow. Which plan avoids downtime?",
+   "explanation_md": "Answer: C. In many engines, changing a column type rewrites the table under a heavy lock. Expand-contract (or an online schema-change tool) performs the change gradually with no long locks. Waiting for overflow turns a planned migration into an outage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Take the site down for a weekend and run the ALTER",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Wait until IDs overflow, then fix it",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Add a BIGINT column, dual-write, backfill in throttled batches, switch reads, then drop the old column",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Run ALTER TABLE ... TYPE BIGINT directly during peak hours, since the type change is just metadata",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations",
+    "relational-scaling"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A company has 400 stale feature flags in its codebase, some on for years, and nobody knows which are safe to remove. Incidents have been caused by flags interacting unexpectedly. What practice addresses this?",
+   "explanation_md": "Answer: C. Flags are temporary debt. Ownership, expiry and cleanup after full rollout keep the number of code paths manageable. Abandoning flags loses safe releases, and flipping them all at once is a big-bang change.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Turn all the flags on at once, so that their interactions become predictable from then on",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Stop using feature flags entirely and return to big-bang releases",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Give flags owners and expiry dates, and remove them once fully rolled out",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Add more flags to control the old flags",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A backfill job updates 50 million rows as fast as possible after a migration. The primary stays healthy, but read replicas fall 40 minutes behind, and users see stale data everywhere. What should the backfill have done?",
+   "explanation_md": "Answer: C. Replicas replay the primary's write stream, often more slowly, so unthrottled bulk writes create lag. Lag-aware throttling keeps replicas usable. One huge transaction is worse, and replicas cannot accept writes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Disable replication during the backfill and then re-enable it once the backfill is done",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Run as one single transaction, which replicates as one event",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Throttle: small batches with pauses, pausing whenever replica lag passes a threshold",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Run on a read replica instead of the primary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "safe-deploys-migrations",
+    "relational-scaling"
+   ],
+   "primary_concept": "safe-deploys-migrations",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is a database replica **not** a backup?",
+   "explanation_md": "Answer: C. A replica mirrors the current state, including errors. A backup is a separate point-in-time copy that lets you go back to before the mistake.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Replicas store data in a different format that cannot be restored to a primary",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Replicas are deleted every night",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Mistakes like a bad DELETE or corruption replicate to it almost at once",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Replicas are always in the same rack as the primary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **point-in-time recovery (PITR)** allow?",
+   "explanation_md": "Answer: B. Replaying the archived log on top of a base backup up to a chosen timestamp recovers data right up to the moment before the error.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Restoring only to the moment the last full backup was taken, usually the previous night",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Restoring to any chosen moment from a base backup plus WAL",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Recovering deleted rows without any backup",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Pausing the database at a chosen time",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the **3-2-1** backup rule?",
+   "explanation_md": "Answer: A. Multiple independent copies on different systems and locations survive failures that hit one medium or one site. Modern practice adds an immutable or offline copy and regularly tested restores.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "3 copies, on 2 different media or systems, with 1 off-site",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "3 replicas in 2 zones within 1 region",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Back up 3 times a day, keep backups for 2 weeks, and test them once a year",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "3 engineers must approve every restore, 2 must watch, and 1 must sign the report",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why must restores be tested regularly?",
+   "explanation_md": "Answer: D. A backup's value is only proven by a successful restore. Tests also measure the actual recovery time, which is often much longer than assumed.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Testing restores improves the primary database's performance and keeps its statistics fresh",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Backup files expire unless they are opened regularly",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Restoring frees up storage space",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Untested backups may be corrupt, incomplete or too slow to restore within the RTO",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Ransomware gains admin credentials to a company's cloud account and deletes both the production databases and the backup bucket in the same account. What design would have prevented losing the backups?",
+   "explanation_md": "Answer: A. Backups must survive a compromise of the primary environment: a separate failure and security domain plus immutability that even admins cannot override early. More copies under the same credentials fall together.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Immutable backups in a separate account with other credentials",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A larger backup bucket in the same account",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "More frequent backups in the same bucket",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Synchronous replication to a second database in the same account",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A business can tolerate losing at most 5 minutes of data and being down for at most 1 hour in a regional disaster. Which setup fits most economically?",
+   "explanation_md": "Answer: D. An RPO of 5 minutes needs near-continuous replication or log archiving off-region, and an RTO of 1 hour needs infrastructure that can take over fast. Nightly backups miss the RPO, and active-active exceeds both requirements at far higher cost.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "No DR plan; cloud regions do not fail",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Nightly backups stored in the same region as the primary database",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Full multi-region active-active with conflict resolution",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Continuous log shipping off-region plus a warm standby",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "backups-dr",
+    "non-functional-requirements"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A 6 TB database is restored from object storage at an effective 200 MB/s (download plus apply). Roughly how long does the restore take, before any log replay?",
+   "explanation_md": "Answer: B. 6,000,000 MB ÷ 200 MB/s = 30,000 s ≈ 8.3 hours. If the RTO is 1 hour, a restore from backup alone cannot meet it, and a standby is needed.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 3 days",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 8.3 hours",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 30 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 50 minutes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team discovers during an incident that their nightly backup job has been failing silently for 4 months. What monitoring would have caught it?",
+   "explanation_md": "Answer: B. Monitor the outcome, not just the job: alert if the newest good backup is older than expected or abnormally small, and verify restorability automatically. Reminders depend on people remembering to look.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Uptime monitoring of the website's homepage",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Alerts on the latest backup's age and size, plus restore tests",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "CPU monitoring on the database server",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A weekly email reminder telling engineers to check whether the backups ran",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user exercises their right to erasure. Their data lives in the database, caches, a search index, analytics tables and 35 days of encrypted backups. Which approach is commonly accepted for the backups?",
+   "explanation_md": "Answer: D. Rewriting every backup is impractical. A bounded, documented retention window (with the data excluded on restore), or per-user encryption keys that can be destroyed, are the standard approaches. Deleting all backups destroys your recovery ability.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ignore backups entirely, since they are not covered by privacy rules",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Restore every backup, delete the user's rows, and re-create each backup",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Delete all backups immediately",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Let backups age out in a set window, or delete a per-user key",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "At 14:07 an engineer runs `UPDATE accounts SET plan = 'free'` without a WHERE clause on production. PITR is configured. What is the safest recovery approach?",
+   "explanation_md": "Answer: A. Restoring a side copy to just before the mistake recovers exact values without discarding legitimate writes made since 14:07. Last night's backup loses a day of data, the replica already has the bad update, and guessing values is wrong.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "PITR-restore a side copy to 14:06:59 and copy the values back",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Run another UPDATE setting every account's plan to \"pro\"",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Fail over to the synchronous replica, which still has the correct data",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Restore the whole production database in place to last night's backup",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A company wants the cheapest DR strategy that still has core databases continuously replicated to a second region, with app servers off until a disaster, then scaled up. Which strategy is this?",
+   "explanation_md": "Answer: C. Pilot light keeps the critical core (data replication) running and starts the rest during a disaster. Warm standby runs a scaled-down full stack, active-active serves traffic everywhere, and backup-and-restore replicates nothing continuously.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Multi-site active-active",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Warm standby",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Pilot light",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Backup and restore only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "During the first real regional failover, the DR region has data and servers, but the failover still takes 9 hours. DNS TTLs were 24 hours, credentials for the DR region had expired, and capacity limits blocked scale-up. What was missing?",
+   "explanation_md": "Answer: C. DR plans fail on the surrounding pieces (DNS, secrets, quotas, runbooks), which only show up when you rehearse. Replicating more data or adding another untested region does not fix those steps.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Faster database hardware in the DR region",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A second DR region configured exactly the same way as the first, as a further fallback",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Regular failover drills (game days) that run the whole procedure end to end",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "More data replication to the DR region",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "backups-dr"
+   ],
+   "primary_concept": "backups-dr",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does a **token bucket** rate limiter work?",
+   "explanation_md": "Answer: C. The refill rate sets the average, and the bucket size allows bursts. Counting per calendar minute is a fixed window, and processing a queue at a fixed rate is a leaky bucket.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Every request is queued and processed at a fixed rate, whatever the burst",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Each client gets a fixed number of requests per day",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Tokens refill at a steady rate up to a cap; each request uses one, and empty means rejected",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Requests are counted per calendar minute and reset to zero at the start of each minute",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What weakness does a **fixed window** counter have?",
+   "explanation_md": "Answer: C. 100 requests at 12:00:59 and 100 at 12:01:00 both pass with a 100-per-minute limit, which is 200 in two seconds. Sliding windows or token buckets smooth this.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It never resets",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It needs to store every request's timestamp",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Bursts at window edges can let through about twice the limit",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It cannot be implemented in Redis, because Redis has no atomic counters",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What should an API return when a client exceeds its rate limit?",
+   "explanation_md": "Answer: A. 429 plus Retry-After tells clients exactly what happened and when to try again, so well-behaved clients back off. Silent drops and 500s trigger blind retries.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "429 Too Many Requests, with a Retry-After header",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "200 OK with an empty body",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "500 Internal Server Error, so that the client treats the problem as temporary",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "No response; drop the connection silently",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is limiting **only by IP address** often a poor choice for logged-in API traffic?",
+   "explanation_md": "Answer: D. Shared IPs mean innocent users throttle each other, and botnets spread across thousands of IPs. Limit authenticated traffic by API key or user, and keep IP limits as a coarse edge layer.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "IP-based limits are illegal in most countries, because addresses count as personal data",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Every user has a unique, permanent IP",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "IP addresses cannot be read by servers",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Many users can share one IP (NAT, carriers), while attackers rotate IPs",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Ten gateway instances each enforce \"100 requests/minute per API key\" with local in-memory counters. A customer gets about 1,000 requests/minute through. Why, and what fixes it?",
+   "explanation_md": "Answer: B. Independent local counters allow the full limit per instance. A shared atomic store gives a global limit, and per-instance limits of about 100/10 approximate it without a network hop.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The load balancer is caching responses",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Each instance counts alone; use a shared store or split the limit",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Local counters reset too often, so the limit is effectively raised every few seconds",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The customer has 10 API keys",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A token bucket has a capacity of 20 tokens and refills at 2 tokens per second. A client has been idle for a minute, then sends 50 requests instantly. About how many succeed immediately?",
+   "explanation_md": "Answer: A. The bucket holds at most 20 tokens after the idle minute (the refill stops at the cap), so 20 requests pass at once and the rest are rejected, or wait for refills at 2 per second. 120 would ignore the cap.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "20",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "50",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "120",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "2",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Redis-based limiter does `GET count`, checks `count < limit` in the app, then `SET count = count + 1`. Under bursts, clients exceed their limit. Why?",
+   "explanation_md": "Answer: C. Concurrent requests read the same value before any of them writes, so they all pass. Atomic INCR (then compare), or a Lua script doing check-and-update atomically, fixes the race.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Redis cannot store integers, so the count is compared as text and gives wrong answers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The limit is checked after the request is processed",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The read-check-write is not atomic; use INCR or a Lua script",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The TTL on the key is too long",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting",
+    "transactions-isolation"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A login endpoint suffers credential stuffing from thousands of IPs, each trying a few passwords against many accounts. Which defence fits best?",
+   "explanation_md": "Answer: D. Distributed attacks evade per-IP limits, so limiting attempts per targeted account, plus friction and breached-password checks, catches them. A global limit locks out real users during an attack.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Disable logins during peak hours",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A single global limit of 1,000 logins per second for the whole site",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Per-IP limits only, set to 100 attempts per minute",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Per-account and per-IP limits with delays and CAPTCHAs",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In a multi-tenant SaaS, one customer's nightly bulk import saturates the shared job workers, and other tenants' jobs wait for hours. Which change addresses this noisy-neighbour problem?",
+   "explanation_md": "Answer: B. Fairness needs isolation: per-tenant limits and scheduling that interleaves tenants, so one tenant's volume cannot monopolise shared capacity. Global FIFO is exactly what lets a bulk import block everyone else.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Process jobs strictly first-in-first-out across all tenants, so everyone is treated equally",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Per-tenant quotas and fair scheduling across tenants (e.g. per-tenant queues, round robin)",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Ask the customer to import less data",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Run more workers only at night",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "The shared Redis used for rate limiting becomes unreachable. The API itself is healthy. What should the gateway do?",
+   "explanation_md": "Answer: B. Failing closed turns a limiter outage into a full API outage, and removing limits entirely invites abuse. A bounded local fallback keeps service up with rough protection while the shared store recovers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Remove all limits entirely, without alerting anyone",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Fall back to bounded local limits and alert",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Block all traffic from new IP addresses only",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reject every request with 429 until Redis returns",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting",
+    "overload-control"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A multi-tenant app stores all tenants in shared tables with a `tenant_id` column. A developer forgets the `tenant_id` filter in one new report query, and customers see each other's data. What design prevents this class of bug?",
+   "explanation_md": "Answer: A. Relying on every query remembering a filter guarantees an eventual leak. Row-level security policies, or a data-access layer that injects the tenant automatically, make the safe path the default. Reviews help but are not a guarantee.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Enforce tenant scoping centrally, such as row-level security",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Encrypt the tenant_id column",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Give every tenant a separate login page",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Code reviews that remind developers to add the filter by hand to every new query they write",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "rate-limiting",
+    "relational-modeling"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A sliding window counter uses: estimate = current_window_count + previous_window_count × (1 − elapsed fraction of the current window). The limit is 100 per minute. 15 seconds into the current minute, current = 30 and previous = 80. What is the estimate, and is the request allowed?",
+   "explanation_md": "Answer: D. 15 s is 0.25 of the window, so the previous window is weighted by 0.75: 30 + 80 × 0.75 = 90, which is under 100, so the request is allowed. 110 is the unweighted sum of both windows.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "110, so it is rejected",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "30, so it is allowed",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "50, so it is allowed",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "90, so it is allowed",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "rate-limiting"
+   ],
+   "primary_concept": "rate-limiting",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  }
+ ]
+}

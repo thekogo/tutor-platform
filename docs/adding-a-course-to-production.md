@@ -113,7 +113,7 @@ Authors (people or agents) write **one JSON file per Topic**, following the brie
 ```
 
 - One Lesson per Concept of the Topic. Every Question's `primary_concept` belongs to that Topic.
-- Keep these files **out of git**, because they contain the answer keys. `content/*/authored/` is gitignored for this purpose.
+- These files are in git, answer keys included. The repository is public, so leave out secrets and details of real systems. Never give a verifier access to them.
 - Optional: write a compact YAML per Topic instead and compile it with `scripts/content_compile.py`, which places the correct
   answer at a balanced, shuffled position per Concept and adds the `Answer: X.` prefix (see `content/system-design/authoring-brief.md`).
 
@@ -204,7 +204,7 @@ exam's section order and proportions, and record the seed and the builder script
    a Lesson and a Quiz.
 2. Write `content/<slug>/handoff.md` (copy an existing one): status table, prod Course id, backup file name, how the content was made,
    known gaps, and a next-run checklist.
-3. Commit the graph, `graph.md`, the brief and the handoff on a branch (never the authored JSON), and open a PR.
+3. Commit the graph, `graph.md`, the brief, the handoff and the authored files on a branch, and open a PR.
 4. Delete `~/tutor-platform/<slug>-load/data/` on the homelab once the load is verified, because it contains the answer keys.
 
 ## Troubleshooting

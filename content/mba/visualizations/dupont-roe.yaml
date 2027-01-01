@@ -1,0 +1,30 @@
+type: calculator
+title: "ลองปรับ: ROE สูงเพราะเก่งหรือเพราะกู้"
+description: >-
+  แยก ROE แบบ DuPont เป็นอัตรากำไรสุทธิ อัตราหมุนเวียนสินทรัพย์ และตัวคูณทุน ปรับทีละตัวแล้วเทียบ ROE กับ ROA ซึ่งไม่ขึ้นกับหนี้
+config:
+  inputs:
+    - {id: m, kind: range, label: อัตรากำไรสุทธิ, min: 1, max: 20, step: 1, default: 8, unit: "%"}
+    - {id: t, kind: range, label: อัตราหมุนเวียนสินทรัพย์, min: 0.5, max: 4, step: 0.5, default: 2, unit: " เท่า"}
+    - {id: l, kind: range, label: ตัวคูณทุน (สินทรัพย์ ÷ ทุน), min: 1, max: 6, step: 0.5, default: 2.5, unit: " เท่า"}
+  values:
+    - {id: roa, label: ROA, formula: m * t, digits: 1, unit: "%"}
+    - {id: roe, label: ROE, formula: roa * l, digits: 1, unit: "%"}
+    - {id: de, label: D/E, formula: l - 1, digits: 1, unit: " เท่า"}
+  chart:
+    kind: bar
+    label: ผลตอบแทน
+    unit: "%"
+    digits: 1
+    highlight: ส่วนที่มาจากหนี้
+    bars:
+      - {label: ROA (ฝีมือการดำเนินงาน), from: 0, to: roa}
+      - {label: ส่วนที่หนี้ขยายเพิ่ม, from: roa, to: roe, highlight: 1}
+      - {label: ROE, from: 0, to: roe}
+  messages:
+    - {when: l == 1, tone: ok, text: "ไม่มีหนี้ ROE เท่ากับ ROA ทั้งหมดมาจากการดำเนินงาน"}
+    - {when: l > 3, tone: error, text: "ROE {{roe}} ส่วนใหญ่มาจากหนี้ ตัวธุรกิจให้แค่ ROA {{roa}} ปีที่ผลงานแย่ หนี้จะขยายขาดทุนแบบเดียวกัน"}
+    - {tone: info, text: "ROE {{roe}} = {{m}} × {{t}} × {{l}} เพิ่มตัวคูณทุนแล้ว ROE ขึ้นโดย ROA ไม่ขยับเลย"}
+cases:
+  - {values: {roa: 16, roe: 40, de: 1.5}, tone: info}
+  - {with: {l: 3}, values: {roa: 16, roe: 48}}

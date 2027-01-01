@@ -1,0 +1,38 @@
+type: calculator
+title: "ลองปรับ: WACC ประกอบขึ้นจากอะไร"
+description: >-
+  WACC ของสยามฟู้ดส์แยกเป็นส่วนของผู้ถือหุ้นกับส่วนของหนี้ เลือกน้ำหนักตามมูลค่าตลาดหรือตามบัญชี ปรับต้นทุนแต่ละส่วน ภาษี และผลตอบแทนของโครงการที่จะเทียบ
+config:
+  inputs:
+    - id: eq
+      kind: select
+      label: น้ำหนักที่ใช้
+      options: [{label: "มูลค่าตลาด (ทุน 600, หนี้ 400)", value: 600}, {label: "มูลค่าตามบัญชี (ทุน 300, หนี้ 400)", value: 300}]
+    - {id: re, kind: range, label: ต้นทุนส่วนของผู้ถือหุ้น, min: 8, max: 20, step: 0.5, default: 12, unit: "%"}
+    - {id: rd, kind: range, label: ต้นทุนหนี้ก่อนภาษี, min: 2, max: 10, step: 0.5, default: 6, unit: "%"}
+    - {id: tax, kind: range, label: ภาษี, min: 0, max: 30, step: 5, default: 20, unit: "%"}
+    - {id: irr, kind: range, label: ผลตอบแทนของโครงการ, min: 5, max: 15, step: 0.5, default: 8.5, unit: "%"}
+  values:
+    - {id: we, label: น้ำหนักส่วนของผู้ถือหุ้น, formula: eq / (eq + 400) * 100, digits: 1, unit: "%"}
+    - {id: after, label: ต้นทุนหนี้หลังภาษี, formula: rd * (1 - tax / 100), digits: 1, unit: "%"}
+    - {id: pe, formula: we / 100 * re}
+    - {id: wacc, label: WACC, formula: pe + (1 - we / 100) * after, digits: 2, unit: "%"}
+  chart:
+    kind: bar
+    label: ส่วนประกอบของ WACC
+    unit: "%"
+    digits: 2
+    max: 16
+    bars:
+      - {label: จากผู้ถือหุ้น, from: 0, to: pe}
+      - {label: จากหนี้ หลังภาษี, from: pe, to: wacc}
+      - {label: WACC, from: 0, to: wacc}
+    references: [{at: irr, label: โครงการให้}]
+  messages:
+    - {when: eq == 300 and irr >= wacc, tone: error, text: "น้ำหนักตามบัญชีทำให้ WACC ดูต่ำแค่ {{wacc}} ลองสลับเป็นมูลค่าตลาดก่อนอนุมัติ โครงการนี้อาจไม่ผ่าน"}
+    - {when: irr >= wacc, tone: ok, text: "โครงการให้ {{irr}} ไม่ต่ำกว่า WACC {{wacc}} ผ่านเกณฑ์ ถ้าเสี่ยงเท่าธุรกิจหลักของบริษัท"}
+    - {tone: info, text: "โครงการให้ {{irr}} ต่ำกว่า WACC {{wacc}} ไม่ผ่านเกณฑ์"}
+cases:
+  - {values: {we: 60, after: 4.8, wacc: 9.12}, tone: info}
+  - {with: {eq: 300}, values: {we: 42.9, wacc: 7.89}, tone: error}
+  - {with: {tax: 0}, values: {wacc: 9.6}}

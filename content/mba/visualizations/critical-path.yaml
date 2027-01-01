@@ -1,0 +1,42 @@
+type: calculator
+title: "ลองเลื่อนงาน: เส้นทางวิกฤตอยู่ตรงไหน"
+description: >-
+  แผนภูมิ Gantt ของโครงการเปิดสาขาในตัวอย่าง (A ไป B ไป D และ A ไป C ไป E แล้วรวมกันที่ F)
+  ปรับระยะเวลาของแต่ละงานแล้วดูว่าเส้นทางใดวิกฤต งานใดมี slack และโครงการเสร็จวันที่เท่าไร
+config:
+  inputs:
+    - {id: b, kind: range, label: B ตกแต่ง, min: 1, max: 10, step: 1, default: 4, unit: " วัน", group: สายบน}
+    - {id: d, kind: range, label: D ติดตั้งครัว, min: 1, max: 10, step: 1, default: 5, unit: " วัน", group: สายบน}
+    - {id: c, kind: range, label: C สั่งอุปกรณ์, min: 1, max: 10, step: 1, default: 2, unit: " วัน", group: สายล่าง}
+    - {id: e, kind: range, label: E จ้างพนักงาน, min: 1, max: 10, step: 1, default: 3, unit: " วัน", group: สายล่าง}
+  values:
+    - {id: a, formula: 3}
+    - {id: f, formula: 2}
+    - {id: top, label: เส้นทาง A-B-D-F, formula: a + b + d + f, unit: " วัน"}
+    - {id: low, label: เส้นทาง A-C-E-F, formula: a + c + e + f, unit: " วัน"}
+    - {id: finish, label: โครงการเสร็จ, formula: "max(top, low)", unit: " วัน"}
+    - {id: slack_top, label: slack ของ B และ D, formula: finish - top, unit: " วัน"}
+    - {id: slack_low, label: slack ของ C และ E, formula: finish - low, unit: " วัน"}
+    - {id: fstart, formula: finish - f}
+  chart:
+    kind: bar
+    label: วันที่เริ่มและจบของแต่ละงาน (เริ่มเร็วที่สุด)
+    unit: " วัน"
+    min: 0
+    max: 25
+    highlight: อยู่บนเส้นทางวิกฤต
+    bars:
+      - {label: A ขออนุญาต, from: 0, to: a, highlight: 1}
+      - {label: B ตกแต่ง, from: a, to: a + b, highlight: top >= low}
+      - {label: D ติดตั้งครัว, from: a + b, to: a + b + d, highlight: top >= low}
+      - {label: C สั่งอุปกรณ์, from: a, to: a + c, highlight: low >= top}
+      - {label: E จ้างพนักงาน, from: a + c, to: a + c + e, highlight: low >= top}
+      - {label: F เปิดทดลอง, from: fstart, to: finish, highlight: 1}
+  messages:
+    - {when: top > low, tone: info, text: "สาย B-D วิกฤต งาน C และ E เลื่อนรวมกันได้ {{slack_low}} โดยไม่กระทบวันเสร็จ ถ้าจะเร่งโครงการต้องเร่ง A, B, D หรือ F"}
+    - {when: low > top, tone: info, text: "สาย C-E กลายเป็นเส้นทางวิกฤตแล้ว เร่ง B หรือ D ตอนนี้ไม่ช่วยให้เสร็จเร็วขึ้นเลย"}
+    - {tone: error, text: "สองสายยาวเท่ากัน ทุกงานวิกฤตหมด จะเร่งโครงการต้องเร่งทั้งสองสายพร้อมกัน"}
+cases:
+  - {values: {top: 14, low: 10, finish: 14, slack_low: 4, slack_top: 0}}
+  - {with: {c: 8}, values: {finish: 16, slack_top: 2}}
+  - {with: {c: 6}, values: {finish: 14, slack_low: 0}, tone: error}

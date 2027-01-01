@@ -1,0 +1,39 @@
+type: calculator
+title: "ลองแลกเงื่อนไข: แบ่งครึ่งหรือแลกกันดีกว่า"
+description: >-
+  คะแนนของผู้ซื้อและผู้ขายตามเวลาส่งและเครดิตที่ตกลงกัน เลือกเงื่อนไขแล้วเทียบคะแนนรวมกับการแบ่งครึ่งทุกเรื่อง
+  สมมติว่าเงื่อนไขกึ่งกลางได้คะแนนกึ่งกลาง และ BATNA ของผู้ขายเท่ากับ 40 คะแนน
+config:
+  inputs:
+    - id: t
+      kind: select
+      label: เวลาส่ง
+      options: [{label: 2 สัปดาห์, value: 0}, {label: 4 สัปดาห์ (ครึ่งทาง), value: 0.5}, {label: 6 สัปดาห์, value: 1}]
+      default: 0.5
+    - id: c
+      kind: select
+      label: เครดิต
+      options: [{label: 30 วัน, value: 0}, {label: 45 วัน (ครึ่งทาง), value: 0.5}, {label: 60 วัน, value: 1}]
+      default: 0.5
+  values:
+    - {id: b, label: ผู้ซื้อได้, formula: 40 - 30 * t + 5 + 15 * c, digits: 1, unit: " คะแนน"}
+    - {id: s, label: ผู้ขายได้, formula: 10 + 15 * t + 35 - 30 * c, digits: 1, unit: " คะแนน"}
+    - {id: both, label: รวม, formula: b + s, digits: 1, unit: " คะแนน"}
+  chart:
+    kind: bar
+    label: คะแนนของแต่ละฝ่าย
+    digits: 1
+    min: 0
+    max: 70
+    references: [{at: 40, label: BATNA ผู้ขาย}]
+    bars:
+      - {label: ผู้ซื้อ, to: b}
+      - {label: ผู้ขาย, to: s}
+  messages:
+    - {when: s < 40 and both == 75, tone: error, text: "แบ่งครึ่งดูยุติธรรม แต่ผู้ขายได้ {{s}} ต่ำกว่า BATNA จึงไม่ตกลง และคะแนนรวมแค่ {{both}}"}
+    - {when: s < 40, tone: error, text: "ผู้ขายได้ {{s}} ต่ำกว่า BATNA 40 ข้อตกลงนี้ไม่เกิด"}
+    - {when: both == 90, tone: ok, text: "ต่างฝ่ายยอมเรื่องที่ตัวเองให้ค่าน้อย ผู้ซื้อได้ส่งเร็ว ผู้ขายได้เงินเร็ว รวม {{both}} สูงสุดและดีขึ้นทั้งคู่"}
+    - {tone: info, text: "ผู้ขายรับได้ แต่รวมแค่ {{both}} ยังมีข้อตกลงที่ดีกว่าสำหรับทั้งสองฝ่ายรวมกัน"}
+cases:
+  - {values: {b: 37.5, s: 37.5, both: 75}, tone: error}
+  - {with: {t: 0, c: 0}, values: {b: 45, s: 45, both: 90}, tone: ok}
