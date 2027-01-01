@@ -1504,8 +1504,8 @@
    "source": "ai_generated"
   },
   {
-   "stem_md": "A Windows client has 10.1.10.50/16 with gateway 10.1.10.1, while the LAN really is 10.1.10.0/24. It reaches everything in 10.1.10.0/24 and the Internet, but not servers in 10.1.20.0/24. Why?",
-   "explanation_md": "Answer: B. With /16 the client thinks 10.1.20.x is on its own link, so it ARPs for those servers, gets no reply and never sends the traffic to the router. Internet destinations are outside 10.1.0.0/16, so they still go to the gateway, which is why only nearby subnets fail.",
+   "stem_md": "A Windows client has 10.1.10.50/16 with gateway 10.1.10.1, while the LAN really is 10.1.10.0/24. Proxy ARP is disabled on the gateway. The client reaches everything in 10.1.10.0/24 and the Internet, but not servers in 10.1.20.0/24. Why?",
+   "explanation_md": "Answer: B. With /16 the client thinks 10.1.20.x is on its own link, so it ARPs for those servers, gets no reply and never sends the traffic to the router. With proxy ARP on (the Cisco IOS default), the router would answer and hide the wrong mask. Internet destinations are outside 10.1.0.0/16, so they still go to the gateway, which is why only nearby subnets fail.",
    "choices": [
     {
      "label": "A",

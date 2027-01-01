@@ -1343,8 +1343,8 @@
    "source": "ai_generated"
   },
   {
-   "stem_md": "```text\nDSW1#show ip interface brief | include Vlan\nVlan10   10.0.10.1   YES manual up     up\nVlan30   10.0.30.1   YES manual down   down\n```\nVLAN 30 exists in the VLAN database, and the SVI is not shut down. Why is Vlan30 down/down?",
-   "explanation_md": "Answer: D. An SVI comes up only when its VLAN exists and at least one port in that VLAN is up and forwarding. `ip routing` affects routing between SVIs, not their status, and SVIs use no encapsulation command.",
+   "stem_md": "```text\nDSW1#show ip interface brief | include Vlan\nVlan10   10.0.10.1   YES manual up     up\nVlan30   10.0.30.1   YES manual up     down\n```\nVLAN 30 exists in the VLAN database, and the SVI is not shut down. Why is Vlan30 up/down?",
+   "explanation_md": "Answer: D. An SVI is up/up only when its VLAN exists and at least one port in that VLAN is up and forwarding. With no active port it shows up/down (protocol down); down/down would mean that the VLAN does not exist. `ip routing` affects routing between SVIs, not their status, and SVIs use no encapsulation command.",
    "choices": [
     {
      "label": "A",

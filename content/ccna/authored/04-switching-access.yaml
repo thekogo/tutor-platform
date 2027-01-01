@@ -1472,16 +1472,16 @@ questions:
       ```text
       DSW1#show ip interface brief | include Vlan
       Vlan10   10.0.10.1   YES manual up     up
-      Vlan30   10.0.30.1   YES manual down   down
+      Vlan30   10.0.30.1   YES manual up     down
       ```
-      VLAN 30 exists in the VLAN database, and the SVI is not shut down. Why is Vlan30 down/down?
+      VLAN 30 exists in the VLAN database, and the SVI is not shut down. Why is Vlan30 up/down?
     a: No access port or forwarding trunk in VLAN 30 is up
     x:
       - ip routing is disabled on DSW1
       - The SVI needs an encapsulation dot1Q 30 command
       - VLAN 30 has not been added to the routing table
     why: |
-      An SVI comes up only when its VLAN exists and at least one port in that VLAN is up and forwarding. `ip routing` affects routing between SVIs, not their status, and SVIs use no encapsulation command.
+      An SVI is up/up only when its VLAN exists and at least one port in that VLAN is up and forwarding. With no active port it shows up/down (protocol down); down/down would mean that the VLAN does not exist. `ip routing` affects routing between SVIs, not their status, and SVIs use no encapsulation command.
   - c: inter-vlan-routing
     d: 2
     f: troubleshooting
