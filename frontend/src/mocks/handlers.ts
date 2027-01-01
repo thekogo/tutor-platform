@@ -6,6 +6,11 @@ import { http, HttpResponse, type JsonBodyType } from "msw";
 import type {
   AnswerResult,
   HelpReply,
+  FaqEntry,
+  PracticePool,
+  QuestionGeneration,
+  GenerationDifficulty,
+  GenerationLanguage,
   ApiError,
   ConceptDetail,
   ConceptRef,
@@ -154,6 +159,11 @@ function servable(q: MockQuestion) {
   return !q.examOnly && !db().retired.has(q.id) && !db().flags.some((f) => f.questionId === q.id && !f.resolvedAt);
 }
 
+function toGeneration(g: QuestionGeneration): QuestionGeneration {
+  const { id, courseId, conceptId, requested, created, attempts, maxAttempts, status, difficulty, language, stopReason, startedAt, finishedAt } = g;
+  return { id, courseId, conceptId, requested, created, attempts, maxAttempts, status, difficulty, language, stopReason, startedAt, finishedAt };
+}
+
 function pickQuestions(req: CreateSessionRequest): string[] {
   const pool = mockQuestions.filter(servable);
   const want = req.kind === "diagnostic" ? 3 : 4;
@@ -183,6 +193,7 @@ function toStudySession(s: MockSession): StudySession {
     conceptId: s.conceptId,
     topicId: s.topicId,
     examId: s.examId,
+    mixed: s.mixed ?? false,
     totalQuestions: s.kind === "placement" ? null : s.questionIds.length,
     answeredCount: s.answers.size,
     startedAt: s.startedAt,
@@ -320,6 +331,7 @@ export const handlers = [
       mastery: toMastery(c.id),
       activeQuestionCount: mockQuestions.filter((q) => servable(q) && q.concepts.includes(c.slug)).length,
       helpAvailable: true,
+      questionGenerationAvailable: true,
     };
     return json(detail);
   }),
@@ -333,6 +345,158 @@ export const handlers = [
     return json<HelpReply>({
       reply: `เรื่อง **${c.name}** — ลองดูตัวอย่างนี้: ถ้า $x = 2$ แล้ว $2x = 4$ อยากให้อธิบายส่วนไหนเพิ่มอีกไหม?`,
     });
+  }),
+
+  http.get(api("/concepts/:conceptId/faq"), ({ cookies, params }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    if (!conceptById.has(String(params.conceptId))) return notFound("ไม่พบแนวคิด");
+    return json<FaqEntry[]>(
+      db()
+        .faq.filter((e) => e.learnerId === me.id && e.conceptId === params.conceptId)
+        .map((e): FaqEntry => ({ id: e.id, conceptId: e.conceptId, questionMd: e.questionMd, answerMd: e.answerMd, createdAt: e.createdAt }))
+        .reverse(),
+    );
+  }),
+  http.post(api("/concepts/:conceptId/faq"), async ({ cookies, params, request }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    const c = conceptById.get(String(params.conceptId));
+    if (!c) return notFound("ไม่พบแนวคิด");
+    const body = (await request.json()) as { messages?: { role: string; content: string }[] };
+    const turns = body.messages ?? [];
+    const first = turns.find((m) => m.role === "user");
+    if (!first || !turns.some((m) => m.role === "assistant")) return error(422, "invalid_messages", "ยังไม่มีคำตอบจากติวเตอร์");
+    const entry: FaqEntry = {
+      id: newId("faq"),
+      conceptId: c.id,
+      questionMd: first.content,
+      answerMd: `สรุปเรื่อง **${c.name}**: ${turns.filter((m) => m.role === "assistant").at(-1)!.content}`,
+      createdAt: new Date().toISOString(),
+    };
+    db().faq.push({ ...entry, learnerId: me.id });
+    return json(entry, { status: 201 });
+  }),
+  http.post(api("/concepts/:conceptId/question-generations"), async ({ cookies, params, request }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    const c = conceptById.get(String(params.conceptId));
+    if (!c) return notFound("ไม่พบแนวคิด");
+    const { count, difficulty, language } = (await request.json()) as {
+      count?: number;
+      difficulty?: GenerationDifficulty;
+      language?: GenerationLanguage;
+    };
+    if (!count || count < 1 || count > 10) return error(422, "invalid_count", "ขอได้ 1-10 ข้อ");
+    if (db().generations.some((g) => g.learnerId === me.id && g.status === "running"))
+      return error(409, "generation_running", "กำลังสร้างโจทย์ชุดก่อนอยู่");
+    // Stand-ins for the generated Questions: existing servable ones on the Concept.
+    const questionIds = mockQuestions
+      .filter((q) => servable(q) && q.concepts.includes(c.slug))
+      .slice(0, count)
+      .map((q) => q.id);
+    const gen = {
+      id: newId("generation"),
+      courseId: COURSE_ID,
+      conceptId: c.id as string | null,
+      requested: count,
+      created: 0,
+      attempts: 0,
+      maxAttempts: count * 2,
+      status: "running" as const,
+      difficulty: difficulty ?? "mixed",
+      language: language ?? "en",
+      stopReason: null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      learnerId: me.id,
+      questionIds,
+    };
+    db().generations.push(gen);
+    return json<QuestionGeneration>(toGeneration(gen), { status: 202 });
+  }),
+  http.post(api("/courses/:courseId/question-generations"), async ({ cookies, params, request }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    if (params.courseId !== COURSE_ID) return notFound("ไม่พบคอร์ส");
+    const { count, difficulty, language } = (await request.json()) as {
+      count?: number;
+      difficulty?: GenerationDifficulty;
+      language?: GenerationLanguage;
+    };
+    if (!count || count < 1 || count > 10) return error(422, "invalid_count", "ขอได้ 1-10 ข้อ");
+    if (db().generations.some((g) => g.learnerId === me.id && g.status === "running"))
+      return error(409, "generation_running", "กำลังสร้างโจทย์ชุดก่อนอยู่");
+    // Stand-ins for the generated Questions: servable ones from different Topics.
+    const byTopic = new Map<string, string[]>();
+    for (const q of mockQuestions.filter(servable)) {
+      const t = conceptBySlug.get(q.primary)?.topicId ?? "";
+      byTopic.set(t, [...(byTopic.get(t) ?? []), q.id]);
+    }
+    const lists = [...byTopic.values()];
+    const questionIds: string[] = [];
+    for (let i = 0; questionIds.length < count && lists.some((l) => l.length > i); i++)
+      for (const l of lists) if (l[i] && questionIds.length < count) questionIds.push(l[i]);
+    const gen = {
+      id: newId("generation"),
+      courseId: COURSE_ID,
+      conceptId: null,
+      requested: count,
+      created: 0,
+      attempts: 0,
+      maxAttempts: count * 2,
+      status: "running" as const,
+      difficulty: difficulty ?? "mixed",
+      language: language ?? "en",
+      stopReason: null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      learnerId: me.id,
+      questionIds,
+    };
+    db().generations.push(gen);
+    return json<QuestionGeneration>(toGeneration(gen), { status: 202 });
+  }),
+  http.get(api("/courses/:courseId/practice-pool"), ({ cookies, params }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    if (params.courseId !== COURSE_ID) return notFound("ไม่พบคอร์ส");
+    const answered = new Set<string>();
+    for (const s of db().sessions.values()) if (s.learnerId === me.id) for (const qid of s.answers.keys()) answered.add(qid);
+    const topics = courseGraph.topics.map((t) => {
+      const qs = mockQuestions.filter((q) => servable(q) && conceptBySlug.get(q.primary)?.topicId === t.id);
+      return { topicId: t.id, topicName: t.name, activeCount: qs.length, freshCount: qs.filter((q) => !answered.has(q.id)).length };
+    });
+    return json<PracticePool>({
+      activeCount: topics.reduce((n, t) => n + t.activeCount, 0),
+      freshCount: topics.reduce((n, t) => n + t.freshCount, 0),
+      questionGenerationAvailable: true,
+      topics,
+    });
+  }),
+  http.get(api("/question-generations/:id"), ({ cookies, params }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    const gen = db().generations.find((g) => g.id === params.id && g.learnerId === me.id);
+    if (!gen) return notFound("ไม่พบการสร้างโจทย์");
+    if (gen.status === "running") {
+      gen.attempts++;
+      if (gen.created < gen.questionIds.length) gen.created++;
+      if (gen.created >= gen.requested || gen.attempts >= gen.maxAttempts) {
+        gen.status = "finished";
+        gen.finishedAt = new Date().toISOString();
+        gen.stopReason = gen.created < gen.requested ? "attempts_exhausted" : null;
+      }
+    }
+    return json<QuestionGeneration>(toGeneration(gen));
+  }),
+  http.delete(api("/faq/:id"), ({ cookies, params }) => {
+    const me = currentLearner(cookies);
+    if (!me) return unauthorized();
+    const i = db().faq.findIndex((e) => e.id === params.id && e.learnerId === me.id);
+    if (i < 0) return notFound("ไม่พบรายการ FAQ");
+    db().faq.splice(i, 1);
+    return new HttpResponse(null, { status: 204 });
   }),
 
   // progress
@@ -402,7 +566,11 @@ export const handlers = [
     const body = (await request.json()) as CreateSessionRequest;
     if (body.courseId !== COURSE_ID) return error(422, "invalid", "ไม่พบคอร์ส");
     if (body.kind === "diagnostic" && !body.conceptId) return error(422, "invalid", "ควิซวินิจฉัยต้องระบุแนวคิด");
-    if (body.kind === "quiz" && !body.conceptId && !body.topicId) return error(422, "invalid", "ควิซต้องระบุแนวคิดหรือหัวข้อ");
+    const gen = body.generationId ? db().generations.find((g) => g.id === body.generationId && g.learnerId === me.id) : undefined;
+    if (body.generationId && (!gen || gen.status !== "finished" || gen.created === 0))
+      return error(422, "unknown_generation", "ไม่พบโจทย์ที่สร้าง");
+    const mixed = body.mixed === true || (gen !== undefined && gen.conceptId === null);
+    if (body.kind === "quiz" && !body.conceptId && !body.topicId && !gen && !mixed) return error(422, "invalid", "ควิซต้องระบุแนวคิดหรือหัวข้อ");
     const now = new Date();
     let questionIds: string[];
     let deadline: string | null = null;
@@ -411,6 +579,14 @@ export const handlers = [
       if (!exam) return error(422, "invalid", "ไม่พบชุดข้อสอบ");
       questionIds = exam.questionSlugs.map((s) => mockId("question", s));
       deadline = new Date(now.getTime() + exam.timeLimitSeconds * 1000).toISOString();
+    } else if (gen) {
+      questionIds = gen.questionIds.slice(0, gen.created);
+    } else if (mixed) {
+      questionIds = [...mockQuestions.filter(servable)]
+        .sort(() => Math.random() - 0.5)
+        .slice(0, body.questionCount ?? 10)
+        .map((q) => q.id);
+      if (questionIds.length === 0) return error(422, "no_questions", "ยังไม่มีโจทย์");
     } else {
       questionIds = pickQuestions(body);
     }
@@ -418,9 +594,10 @@ export const handlers = [
       id: newId("session"),
       learnerId: me.id,
       kind: body.kind,
-      conceptId: body.conceptId ?? null,
+      conceptId: body.conceptId ?? gen?.conceptId ?? null,
       topicId: body.topicId ?? null,
       examId: body.examId ?? null,
+      mixed,
       questionIds,
       answers: new Map(),
       startedAt: now.toISOString(),
@@ -477,6 +654,12 @@ export const handlers = [
       correct: choice.correct,
       correctChoiceId: q.choices.find((c) => c.correct)!.id,
       explanationMd: q.explanationMd,
+      primaryConcept: (() => {
+        const pc = conceptBySlug.get(q.primary);
+        return pc
+          ? { conceptId: pc.id, conceptName: pc.name, topicId: pc.topicId, topicName: topicById.get(pc.topicId)?.name ?? "" }
+          : null;
+      })(),
       masteryChanges: changes,
     });
   }),

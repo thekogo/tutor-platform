@@ -81,6 +81,23 @@ WHERE q.status = 'active'
   AND NOT EXISTS (SELECT 1 FROM exam_questions eq WHERE eq.question_id = q.id)
 GROUP BY q.id, q.difficulty, h.times_answered, h.last_answered_at;
 
+-- name: MixedQuizCandidates :many
+-- Active, non-Exam Questions whose Primary Concept is any of the given
+-- Concepts, with that Concept and the Learner's history on each (Mixed Quiz).
+SELECT q.id,
+       qc.concept_id                             AS primary_concept_id,
+       coalesce(h.times_answered, 0)::bigint     AS times_answered,
+       coalesce(h.last_answered_at, 'epoch'::timestamptz)::timestamptz AS last_answered_at
+FROM questions q
+JOIN question_concepts qc ON qc.question_id = q.id AND qc.is_primary AND qc.concept_id = ANY(@concept_ids::uuid[])
+LEFT JOIN (
+    SELECT a.question_id, count(*) AS times_answered, max(a.answered_at) AS last_answered_at
+    FROM answers a WHERE a.learner_id = @learner_id
+    GROUP BY a.question_id
+) h ON h.question_id = q.id
+WHERE q.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM exam_questions eq WHERE eq.question_id = q.id);
+
 -- name: PrimaryCandidates :many
 -- Active, non-Exam Questions whose Primary Concept is the given Concept (Placement probes).
 SELECT q.id,

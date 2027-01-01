@@ -6,6 +6,7 @@ import { Loaded } from "@/components/Loaded";
 import { MasteryChip } from "@/components/MasteryChip";
 import { RecommendationCard } from "@/components/RecommendationCard";
 import { StartSessionButton } from "@/components/StartSessionButton";
+import { MixedQuizCard } from "./MixedQuizCard";
 import { EmptyState, PageHeader } from "@/components/StateViews";
 import { api, unwrap, unwrapOptional } from "@/lib/api/client";
 import { getCourse, getCourseGraph, getMastery, getMe } from "@/lib/api/queries";
@@ -103,6 +104,8 @@ function CourseDashboard({ me, course, recs, exams, mastery, graph, path }: Awai
           </div>
         </section>
       )}
+
+      <MixedQuizCard courseId={course.id} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className={card} aria-labelledby="map-h">

@@ -2,7 +2,7 @@
  * Thai UI copy for CONTEXT.md glossary terms. Use these everywhere so one
  * domain term always maps to one Thai phrase.
  */
-import type { MasteryLevel, SessionKind } from "@/lib/api/types";
+import type { GenerationDifficulty, GenerationLanguage, MasteryLevel, SessionKind } from "@/lib/api/types";
 
 export const T = {
   course: "คอร์ส",
@@ -36,6 +36,9 @@ export const T = {
   owner: "เจ้าของระบบ",
   invite: "คำเชิญ",
   tutorChat: "ติวเตอร์ AI",
+  faq: "FAQ ของฉัน",
+  generateQuestions: "สร้างโจทย์เพิ่ม",
+  mixedQuiz: "ควิซรวมหลายหัวข้อ",
 } as const;
 
 export const MASTERY_LEVEL_LABEL: Record<MasteryLevel, string> = {
@@ -50,4 +53,18 @@ export const SESSION_KIND_LABEL: Record<SessionKind, string> = {
   diagnostic: T.diagnosticQuiz,
   placement: T.placementTest,
   exam: T.exam,
+};
+
+/** The Thai labels of the difficulty a Learner picks for a Question Generation. */
+export const DIFFICULTY_LABEL: Record<GenerationDifficulty, string> = {
+  easy: "ง่าย",
+  medium: "ปานกลาง",
+  hard: "ยาก",
+  mixed: "สุ่ม",
+};
+
+/** The labels of the language a Learner picks for a Question Generation. */
+export const LANGUAGE_LABEL: Record<GenerationLanguage, string> = {
+  th: "ไทย",
+  en: "English",
 };

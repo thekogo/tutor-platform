@@ -7,6 +7,8 @@ import type {
   Concept,
   ContentRequest,
   CourseGraph,
+  FaqEntry,
+  QuestionGeneration,
   Flag,
   Invite,
   Learner,
@@ -131,6 +133,8 @@ export type MockSession = {
   conceptId: string | null;
   topicId: string | null;
   examId: string | null;
+  /** A Mixed Quiz (no Concept or Topic). */
+  mixed?: boolean;
   questionIds: string[];
   /** questionId → chosen choiceId */
   answers: Map<string, string>;
@@ -156,6 +160,10 @@ export type MockState = {
   sessions: Map<string, MockSession>;
   learningPath: MockLearningPath | null;
   flags: Flag[];
+  /** FAQ Entries with the Learner who owns each (private per Learner). */
+  faq: (FaqEntry & { learnerId: string })[];
+  /** Question Generations; each GET of a running one advances it by one Question. */
+  generations: (QuestionGeneration & { learnerId: string; questionIds: string[] })[];
   contentRequests: ContentRequest[];
   invites: Invite[];
   retired: Set<string>;
@@ -192,6 +200,8 @@ function seedState(): MockState {
         resolvedAt: null,
       },
     ],
+    faq: [],
+    generations: [],
     contentRequests: [
       {
         id: mockId("cr", "1"),

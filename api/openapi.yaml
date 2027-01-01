@@ -142,6 +142,130 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /concepts/{conceptId}/faq:
+    parameters: [{ $ref: "#/components/parameters/ConceptId" }]
+    get:
+      tags: [courses]
+      operationId: listFaqEntries
+      summary: The current Learner's own FAQ Entries on a Concept, newest first.
+      responses:
+        "200":
+          description: FAQ Entries (private to the Learner)
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/FaqEntry" } }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [courses]
+      operationId: addFaqEntry
+      summary: Summarize a Concept Tutor Chat into a FAQ Entry and keep it for the Learner.
+      description: |
+        Send the conversation so far (oldest first); it must contain at least one reply from the tutor.
+        The AI condenses it into one question and its answer, which are stored as the Learner's own
+        FAQ Entry on the Concept. Only available when the Concept has `helpAvailable: true`. Uses one
+        message of the per-Learner Tutor Chat rate limit.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/HelpRequest" } } }
+      responses:
+        "201":
+          description: The new FAQ Entry
+          content: { application/json: { schema: { $ref: "#/components/schemas/FaqEntry" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /faq/{faqEntryId}:
+    parameters: [{ $ref: "#/components/parameters/FaqEntryId" }]
+    delete:
+      tags: [courses]
+      operationId: deleteFaqEntry
+      summary: Delete one of the current Learner's FAQ Entries.
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /concepts/{conceptId}/question-generations:
+    parameters: [{ $ref: "#/components/parameters/ConceptId" }]
+    post:
+      tags: [courses]
+      operationId: startQuestionGeneration
+      summary: Ask the AI to write more Questions on this Concept ("Generate Questions").
+      description: |
+        Starts a background Question Generation and returns at once (poll `GET /question-generations/{id}`).
+        For each Question a writer model drafts the stem, choices, answer key and Explanation from the
+        Concept's Lesson; an independent verifier model then answers it from the stem and choices alone,
+        without the key. A Question is stored, as Active in the shared pool, only when the two agree;
+        otherwise it is discarded and another is written, up to two attempts per requested Question.
+        Each attempt uses one message of the per-Learner Tutor Chat rate limit. Only available when the
+        Concept has `questionGenerationAvailable: true`; one running Question Generation per Learner.
+        The optional `difficulty` picks the target Difficulty for every Question (default `mixed`); an
+        unknown value is rejected with 422 `invalid_difficulty`. The optional `language` picks the language
+        the Questions are written in (`en` = English, the default, or `th` = Thai); an unknown value is
+        rejected with 422 `invalid_language`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/StartQuestionGenerationRequest" } } }
+      responses:
+        "202":
+          description: Question Generation started
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionGeneration" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /courses/{courseId}/question-generations:
+    parameters: [{ $ref: "#/components/parameters/CourseId" }]
+    post:
+      tags: [courses]
+      operationId: startCourseQuestionGeneration
+      summary: Ask the AI to write more Questions spread over the Course's Topics (for Mixed Quizzes).
+      description: |
+        Like `POST /concepts/{id}/question-generations`, but the server picks a Concept for each Question:
+        it goes round the Topics, starting with those where the Learner has the fewest unanswered Questions
+        left, and within a Topic the Concept with the fewest. The result has `conceptId: null`; a Quiz started
+        from it (`generationId`) is a Mixed Quiz. Only available when the practice pool reports
+        `questionGenerationAvailable: true`. The optional `difficulty` picks the target Difficulty for
+        every Question (default `mixed`); an unknown value is rejected with 422 `invalid_difficulty`.
+        The optional `language` picks the language the Questions are written in (`en` = English, the
+        default, or `th` = Thai); an unknown value is rejected with 422 `invalid_language`.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/StartQuestionGenerationRequest" } } }
+      responses:
+        "202":
+          description: Question Generation started
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionGeneration" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /courses/{courseId}/practice-pool:
+    parameters: [{ $ref: "#/components/parameters/CourseId" }]
+    get:
+      tags: [courses]
+      operationId: getPracticePool
+      summary: How many Quiz Questions the Learner has not answered yet, overall and per Topic.
+      responses:
+        "200":
+          description: Practice pool
+          content: { application/json: { schema: { $ref: "#/components/schemas/PracticePool" } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /question-generations/{generationId}:
+    parameters: [{ $ref: "#/components/parameters/GenerationId" }]
+    get:
+      tags: [courses]
+      operationId: getQuestionGeneration
+      summary: Progress of one of the current Learner's Question Generations.
+      responses:
+        "200":
+          description: Question Generation state
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionGeneration" } } }
+        "404": { $ref: "#/components/responses/Error" }
+
   /courses/{courseId}/mastery:
     parameters: [{ $ref: "#/components/parameters/CourseId" }]
     get:
@@ -459,6 +583,8 @@ components:
     ConceptId: { name: conceptId, in: path, required: true, schema: { type: string, format: uuid } }
     SessionId: { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
     QuestionId: { name: questionId, in: path, required: true, schema: { type: string, format: uuid } }
+    FaqEntryId: { name: faqEntryId, in: path, required: true, schema: { type: string, format: uuid } }
+    GenerationId: { name: generationId, in: path, required: true, schema: { type: string, format: uuid } }
     LearnerId: { name: learnerId, in: path, required: true, schema: { type: string, format: uuid } }
 
   responses:
@@ -561,6 +687,7 @@ components:
             mastery: { $ref: "#/components/schemas/Mastery" }
             activeQuestionCount: { type: integer }
             helpAvailable: { type: boolean, description: Whether the Tutor Chat can be opened on this Concept (when configured) }
+            questionGenerationAvailable: { type: boolean, description: Whether the Learner can ask the AI to generate more Questions on this Concept (when configured) }
 
     MasteryLevel:
       type: string
@@ -645,6 +772,20 @@ components:
         conceptId: { type: string, format: uuid, description: Required for diagnostic; quiz needs conceptId or topicId }
         topicId: { type: string, format: uuid }
         examId: { type: string, format: uuid, description: Required for exam }
+        generationId:
+          type: string
+          format: uuid
+          description: Quiz only — a Quiz made of exactly the Questions one of the Learner's finished Question Generations created (instead of conceptId/topicId)
+        mixed:
+          type: boolean
+          description: |
+            Quiz only — a Mixed Quiz: Questions drawn at random from across the Course's Topics (instead of
+            conceptId/topicId), unanswered ones first, spread over as many Topics as possible. The session
+            carries no conceptId or topicId, so the Topic of each Question is only revealed after answering.
+        questionCount:
+          type: integer
+          enum: [10, 20, 30]
+          description: Mixed Quiz only — how many Questions (default 10); fewer if the pool is smaller
 
     StudySession:
       type: object
@@ -656,6 +797,7 @@ components:
         conceptId: { type: string, format: uuid, nullable: true }
         topicId: { type: string, format: uuid, nullable: true }
         examId: { type: string, format: uuid, nullable: true }
+        mixed: { type: boolean, description: A Mixed Quiz drawn from across the Course's Topics (no conceptId or topicId) }
         totalQuestions: { type: integer, nullable: true, description: null for adaptive Placement Tests }
         answeredCount: { type: integer }
         startedAt: { type: string, format: date-time }
@@ -705,6 +847,79 @@ components:
       properties:
         reply: { type: string, description: Markdown with $...$ math }
 
+    FaqEntry:
+      type: object
+      description: A Learner's own question and answer on a Concept, summarized by the AI from one Tutor Chat.
+      required: [id, conceptId, questionMd, answerMd, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        conceptId: { type: string, format: uuid }
+        questionMd: { type: string, description: Markdown with $...$ math }
+        answerMd: { type: string, description: Markdown with $...$ math }
+        createdAt: { type: string, format: date-time }
+
+    StartQuestionGenerationRequest:
+      type: object
+      required: [count]
+      properties:
+        count: { type: integer, minimum: 1, maximum: 10, description: How many Questions to generate }
+        difficulty: { $ref: "#/components/schemas/GenerationDifficulty" }
+        language: { $ref: "#/components/schemas/GenerationLanguage" }
+
+    GenerationDifficulty:
+      type: string
+      enum: [easy, medium, hard, mixed]
+      default: mixed
+      description: "Target Difficulty: easy = 1, medium = 2, hard = 3 for every Question; mixed = a balanced spread of 1-3 in random order"
+
+    GenerationLanguage:
+      type: string
+      enum: [en, th]
+      default: en
+      description: "Language of the generated Questions: en = English, th = Thai"
+
+    QuestionGeneration:
+      type: object
+      description: A Learner's request for the AI to write more Questions on one Concept, and its progress.
+      required: [id, courseId, conceptId, requested, created, attempts, maxAttempts, status, difficulty, language, startedAt]
+      properties:
+        id: { type: string, format: uuid }
+        courseId: { type: string, format: uuid }
+        conceptId: { type: string, format: uuid, nullable: true, description: null when spread over the Course's Topics }
+        requested: { type: integer, description: How many Questions were asked for }
+        created: { type: integer, description: How many passed verification and are now Active }
+        attempts: { type: integer, description: Questions written so far, including discarded ones }
+        maxAttempts: { type: integer, description: The most Questions that will be written before giving up }
+        status: { type: string, enum: [running, finished] }
+        difficulty: { $ref: "#/components/schemas/GenerationDifficulty" }
+        language: { $ref: "#/components/schemas/GenerationLanguage" }
+        stopReason:
+          type: string
+          nullable: true
+          enum: [attempts_exhausted, rate_limited, model_failed, interrupted]
+          description: Why it finished with fewer than `requested` Questions; null otherwise
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+
+    PracticePool:
+      type: object
+      description: Active Questions that can be served in Quizzes (Exam Questions excluded), by Primary Concept's Topic.
+      required: [freshCount, activeCount, topics, questionGenerationAvailable]
+      properties:
+        freshCount: { type: integer, description: Questions the Learner has not answered yet }
+        activeCount: { type: integer }
+        questionGenerationAvailable: { type: boolean, description: Whether the Learner can ask the AI for more Questions }
+        topics:
+          type: array
+          items:
+            type: object
+            required: [topicId, topicName, freshCount, activeCount]
+            properties:
+              topicId: { type: string, format: uuid }
+              topicName: { type: string }
+              freshCount: { type: integer }
+              activeCount: { type: integer }
+
     AnswerResult:
       type: object
       required: [recorded]
@@ -713,6 +928,16 @@ components:
         correct: { type: boolean, nullable: true }
         correctChoiceId: { type: string, format: uuid, nullable: true }
         explanationMd: { type: string, nullable: true }
+        primaryConcept:
+          type: object
+          nullable: true
+          description: The Concept the Question mainly tests and its Topic, revealed after answering (null in Exams until finished)
+          required: [conceptId, conceptName, topicId, topicName]
+          properties:
+            conceptId: { type: string, format: uuid }
+            conceptName: { type: string }
+            topicId: { type: string, format: uuid }
+            topicName: { type: string }
         masteryChanges:
           type: array
           items:

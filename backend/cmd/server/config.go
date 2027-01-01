@@ -33,6 +33,12 @@ type Config struct {
 	AIMaxTokens   int
 	AIExtraBody   map[string]any
 	AIHelpPerHour int
+	// Question Generation: same gateway, bigger budget per call (it runs in
+	// the background, outside the 30s request timeout).
+	AIGenerateTimeout   time.Duration
+	AIGenerateMaxTokens int
+	AIGenerateModel     string         // default: AIModel
+	AIGenerateExtraBody map[string]any // default: AIExtraBody
 }
 
 func env(key, def string) string {
@@ -100,9 +106,24 @@ func loadConfig() (Config, error) {
 	if c.AIHelpPerHour, err = envInt("AI_HELP_PER_HOUR", 30); err != nil {
 		return c, err
 	}
+	if c.AIGenerateTimeout, err = time.ParseDuration(env("AI_GENERATE_TIMEOUT", "2m")); err != nil || c.AIGenerateTimeout <= 0 {
+		return c, fmt.Errorf("AI_GENERATE_TIMEOUT: want a positive duration such as 2m, got %q", os.Getenv("AI_GENERATE_TIMEOUT"))
+	}
+	if c.AIGenerateMaxTokens, err = envInt("AI_GENERATE_MAX_TOKENS", 4000); err != nil {
+		return c, err
+	}
 	if raw := env("AI_EXTRA_BODY", ""); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &c.AIExtraBody); err != nil {
 			return c, fmt.Errorf("AI_EXTRA_BODY: must be a JSON object: %w", err)
+		}
+	}
+	// Question Generation defaults to the Tutor Chat's model and body options.
+	c.AIGenerateModel = env("AI_GENERATE_MODEL", c.AIModel)
+	c.AIGenerateExtraBody = c.AIExtraBody
+	if raw := env("AI_GENERATE_EXTRA_BODY", ""); raw != "" {
+		c.AIGenerateExtraBody = nil
+		if err := json.Unmarshal([]byte(raw), &c.AIGenerateExtraBody); err != nil {
+			return c, fmt.Errorf("AI_GENERATE_EXTRA_BODY: must be a JSON object: %w", err)
 		}
 	}
 	switch strings.ToLower(env("LOG_LEVEL", "info")) {

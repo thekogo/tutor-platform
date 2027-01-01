@@ -23,6 +23,69 @@ const (
 	SessionScopes = "session.Scopes"
 )
 
+// Defines values for CreateSessionRequestQuestionCount.
+const (
+	N10 CreateSessionRequestQuestionCount = 10
+	N20 CreateSessionRequestQuestionCount = 20
+	N30 CreateSessionRequestQuestionCount = 30
+)
+
+// Valid indicates whether the value is a known member of the CreateSessionRequestQuestionCount enum.
+func (e CreateSessionRequestQuestionCount) Valid() bool {
+	switch e {
+	case N10:
+		return true
+	case N20:
+		return true
+	case N30:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GenerationDifficulty.
+const (
+	Easy   GenerationDifficulty = "easy"
+	Hard   GenerationDifficulty = "hard"
+	Medium GenerationDifficulty = "medium"
+	Mixed  GenerationDifficulty = "mixed"
+)
+
+// Valid indicates whether the value is a known member of the GenerationDifficulty enum.
+func (e GenerationDifficulty) Valid() bool {
+	switch e {
+	case Easy:
+		return true
+	case Hard:
+		return true
+	case Medium:
+		return true
+	case Mixed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GenerationLanguage.
+const (
+	En GenerationLanguage = "en"
+	Th GenerationLanguage = "th"
+)
+
+// Valid indicates whether the value is a known member of the GenerationLanguage enum.
+func (e GenerationLanguage) Valid() bool {
+	switch e {
+	case En:
+		return true
+	case Th:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HelpMessageRole.
 const (
 	Assistant HelpMessageRole = "assistant"
@@ -59,6 +122,48 @@ func (e MasteryLevel) Valid() bool {
 	case Unassessed:
 		return true
 	case Weak:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QuestionGenerationStatus.
+const (
+	Finished QuestionGenerationStatus = "finished"
+	Running  QuestionGenerationStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the QuestionGenerationStatus enum.
+func (e QuestionGenerationStatus) Valid() bool {
+	switch e {
+	case Finished:
+		return true
+	case Running:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QuestionGenerationStopReason.
+const (
+	AttemptsExhausted QuestionGenerationStopReason = "attempts_exhausted"
+	Interrupted       QuestionGenerationStopReason = "interrupted"
+	ModelFailed       QuestionGenerationStopReason = "model_failed"
+	RateLimited       QuestionGenerationStopReason = "rate_limited"
+)
+
+// Valid indicates whether the value is a known member of the QuestionGenerationStopReason enum.
+func (e QuestionGenerationStopReason) Valid() bool {
+	switch e {
+	case AttemptsExhausted:
+		return true
+	case Interrupted:
+		return true
+	case ModelFailed:
+		return true
+	case RateLimited:
 		return true
 	default:
 		return false
@@ -118,6 +223,14 @@ type AnswerResult struct {
 		ConceptId   openapi_types.UUID `json:"conceptId"`
 		ConceptName string             `json:"conceptName"`
 	} `json:"masteryChanges,omitempty"`
+
+	// PrimaryConcept The Concept the Question mainly tests and its Topic, revealed after answering (null in Exams until finished)
+	PrimaryConcept *struct {
+		ConceptId   openapi_types.UUID `json:"conceptId"`
+		ConceptName string             `json:"conceptName"`
+		TopicId     openapi_types.UUID `json:"topicId"`
+		TopicName   string             `json:"topicName"`
+	} `json:"primaryConcept,omitempty"`
 	Recorded bool `json:"recorded"`
 }
 
@@ -145,9 +258,12 @@ type ConceptDetail struct {
 	Mastery         Mastery              `json:"mastery"`
 	Name            string               `json:"name"`
 	PrerequisiteIds []openapi_types.UUID `json:"prerequisiteIds"`
-	Slug            string               `json:"slug"`
-	TopicId         openapi_types.UUID   `json:"topicId"`
-	TopicName       *string              `json:"topicName,omitempty"`
+
+	// QuestionGenerationAvailable Whether the Learner can ask the AI to generate more Questions on this Concept (when configured)
+	QuestionGenerationAvailable *bool              `json:"questionGenerationAvailable,omitempty"`
+	Slug                        string             `json:"slug"`
+	TopicId                     openapi_types.UUID `json:"topicId"`
+	TopicName                   *string            `json:"topicName,omitempty"`
 }
 
 // ConceptRef defines model for ConceptRef.
@@ -198,10 +314,24 @@ type CreateSessionRequest struct {
 	CourseId  openapi_types.UUID  `json:"courseId"`
 
 	// ExamId Required for exam
-	ExamId  *openapi_types.UUID `json:"examId,omitempty"`
-	Kind    SessionKind         `json:"kind"`
-	TopicId *openapi_types.UUID `json:"topicId,omitempty"`
+	ExamId *openapi_types.UUID `json:"examId,omitempty"`
+
+	// GenerationId Quiz only — a Quiz made of exactly the Questions one of the Learner's finished Question Generations created (instead of conceptId/topicId)
+	GenerationId *openapi_types.UUID `json:"generationId,omitempty"`
+	Kind         SessionKind         `json:"kind"`
+
+	// Mixed Quiz only — a Mixed Quiz: Questions drawn at random from across the Course's Topics (instead of
+	// conceptId/topicId), unanswered ones first, spread over as many Topics as possible. The session
+	// carries no conceptId or topicId, so the Topic of each Question is only revealed after answering.
+	Mixed *bool `json:"mixed,omitempty"`
+
+	// QuestionCount Mixed Quiz only — how many Questions (default 10); fewer if the pool is smaller
+	QuestionCount *CreateSessionRequestQuestionCount `json:"questionCount,omitempty"`
+	TopicId       *openapi_types.UUID                `json:"topicId,omitempty"`
 }
+
+// CreateSessionRequestQuestionCount Mixed Quiz only — how many Questions (default 10); fewer if the pool is smaller
+type CreateSessionRequestQuestionCount int
 
 // Error defines model for Error.
 type Error struct {
@@ -216,6 +346,18 @@ type ExamSummary struct {
 	Name             string             `json:"name"`
 	QuestionCount    int                `json:"questionCount"`
 	TimeLimitSeconds int                `json:"timeLimitSeconds"`
+}
+
+// FaqEntry A Learner's own question and answer on a Concept, summarized by the AI from one Tutor Chat.
+type FaqEntry struct {
+	// AnswerMd Markdown with $...$ math
+	AnswerMd  string             `json:"answerMd"`
+	ConceptId openapi_types.UUID `json:"conceptId"`
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// QuestionMd Markdown with $...$ math
+	QuestionMd string `json:"questionMd"`
 }
 
 // Flag defines model for Flag.
@@ -236,6 +378,12 @@ type FormatStat struct {
 	Format     string  `json:"format"`
 	FormatName string  `json:"formatName"`
 }
+
+// GenerationDifficulty Target Difficulty: easy = 1, medium = 2, hard = 3 for every Question; mixed = a balanced spread of 1-3 in random order
+type GenerationDifficulty string
+
+// GenerationLanguage Language of the generated Questions: en = English, th = Thai
+type GenerationLanguage string
 
 // HelpMessage defines model for HelpMessage.
 type HelpMessage struct {
@@ -305,11 +453,66 @@ type Mastery struct {
 // MasteryLevel defines model for MasteryLevel.
 type MasteryLevel string
 
+// PracticePool Active Questions that can be served in Quizzes (Exam Questions excluded), by Primary Concept's Topic.
+type PracticePool struct {
+	ActiveCount int `json:"activeCount"`
+
+	// FreshCount Questions the Learner has not answered yet
+	FreshCount int `json:"freshCount"`
+
+	// QuestionGenerationAvailable Whether the Learner can ask the AI for more Questions
+	QuestionGenerationAvailable bool `json:"questionGenerationAvailable"`
+	Topics                      []struct {
+		ActiveCount int                `json:"activeCount"`
+		FreshCount  int                `json:"freshCount"`
+		TopicId     openapi_types.UUID `json:"topicId"`
+		TopicName   string             `json:"topicName"`
+	} `json:"topics"`
+}
+
 // QuestionFormat defines model for QuestionFormat.
 type QuestionFormat struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 }
+
+// QuestionGeneration A Learner's request for the AI to write more Questions on one Concept, and its progress.
+type QuestionGeneration struct {
+	// Attempts Questions written so far
+	Attempts int `json:"attempts"`
+
+	// ConceptId null when spread over the Course's Topics
+	ConceptId *openapi_types.UUID `json:"conceptId"`
+	CourseId  openapi_types.UUID  `json:"courseId"`
+
+	// Created How many passed verification and are now Active
+	Created int `json:"created"`
+
+	// Difficulty Target Difficulty: easy = 1, medium = 2, hard = 3 for every Question; mixed = a balanced spread of 1-3 in random order
+	Difficulty GenerationDifficulty `json:"difficulty"`
+	FinishedAt *time.Time           `json:"finishedAt,omitempty"`
+	Id         openapi_types.UUID   `json:"id"`
+
+	// Language Language of the generated Questions: en = English, th = Thai
+	Language GenerationLanguage `json:"language"`
+
+	// MaxAttempts The most Questions that will be written before giving up
+	MaxAttempts int `json:"maxAttempts"`
+
+	// Requested How many Questions were asked for
+	Requested int                      `json:"requested"`
+	StartedAt time.Time                `json:"startedAt"`
+	Status    QuestionGenerationStatus `json:"status"`
+
+	// StopReason Why it finished with fewer than `requested` Questions; null otherwise
+	StopReason *QuestionGenerationStopReason `json:"stopReason,omitempty"`
+}
+
+// QuestionGenerationStatus defines model for QuestionGeneration.Status.
+type QuestionGenerationStatus string
+
+// QuestionGenerationStopReason Why it finished with fewer than `requested` Questions; null otherwise
+type QuestionGenerationStopReason string
 
 // Recommendation defines model for Recommendation.
 type Recommendation struct {
@@ -382,6 +585,18 @@ type SessionResult struct {
 	Total *int `json:"total,omitempty"`
 }
 
+// StartQuestionGenerationRequest defines model for StartQuestionGenerationRequest.
+type StartQuestionGenerationRequest struct {
+	// Count How many Questions to generate
+	Count int `json:"count"`
+
+	// Difficulty Target Difficulty: easy = 1, medium = 2, hard = 3 for every Question; mixed = a balanced spread of 1-3 in random order
+	Difficulty *GenerationDifficulty `json:"difficulty,omitempty"`
+
+	// Language Language of the generated Questions: en = English, th = Thai
+	Language *GenerationLanguage `json:"language,omitempty"`
+}
+
 // StudySession defines model for StudySession.
 type StudySession struct {
 	AnsweredCount int                 `json:"answeredCount"`
@@ -392,8 +607,11 @@ type StudySession struct {
 	FinishedAt    *time.Time          `json:"finishedAt,omitempty"`
 	Id            openapi_types.UUID  `json:"id"`
 	Kind          SessionKind         `json:"kind"`
-	StartedAt     time.Time           `json:"startedAt"`
-	TopicId       *openapi_types.UUID `json:"topicId,omitempty"`
+
+	// Mixed A Mixed Quiz drawn from across the Course's Topics (no conceptId or topicId)
+	Mixed     *bool               `json:"mixed,omitempty"`
+	StartedAt time.Time           `json:"startedAt"`
+	TopicId   *openapi_types.UUID `json:"topicId,omitempty"`
 
 	// TotalQuestions null for adaptive Placement Tests
 	TotalQuestions *int `json:"totalQuestions,omitempty"`
@@ -412,6 +630,12 @@ type ConceptId = openapi_types.UUID
 
 // CourseId defines model for CourseId.
 type CourseId = openapi_types.UUID
+
+// FaqEntryId defines model for FaqEntryId.
+type FaqEntryId = openapi_types.UUID
+
+// GenerationId defines model for GenerationId.
+type GenerationId = openapi_types.UUID
 
 // LearnerId defines model for LearnerId.
 type LearnerId = openapi_types.UUID
@@ -482,11 +706,20 @@ type SetLearnerCoursesJSONRequestBody SetLearnerCoursesJSONBody
 // DevLoginJSONRequestBody defines body for DevLogin for application/json ContentType.
 type DevLoginJSONRequestBody DevLoginJSONBody
 
+// AddFaqEntryJSONRequestBody defines body for AddFaqEntry for application/json ContentType.
+type AddFaqEntryJSONRequestBody = HelpRequest
+
 // AskConceptHelpJSONRequestBody defines body for AskConceptHelp for application/json ContentType.
 type AskConceptHelpJSONRequestBody = HelpRequest
 
+// StartQuestionGenerationJSONRequestBody defines body for StartQuestionGeneration for application/json ContentType.
+type StartQuestionGenerationJSONRequestBody = StartQuestionGenerationRequest
+
 // StartLearningPathJSONRequestBody defines body for StartLearningPath for application/json ContentType.
 type StartLearningPathJSONRequestBody StartLearningPathJSONBody
+
+// StartCourseQuestionGenerationJSONRequestBody defines body for StartCourseQuestionGeneration for application/json ContentType.
+type StartCourseQuestionGenerationJSONRequestBody = StartQuestionGenerationRequest
 
 // FlagQuestionJSONRequestBody defines body for FlagQuestion for application/json ContentType.
 type FlagQuestionJSONRequestBody FlagQuestionJSONBody
@@ -538,9 +771,18 @@ type ServerInterface interface {
 	// Concept with its Lesson, Prerequisites, dependents and the Learner's Mastery.
 	// (GET /concepts/{conceptId})
 	GetConcept(w http.ResponseWriter, r *http.Request, conceptId ConceptId)
+	// The current Learner's own FAQ Entries on a Concept, newest first.
+	// (GET /concepts/{conceptId}/faq)
+	ListFaqEntries(w http.ResponseWriter, r *http.Request, conceptId ConceptId)
+	// Summarize a Concept Tutor Chat into a FAQ Entry and keep it for the Learner.
+	// (POST /concepts/{conceptId}/faq)
+	AddFaqEntry(w http.ResponseWriter, r *http.Request, conceptId ConceptId)
 	// Tutor Chat on a Concept page — ask the AI tutor about the Concept and its Lesson.
 	// (POST /concepts/{conceptId}/help)
 	AskConceptHelp(w http.ResponseWriter, r *http.Request, conceptId ConceptId)
+	// Ask the AI to write more Questions on this Concept ("Generate Questions").
+	// (POST /concepts/{conceptId}/question-generations)
+	StartQuestionGeneration(w http.ResponseWriter, r *http.Request, conceptId ConceptId)
 
 	// (GET /courses)
 	ListCourses(w http.ResponseWriter, r *http.Request)
@@ -565,12 +807,24 @@ type ServerInterface interface {
 	// The current Learner's Mastery for every Concept in the Course (Mastery Map data).
 	// (GET /courses/{courseId}/mastery)
 	GetMastery(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// How many Quiz Questions the Learner has not answered yet, overall and per Topic.
+	// (GET /courses/{courseId}/practice-pool)
+	GetPracticePool(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// Ask the AI to write more Questions spread over the Course's Topics (for Mixed Quizzes).
+	// (POST /courses/{courseId}/question-generations)
+	StartCourseQuestionGeneration(w http.ResponseWriter, r *http.Request, courseId CourseId)
 	// Recommendations ordered by Priority (first is the top Recommendation).
 	// (GET /courses/{courseId}/recommendations)
 	GetRecommendations(w http.ResponseWriter, r *http.Request, courseId CourseId)
+	// Delete one of the current Learner's FAQ Entries.
+	// (DELETE /faq/{faqEntryId})
+	DeleteFaqEntry(w http.ResponseWriter, r *http.Request, faqEntryId FaqEntryId)
 
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// Progress of one of the current Learner's Question Generations.
+	// (GET /question-generations/{generationId})
+	GetQuestionGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationId)
 	// Flag a Question the Learner has answered. Pulls it for every Learner.
 	// (POST /questions/{questionId}/flags)
 	FlagQuestion(w http.ResponseWriter, r *http.Request, questionId QuestionId)
@@ -922,6 +1176,68 @@ func (siw *ServerInterfaceWrapper) GetConcept(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListFaqEntries operation middleware
+func (siw *ServerInterfaceWrapper) ListFaqEntries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "conceptId" -------------
+	var conceptId ConceptId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conceptId", r.PathValue("conceptId"), &conceptId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conceptId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFaqEntries(w, r, conceptId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddFaqEntry operation middleware
+func (siw *ServerInterfaceWrapper) AddFaqEntry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "conceptId" -------------
+	var conceptId ConceptId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conceptId", r.PathValue("conceptId"), &conceptId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conceptId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddFaqEntry(w, r, conceptId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AskConceptHelp operation middleware
 func (siw *ServerInterfaceWrapper) AskConceptHelp(w http.ResponseWriter, r *http.Request) {
 
@@ -944,6 +1260,37 @@ func (siw *ServerInterfaceWrapper) AskConceptHelp(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AskConceptHelp(w, r, conceptId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartQuestionGeneration operation middleware
+func (siw *ServerInterfaceWrapper) StartQuestionGeneration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "conceptId" -------------
+	var conceptId ConceptId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "conceptId", r.PathValue("conceptId"), &conceptId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "conceptId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartQuestionGeneration(w, r, conceptId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1190,6 +1537,68 @@ func (siw *ServerInterfaceWrapper) GetMastery(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetPracticePool operation middleware
+func (siw *ServerInterfaceWrapper) GetPracticePool(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPracticePool(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartCourseQuestionGeneration operation middleware
+func (siw *ServerInterfaceWrapper) StartCourseQuestionGeneration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "courseId" -------------
+	var courseId CourseId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "courseId", r.PathValue("courseId"), &courseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "courseId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartCourseQuestionGeneration(w, r, courseId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRecommendations operation middleware
 func (siw *ServerInterfaceWrapper) GetRecommendations(w http.ResponseWriter, r *http.Request) {
 
@@ -1221,6 +1630,37 @@ func (siw *ServerInterfaceWrapper) GetRecommendations(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteFaqEntry operation middleware
+func (siw *ServerInterfaceWrapper) DeleteFaqEntry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "faqEntryId" -------------
+	var faqEntryId FaqEntryId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "faqEntryId", r.PathValue("faqEntryId"), &faqEntryId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "faqEntryId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteFaqEntry(w, r, faqEntryId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -1232,6 +1672,37 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetQuestionGeneration operation middleware
+func (siw *ServerInterfaceWrapper) GetQuestionGeneration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "generationId" -------------
+	var generationId GenerationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generationId", r.PathValue("generationId"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generationId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetQuestionGeneration(w, r, generationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1619,7 +2090,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/auth/google/login", wrapper.GoogleLogin)
 	m.HandleFunc("POST "+options.BaseURL+"/auth/logout", wrapper.Logout)
 	m.HandleFunc("GET "+options.BaseURL+"/concepts/{conceptId}", wrapper.GetConcept)
+	m.HandleFunc("GET "+options.BaseURL+"/concepts/{conceptId}/faq", wrapper.ListFaqEntries)
+	m.HandleFunc("POST "+options.BaseURL+"/concepts/{conceptId}/faq", wrapper.AddFaqEntry)
 	m.HandleFunc("POST "+options.BaseURL+"/concepts/{conceptId}/help", wrapper.AskConceptHelp)
+	m.HandleFunc("POST "+options.BaseURL+"/concepts/{conceptId}/question-generations", wrapper.StartQuestionGeneration)
 	m.HandleFunc("GET "+options.BaseURL+"/courses", wrapper.ListCourses)
 	m.HandleFunc("GET "+options.BaseURL+"/courses/{courseId}", wrapper.GetCourse)
 	m.HandleFunc("GET "+options.BaseURL+"/courses/{courseId}/exams", wrapper.ListExams)
@@ -1628,8 +2102,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/courses/{courseId}/learning-path", wrapper.GetLearningPath)
 	m.HandleFunc("POST "+options.BaseURL+"/courses/{courseId}/learning-path", wrapper.StartLearningPath)
 	m.HandleFunc("GET "+options.BaseURL+"/courses/{courseId}/mastery", wrapper.GetMastery)
+	m.HandleFunc("GET "+options.BaseURL+"/courses/{courseId}/practice-pool", wrapper.GetPracticePool)
+	m.HandleFunc("POST "+options.BaseURL+"/courses/{courseId}/question-generations", wrapper.StartCourseQuestionGeneration)
 	m.HandleFunc("GET "+options.BaseURL+"/courses/{courseId}/recommendations", wrapper.GetRecommendations)
+	m.HandleFunc("DELETE "+options.BaseURL+"/faq/{faqEntryId}", wrapper.DeleteFaqEntry)
 	m.HandleFunc("GET "+options.BaseURL+"/me", wrapper.GetMe)
+	m.HandleFunc("GET "+options.BaseURL+"/question-generations/{generationId}", wrapper.GetQuestionGeneration)
 	m.HandleFunc("POST "+options.BaseURL+"/questions/{questionId}/flags", wrapper.FlagQuestion)
 	m.HandleFunc("POST "+options.BaseURL+"/sessions", wrapper.CreateSession)
 	m.HandleFunc("GET "+options.BaseURL+"/sessions/{sessionId}", wrapper.GetSession)
@@ -1965,6 +2443,86 @@ func (response GetConcept404JSONResponse) VisitGetConceptResponse(w http.Respons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListFaqEntriesRequestObject struct {
+	ConceptId ConceptId `json:"conceptId"`
+}
+
+type ListFaqEntriesResponseObject interface {
+	VisitListFaqEntriesResponse(w http.ResponseWriter) error
+}
+
+type ListFaqEntries200JSONResponse []FaqEntry
+
+func (response ListFaqEntries200JSONResponse) VisitListFaqEntriesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListFaqEntries404JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListFaqEntries404JSONResponse) VisitListFaqEntriesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddFaqEntryRequestObject struct {
+	ConceptId ConceptId `json:"conceptId"`
+	Body      *AddFaqEntryJSONRequestBody
+}
+
+type AddFaqEntryResponseObject interface {
+	VisitAddFaqEntryResponse(w http.ResponseWriter) error
+}
+
+type AddFaqEntry201JSONResponse FaqEntry
+
+func (response AddFaqEntry201JSONResponse) VisitAddFaqEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddFaqEntry404JSONResponse struct{ ErrorJSONResponse }
+
+func (response AddFaqEntry404JSONResponse) VisitAddFaqEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddFaqEntry422JSONResponse Error
+
+func (response AddFaqEntry422JSONResponse) VisitAddFaqEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddFaqEntry429JSONResponse Error
+
+func (response AddFaqEntry429JSONResponse) VisitAddFaqEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type AddFaqEntry503JSONResponse Error
+
+func (response AddFaqEntry503JSONResponse) VisitAddFaqEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type AskConceptHelpRequestObject struct {
 	ConceptId ConceptId `json:"conceptId"`
 	Body      *AskConceptHelpJSONRequestBody
@@ -2013,6 +2571,69 @@ func (response AskConceptHelp429JSONResponse) VisitAskConceptHelpResponse(w http
 type AskConceptHelp503JSONResponse Error
 
 func (response AskConceptHelp503JSONResponse) VisitAskConceptHelpResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartQuestionGenerationRequestObject struct {
+	ConceptId ConceptId `json:"conceptId"`
+	Body      *StartQuestionGenerationJSONRequestBody
+}
+
+type StartQuestionGenerationResponseObject interface {
+	VisitStartQuestionGenerationResponse(w http.ResponseWriter) error
+}
+
+type StartQuestionGeneration202JSONResponse QuestionGeneration
+
+func (response StartQuestionGeneration202JSONResponse) VisitStartQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartQuestionGeneration404JSONResponse struct{ ErrorJSONResponse }
+
+func (response StartQuestionGeneration404JSONResponse) VisitStartQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartQuestionGeneration409JSONResponse Error
+
+func (response StartQuestionGeneration409JSONResponse) VisitStartQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartQuestionGeneration422JSONResponse Error
+
+func (response StartQuestionGeneration422JSONResponse) VisitStartQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartQuestionGeneration429JSONResponse Error
+
+func (response StartQuestionGeneration429JSONResponse) VisitStartQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartQuestionGeneration503JSONResponse Error
+
+func (response StartQuestionGeneration503JSONResponse) VisitStartQuestionGenerationResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(503)
 
@@ -2181,6 +2802,95 @@ func (response GetMastery200JSONResponse) VisitGetMasteryResponse(w http.Respons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type GetPracticePoolRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+}
+
+type GetPracticePoolResponseObject interface {
+	VisitGetPracticePoolResponse(w http.ResponseWriter) error
+}
+
+type GetPracticePool200JSONResponse PracticePool
+
+func (response GetPracticePool200JSONResponse) VisitGetPracticePoolResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetPracticePool404JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetPracticePool404JSONResponse) VisitGetPracticePoolResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartCourseQuestionGenerationRequestObject struct {
+	CourseId CourseId `json:"courseId"`
+	Body     *StartCourseQuestionGenerationJSONRequestBody
+}
+
+type StartCourseQuestionGenerationResponseObject interface {
+	VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error
+}
+
+type StartCourseQuestionGeneration202JSONResponse QuestionGeneration
+
+func (response StartCourseQuestionGeneration202JSONResponse) VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartCourseQuestionGeneration404JSONResponse struct{ ErrorJSONResponse }
+
+func (response StartCourseQuestionGeneration404JSONResponse) VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartCourseQuestionGeneration409JSONResponse Error
+
+func (response StartCourseQuestionGeneration409JSONResponse) VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartCourseQuestionGeneration422JSONResponse Error
+
+func (response StartCourseQuestionGeneration422JSONResponse) VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartCourseQuestionGeneration429JSONResponse Error
+
+func (response StartCourseQuestionGeneration429JSONResponse) VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type StartCourseQuestionGeneration503JSONResponse Error
+
+func (response StartCourseQuestionGeneration503JSONResponse) VisitStartCourseQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type GetRecommendationsRequestObject struct {
 	CourseId CourseId `json:"courseId"`
 }
@@ -2194,6 +2904,31 @@ type GetRecommendations200JSONResponse []Recommendation
 func (response GetRecommendations200JSONResponse) VisitGetRecommendationsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteFaqEntryRequestObject struct {
+	FaqEntryId FaqEntryId `json:"faqEntryId"`
+}
+
+type DeleteFaqEntryResponseObject interface {
+	VisitDeleteFaqEntryResponse(w http.ResponseWriter) error
+}
+
+type DeleteFaqEntry204Response struct {
+}
+
+func (response DeleteFaqEntry204Response) VisitDeleteFaqEntryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteFaqEntry404JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteFaqEntry404JSONResponse) VisitDeleteFaqEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -2219,6 +2954,32 @@ type GetMe401JSONResponse struct{ ErrorJSONResponse }
 func (response GetMe401JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetQuestionGenerationRequestObject struct {
+	GenerationId GenerationId `json:"generationId"`
+}
+
+type GetQuestionGenerationResponseObject interface {
+	VisitGetQuestionGenerationResponse(w http.ResponseWriter) error
+}
+
+type GetQuestionGeneration200JSONResponse QuestionGeneration
+
+func (response GetQuestionGeneration200JSONResponse) VisitGetQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetQuestionGeneration404JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetQuestionGeneration404JSONResponse) VisitGetQuestionGenerationResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -2543,9 +3304,18 @@ type StrictServerInterface interface {
 	// Concept with its Lesson, Prerequisites, dependents and the Learner's Mastery.
 	// (GET /concepts/{conceptId})
 	GetConcept(ctx context.Context, request GetConceptRequestObject) (GetConceptResponseObject, error)
+	// The current Learner's own FAQ Entries on a Concept, newest first.
+	// (GET /concepts/{conceptId}/faq)
+	ListFaqEntries(ctx context.Context, request ListFaqEntriesRequestObject) (ListFaqEntriesResponseObject, error)
+	// Summarize a Concept Tutor Chat into a FAQ Entry and keep it for the Learner.
+	// (POST /concepts/{conceptId}/faq)
+	AddFaqEntry(ctx context.Context, request AddFaqEntryRequestObject) (AddFaqEntryResponseObject, error)
 	// Tutor Chat on a Concept page — ask the AI tutor about the Concept and its Lesson.
 	// (POST /concepts/{conceptId}/help)
 	AskConceptHelp(ctx context.Context, request AskConceptHelpRequestObject) (AskConceptHelpResponseObject, error)
+	// Ask the AI to write more Questions on this Concept ("Generate Questions").
+	// (POST /concepts/{conceptId}/question-generations)
+	StartQuestionGeneration(ctx context.Context, request StartQuestionGenerationRequestObject) (StartQuestionGenerationResponseObject, error)
 
 	// (GET /courses)
 	ListCourses(ctx context.Context, request ListCoursesRequestObject) (ListCoursesResponseObject, error)
@@ -2570,12 +3340,24 @@ type StrictServerInterface interface {
 	// The current Learner's Mastery for every Concept in the Course (Mastery Map data).
 	// (GET /courses/{courseId}/mastery)
 	GetMastery(ctx context.Context, request GetMasteryRequestObject) (GetMasteryResponseObject, error)
+	// How many Quiz Questions the Learner has not answered yet, overall and per Topic.
+	// (GET /courses/{courseId}/practice-pool)
+	GetPracticePool(ctx context.Context, request GetPracticePoolRequestObject) (GetPracticePoolResponseObject, error)
+	// Ask the AI to write more Questions spread over the Course's Topics (for Mixed Quizzes).
+	// (POST /courses/{courseId}/question-generations)
+	StartCourseQuestionGeneration(ctx context.Context, request StartCourseQuestionGenerationRequestObject) (StartCourseQuestionGenerationResponseObject, error)
 	// Recommendations ordered by Priority (first is the top Recommendation).
 	// (GET /courses/{courseId}/recommendations)
 	GetRecommendations(ctx context.Context, request GetRecommendationsRequestObject) (GetRecommendationsResponseObject, error)
+	// Delete one of the current Learner's FAQ Entries.
+	// (DELETE /faq/{faqEntryId})
+	DeleteFaqEntry(ctx context.Context, request DeleteFaqEntryRequestObject) (DeleteFaqEntryResponseObject, error)
 
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// Progress of one of the current Learner's Question Generations.
+	// (GET /question-generations/{generationId})
+	GetQuestionGeneration(ctx context.Context, request GetQuestionGenerationRequestObject) (GetQuestionGenerationResponseObject, error)
 	// Flag a Question the Learner has answered. Pulls it for every Learner.
 	// (POST /questions/{questionId}/flags)
 	FlagQuestion(ctx context.Context, request FlagQuestionRequestObject) (FlagQuestionResponseObject, error)
@@ -2955,6 +3737,65 @@ func (sh *strictHandler) GetConcept(w http.ResponseWriter, r *http.Request, conc
 	}
 }
 
+// ListFaqEntries operation middleware
+func (sh *strictHandler) ListFaqEntries(w http.ResponseWriter, r *http.Request, conceptId ConceptId) {
+	var request ListFaqEntriesRequestObject
+
+	request.ConceptId = conceptId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListFaqEntries(ctx, request.(ListFaqEntriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFaqEntries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFaqEntriesResponseObject); ok {
+		if err := validResponse.VisitListFaqEntriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddFaqEntry operation middleware
+func (sh *strictHandler) AddFaqEntry(w http.ResponseWriter, r *http.Request, conceptId ConceptId) {
+	var request AddFaqEntryRequestObject
+
+	request.ConceptId = conceptId
+
+	var body AddFaqEntryJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddFaqEntry(ctx, request.(AddFaqEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddFaqEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddFaqEntryResponseObject); ok {
+		if err := validResponse.VisitAddFaqEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // AskConceptHelp operation middleware
 func (sh *strictHandler) AskConceptHelp(w http.ResponseWriter, r *http.Request, conceptId ConceptId) {
 	var request AskConceptHelpRequestObject
@@ -2981,6 +3822,39 @@ func (sh *strictHandler) AskConceptHelp(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AskConceptHelpResponseObject); ok {
 		if err := validResponse.VisitAskConceptHelpResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartQuestionGeneration operation middleware
+func (sh *strictHandler) StartQuestionGeneration(w http.ResponseWriter, r *http.Request, conceptId ConceptId) {
+	var request StartQuestionGenerationRequestObject
+
+	request.ConceptId = conceptId
+
+	var body StartQuestionGenerationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartQuestionGeneration(ctx, request.(StartQuestionGenerationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartQuestionGeneration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartQuestionGenerationResponseObject); ok {
+		if err := validResponse.VisitStartQuestionGenerationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -3201,6 +4075,65 @@ func (sh *strictHandler) GetMastery(w http.ResponseWriter, r *http.Request, cour
 	}
 }
 
+// GetPracticePool operation middleware
+func (sh *strictHandler) GetPracticePool(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request GetPracticePoolRequestObject
+
+	request.CourseId = courseId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPracticePool(ctx, request.(GetPracticePoolRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPracticePool")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPracticePoolResponseObject); ok {
+		if err := validResponse.VisitGetPracticePoolResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartCourseQuestionGeneration operation middleware
+func (sh *strictHandler) StartCourseQuestionGeneration(w http.ResponseWriter, r *http.Request, courseId CourseId) {
+	var request StartCourseQuestionGenerationRequestObject
+
+	request.CourseId = courseId
+
+	var body StartCourseQuestionGenerationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartCourseQuestionGeneration(ctx, request.(StartCourseQuestionGenerationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartCourseQuestionGeneration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartCourseQuestionGenerationResponseObject); ok {
+		if err := validResponse.VisitStartCourseQuestionGenerationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetRecommendations operation middleware
 func (sh *strictHandler) GetRecommendations(w http.ResponseWriter, r *http.Request, courseId CourseId) {
 	var request GetRecommendationsRequestObject
@@ -3227,6 +4160,32 @@ func (sh *strictHandler) GetRecommendations(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// DeleteFaqEntry operation middleware
+func (sh *strictHandler) DeleteFaqEntry(w http.ResponseWriter, r *http.Request, faqEntryId FaqEntryId) {
+	var request DeleteFaqEntryRequestObject
+
+	request.FaqEntryId = faqEntryId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteFaqEntry(ctx, request.(DeleteFaqEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteFaqEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteFaqEntryResponseObject); ok {
+		if err := validResponse.VisitDeleteFaqEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMe operation middleware
 func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	var request GetMeRequestObject
@@ -3244,6 +4203,32 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetQuestionGeneration operation middleware
+func (sh *strictHandler) GetQuestionGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationId) {
+	var request GetQuestionGenerationRequestObject
+
+	request.GenerationId = generationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetQuestionGeneration(ctx, request.(GetQuestionGenerationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetQuestionGeneration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetQuestionGenerationResponseObject); ok {
+		if err := validResponse.VisitGetQuestionGenerationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

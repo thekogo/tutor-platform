@@ -74,13 +74,14 @@ func masteryView(id uuid.UUID, m map[domain.ConceptID]domain.Mastery) MasteryVie
 // ConceptDetail is a Concept with Lesson, neighbors, and the Learner's Mastery.
 type ConceptDetail struct {
 	ConceptView
-	CourseID            uuid.UUID
-	TopicName           string
-	LessonMd            *string
-	DependentIDs        []uuid.UUID
-	Mastery             MasteryView
-	ActiveQuestionCount int
-	HelpAvailable       bool // the Concept Tutor Chat can be opened
+	CourseID                    uuid.UUID
+	TopicName                   string
+	LessonMd                    *string
+	DependentIDs                []uuid.UUID
+	Mastery                     MasteryView
+	ActiveQuestionCount         int
+	HelpAvailable               bool // the Concept Tutor Chat can be opened
+	QuestionGenerationAvailable bool // the Learner can ask the AI for more Questions
 }
 
 // findConcept locates the Course of a Concept the Actor may study.
@@ -128,6 +129,7 @@ func (s *Service) ConceptDetail(ctx context.Context, a Actor, conceptID uuid.UUI
 	}
 	d.ActiveQuestionCount = int(n)
 	d.HelpAvailable = s.ConceptHelpAvailable()
+	d.QuestionGenerationAvailable = s.QuestionGenerationAvailable()
 	return d, nil
 }
 

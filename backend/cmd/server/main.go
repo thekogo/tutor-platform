@@ -103,6 +103,19 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}); m != nil {
 		svc.SetHelp(app.HelpConfig{Model: m, MaxPerHour: cfg.AIHelpPerHour, CallTimeout: cfg.AITimeout})
 		log.Info("Tutor Chat enabled", "ai_base_url", cfg.AIBaseURL, "ai_model", cfg.AIModel)
+		svc.SetQuestionGeneration(app.GenerateConfig{
+			Model: llm.New(llm.Config{
+				BaseURL: cfg.AIBaseURL, APIKey: cfg.AIAPIKey, Model: cfg.AIGenerateModel,
+				Timeout: cfg.AIGenerateTimeout, MaxTokens: cfg.AIGenerateMaxTokens, ExtraBody: cfg.AIGenerateExtraBody,
+			}),
+			CallTimeout: cfg.AIGenerateTimeout,
+		})
+		log.Info("Question Generation enabled", "ai_model", cfg.AIGenerateModel)
+		if n, err := svc.InterruptStaleGenerations(ctx); err != nil {
+			return err
+		} else if n > 0 {
+			log.Warn("marked Question Generations cut off by the last restart as interrupted", "count", n)
+		}
 	} else {
 		log.Warn("Tutor Chat disabled: AI_BASE_URL/AI_API_KEY/AI_MODEL not set")
 	}
@@ -187,7 +200,9 @@ func serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	log.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
-	return srv.Shutdown(sctx)
+	err = srv.Shutdown(sctx)
+	svc.StopQuestionGenerations(sctx)
+	return err
 }
 
 func runSeed(ctx context.Context, cfg Config, args []string, log *slog.Logger) error {

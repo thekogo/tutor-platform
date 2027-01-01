@@ -268,6 +268,15 @@ export function SessionRunner({ session, title }: Props) {
                 {feedback.correct ? "✓ ถูกต้อง!" : "✗ ยังไม่ถูก"}
               </p>
 
+              {feedback.primaryConcept && (
+                <p data-testid="answer-topic" className="mt-2 text-sm text-slate-700">
+                  {T.question}ข้อนี้เป็นเรื่อง: <strong>{feedback.primaryConcept.topicName}</strong>
+                  <span aria-hidden="true"> › </span>
+                  <span className="sr-only">, {T.concept} </span>
+                  {feedback.primaryConcept.conceptName}
+                </p>
+              )}
+
               {feedback.explanationMd && (
                 <section data-testid="explanation" className="mt-3">
                   <h3 className="font-semibold">{T.explanation}</h3>

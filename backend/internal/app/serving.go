@@ -92,3 +92,72 @@ func raiseExhausted(ctx context.Context, q *store.Queries, learnerID uuid.UUID, 
 	}
 	return nil
 }
+
+// mixedQuizPicks selects up to n Questions for a Mixed Quiz from across the
+// Course: unanswered Questions first, spread over as many Topics as possible
+// (one from each Topic in turn, Topics in random order), then repeats the same
+// way; the final order is shuffled so the Topic sequence carries no pattern.
+func mixedQuizPicks(ctx context.Context, q *store.Queries, learnerID uuid.UUID, g *CourseGraph, n int) ([]pickedQuestion, error) {
+	var concepts []uuid.UUID
+	for _, c := range g.LiveConcepts() {
+		concepts = append(concepts, c.ID)
+	}
+	if len(concepts) == 0 {
+		return nil, nil
+	}
+	cands, err := q.MixedQuizCandidates(ctx, store.MixedQuizCandidatesParams{ConceptIds: concepts, LearnerID: learnerID})
+	if err != nil {
+		return nil, err
+	}
+	fresh, seen := map[uuid.UUID][]store.MixedQuizCandidatesRow{}, map[uuid.UUID][]store.MixedQuizCandidatesRow{}
+	var topics []uuid.UUID
+	known := map[uuid.UUID]bool{}
+	for _, c := range cands {
+		t := g.ConceptByID[c.PrimaryConceptID].TopicID
+		if !known[t] {
+			known[t] = true
+			topics = append(topics, t)
+		}
+		if c.TimesAnswered == 0 {
+			fresh[t] = append(fresh[t], c)
+		} else {
+			seen[t] = append(seen[t], c)
+		}
+	}
+	//nolint:gosec // non-security shuffles of serving order
+	rand.Shuffle(len(topics), func(i, j int) { topics[i], topics[j] = topics[j], topics[i] })
+	for _, t := range topics {
+		f := fresh[t]
+		rand.Shuffle(len(f), func(i, j int) { f[i], f[j] = f[j], f[i] }) //nolint:gosec // serving order
+		sr := seen[t]
+		sort.SliceStable(sr, func(i, j int) bool {
+			if !sr[i].LastAnsweredAt.Equal(sr[j].LastAnsweredAt) {
+				return sr[i].LastAnsweredAt.Before(sr[j].LastAnsweredAt)
+			}
+			return sr[i].TimesAnswered < sr[j].TimesAnswered
+		})
+	}
+	var out []pickedQuestion
+	roundRobin := func(pool map[uuid.UUID][]store.MixedQuizCandidatesRow, repeat bool) {
+		for len(out) < n {
+			took := false
+			for _, t := range topics {
+				if len(out) == n {
+					return
+				}
+				if len(pool[t]) > 0 {
+					out = append(out, pickedQuestion{ID: pool[t][0].ID, IsRepeat: repeat})
+					pool[t] = pool[t][1:]
+					took = true
+				}
+			}
+			if !took {
+				return
+			}
+		}
+	}
+	roundRobin(fresh, false)
+	roundRobin(seen, true)
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] }) //nolint:gosec // serving order
+	return out, nil
+}

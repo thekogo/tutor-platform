@@ -28,7 +28,7 @@ A single gradable item, tagged with one or more Concepts it tests.
 The one Concept among a Question's tags that the Question is mainly testing.
 
 **Difficulty**:
-A Content Admin's rating of how hard a Question is, on a 1–3 scale.
+A Content Admin's rating of how hard a Question is, on a 1–3 scale; a Learner may also choose one for a Question Generation (or *mixed*).
 
 **Question Status**:
 Where a Question is in its lifecycle: **Draft** (written, not yet verified), **Active** (verified and served), **Flagged** (a Learner reported a problem), or **Retired**. Only Active Questions are served and count toward Mastery.
@@ -49,6 +49,14 @@ _Avoid_: Solution, answer key
 An AI conversation a Learner can open to get help. On a Question in a Quiz it gives hints: the AI sees the answer key and Explanation as private context but is instructed to guide, never to reveal them; not offered in Exams, Diagnostic Quizzes or Placement Tests, which measure Mastery. On a Concept page it explains the Concept: the AI gets the Lesson, Prerequisites and the Learner's Mastery as context and answers follow-up questions about them.
 _Avoid_: Chatbot, AI help, hint bot
 
+**FAQ Entry**:
+One question and its answer on a Concept, condensed by the AI from a Concept-page Tutor Chat when the Learner chooses to keep it, and shown under that Concept's Lesson. Private to the Learner who saved it; the Learner can delete it. Not a Lesson and never reviewed by the Content Admin.
+_Avoid_: Note, bookmark, saved chat
+
+**Question Generation**:
+A Learner's request for the platform's AI to write N (1–10) more Questions, either on one Concept (from its Concept page) or spread over a Course's Topics (from the Course page, for Mixed Quizzes). A Course-wide request starts with the Topics, and then the Concepts, where the Learner has the fewest unanswered Questions left. For each Question a writer AI drafts the stem, choices, answer key and Explanation, in the language the Learner chose (English or Thai), from the Lesson and a few existing Questions given as examples; a verifier AI then answers it in a fresh conversation, seeing only the stem and choices. Only Questions where the two agree are kept, going straight to Active in the shared pool. Questions that fail are discarded and rewritten, with at most two written per requested Question. The Learner can then take a Quiz made of exactly the new Questions; for a Course-wide request, that Quiz is a Mixed Quiz.
+_Avoid_: Create more exam, generate exam, AI quiz
+
 **Question Format**:
 The presentation style of a Question (e.g. standard, data sufficiency, out-of-the-box), independent of the Concepts it tests.
 _Avoid_: Question type
@@ -56,6 +64,10 @@ _Avoid_: Question type
 **Quiz**:
 A short, untimed, repeatable practice set focused on one Concept or Topic, with immediate feedback.
 _Avoid_: Exercise, test
+
+**Mixed Quiz**:
+A Quiz drawn at random from Questions across a Course's Topics (10, 20 or 30 of them). Unanswered Questions come first, spread over as many Topics as possible. The Topic and Concept of each Question stay hidden until the Learner answers it, so the Learner practises recognising what a Question is about, as in the real exam. Immediate feedback, Tutor Chat allowed and counts toward Mastery, like any Quiz.
+_Avoid_: Random exam, mixed exam, mock
 
 **Exam**:
 A fixed, Content-Admin-authored timed paper spanning the whole Course or a large part of it, modelled on the real target exam. Its Questions are kept out of Quizzes.
@@ -124,7 +136,7 @@ The Owner's grant letting a Learner study one Course. A Learner sees only the Co
 _Avoid_: Enrollment, permission, subscription
 
 **Content Admin**:
-The role that authors Courses, Concepts, Prerequisites, Lessons and Questions. Held by an AI agent, which generates content or imports it from outside sources — never by the Learner, so the Learner never sees Questions before answering them.
+The role that authors Courses, Concepts, Prerequisites, Lessons and Questions. Held by an AI agent, which generates content or imports it from outside sources — never by the Learner, so the Learner never sees Questions before answering them. A Learner can ask for more Questions through a Question Generation, but the AI writes them and the Learner sees each one only when it is served.
 _Avoid_: Author, teacher, tutor
 
 **Owner**:
