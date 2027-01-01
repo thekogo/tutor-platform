@@ -1,0 +1,81 @@
+type: flow-simulator
+title: 'ลองถาม: คำถามนี้ต้องไปหาที่ไหน'
+description: การเลือกแหล่งหลักฐานเครือข่ายเรื่อง files.example.net เลือกคำถาม จำนวนวันที่ย้อนหลัง และ traffic เข้ารหัสด้วย HTTPS หรือไม่ ผลบอกว่าแหล่งใดตอบได้และเพราะอะไร
+  โดย PCAP เก็บ 3 วันและ NetFlow เก็บ 90 วัน
+config:
+  inputs:
+  - {id: ask, kind: select, label: คำถาม, options: [เครื่องไหน query โดเมนนี้, ส่งออกไปกี่ byte, URL และ User-Agent, เนื้อหาที่ส่ง]}
+  - {id: days, kind: range, label: เหตุเกิดเมื่อ, min: 0, max: 120, step: 10, default: 30, unit: ' วันก่อน'}
+  - {id: tls, kind: toggle, label: traffic เป็น HTTPS, default: true}
+  rows:
+  - - {id: q, label: คำถาม}
+  - - {id: dns, label: DNS log, note: resolver ภายใน}
+    - {id: flow, label: NetFlow, note: 90 วัน ไม่มี payload}
+    - {id: l7, label: Proxy / Zeek http.log, note: URL}
+    - {id: pcap, label: PCAP, note: 3 วัน ทุก byte}
+  - - {id: a, label: คำตอบ}
+  edges: [[q, dns], [q, flow], [q, l7], [q, pcap], [dns, a], [flow, a], [l7, a], [pcap, a]]
+  rules:
+  - when: {ask: เครื่องไหน query โดเมนนี้}
+    go: [dns, a]
+    steps: [firewall ที่ขอบเครือข่ายเห็นแค่ resolver `10.10.0.53` เป็นผู้ถาม จึงต้องใช้ log ของ resolver]
+    result: {status: DNS log, tone: ok, summary: ตอบได้ถ้ายังอยู่ใน retention แต่จะไม่เห็นเครื่องที่ใช้ DNS ภายนอกหรือ DNS over HTTPS}
+  - when:
+      ask: ส่งออกไปกี่ byte
+      days: {max: 90}
+    go: [flow, a]
+    steps: [NetFlow มีจำนวน byte ต่อ flow และไม่สนว่าเข้ารหัสหรือไม่]
+    result: {status: NetFlow, tone: ok, summary: ได้ปริมาณและเวลา แต่ไม่รู้ชื่อโดเมน ถ้าเปิด sampling ค่าที่ได้เป็นการประมาณ}
+  - when: {ask: ส่งออกไปกี่ byte}
+    go: [flow]
+    steps:
+    - {problem: true, text: เกิน 90 วัน record หมดอายุแล้ว}
+    result: {status: ตอบไม่ได้แล้ว, tone: error, at: flow, summary: ลองหา Zeek conn.log หรือ firewall log ที่อาจเก็บนานกว่า และบันทึกเป็นช่องว่างของหลักฐาน}
+  - when: {ask: URL และ User-Agent, tls: true}
+    go: [l7]
+    steps:
+    - {problem: true, text: เป็น HTTPS Zeek จึงเห็นแค่ SNI ไม่เห็น URL}
+    result: {status: ต้องเป็น proxy ที่ถอด TLS, tone: info, at: l7, summary: ถ้า proxy ไม่ได้ทำ TLS inspection จะเห็นแค่ชื่อโฮสต์ และไม่เห็นเลยถ้าโปรแกรมต่อออกตรง}
+  - when: {ask: URL และ User-Agent}
+    go: [l7, a]
+    steps: ['HTTP ไม่เข้ารหัส Zeek เห็น method, URI และ User-Agent']
+    result: {status: Proxy หรือ Zeek http.log, tone: ok, summary: ตอบได้ถ้ายังอยู่ใน retention ส่วน NetFlow ตอบไม่ได้เพราะไม่มีข้อมูล layer 7}
+  - when:
+      ask: เนื้อหาที่ส่ง
+      days: {min: 10}
+    go: [pcap]
+    steps:
+    - {problem: true, text: buffer ของ PCAP ถูกเขียนทับไปแล้วหลัง 3 วัน}
+    result: {status: ตอบไม่ได้แล้ว, tone: error, at: pcap, summary: ไม่มีแหล่งเครือข่ายอื่นที่มีเนื้อหา ต้องหาจาก endpoint ครั้งหน้าให้ export PCAP ก่อน}
+  - when: {ask: เนื้อหาที่ส่ง, tls: true}
+    go: [pcap]
+    steps:
+    - {problem: true, text: มีทุก byte แต่เข้ารหัส และ private key ของ server ไม่ช่วยถ้าใช้ ECDHE}
+    result: {status: มีข้อมูล แต่อ่านไม่ออก, tone: error, at: pcap, summary: ต้องมี session key ณ เวลานั้น หรือใช้หลักฐานจาก endpoint}
+  - when: {ask: เนื้อหาที่ส่ง}
+    go: [pcap, a]
+    steps: [อยู่ในช่วง 3 วันและไม่เข้ารหัส]
+    result: {status: PCAP, tone: ok, summary: สร้าง session ใหม่และดึงไฟล์ออกมาได้ รีบ export ก่อนถูกเขียนทับ}
+cases:
+- {status: DNS log, reaches: a}
+- with: {ask: ส่งออกไปกี่ byte}
+  status: NetFlow
+  reaches: a
+- with: {ask: ส่งออกไปกี่ byte, days: 120}
+  status: ตอบไม่ได้แล้ว
+  at: flow
+- with: {ask: เนื้อหาที่ส่ง}
+  status: ตอบไม่ได้แล้ว
+  at: pcap
+- with: {ask: เนื้อหาที่ส่ง, days: 0}
+  status: มีข้อมูล แต่อ่านไม่ออก
+  at: pcap
+- with: {ask: เนื้อหาที่ส่ง, days: 0, tls: false}
+  status: PCAP
+  reaches: a
+- with: {ask: URL และ User-Agent, tls: false}
+  status: Proxy หรือ Zeek http.log
+  reaches: a
+- with: {ask: URL และ User-Agent}
+  status: ต้องเป็น proxy ที่ถอด TLS
+  at: l7

@@ -1,0 +1,70 @@
+type: flow-simulator
+title: 'ลองซ่อนโค้ด: plugin ไหนยังเห็น'
+description: เทคนิคซ่อนโค้ดในหน่วยความจำสี่แบบกับ browser ปกติหนึ่งแบบ ไล่ตรวจด้วย pslist, dlllist, malfind, hollowprocesses และ psscan ของ Volatility 3
+  ผลบอกว่า plugin ใดพบและหลักฐานใดใช้แยกได้
+config:
+  inputs:
+  - id: tech
+    kind: select
+    label: สิ่งที่เกิดขึ้นจริง
+    options: [Reflective DLL / shellcode, Classic DLL injection, Process hollowing, 'DKOM: unlink process', 'ไม่มีการ inject: browser ที่ใช้ JIT']
+  rows:
+  - - {id: pl, label: 'pslist, pstree', note: ชื่อ parent path}
+  - - {id: dl, label: dlllist, note: loader list ใน PEB}
+  - - {id: mf, label: malfind, note: private + RWX}
+  - - {id: hp, label: hollowprocesses, note: image base ใน VAD}
+  - - {id: ss, label: psscan, note: สแกนหา _EPROCESS}
+  edges: [[pl, dl], [dl, mf], [mf, hp], [hp, ss]]
+  rules:
+  - when: {tech: 'DKOM: unlink process'}
+    steps:
+    - {problem: true, text: process ไม่อยู่ใน pslist เลย เพราะถูกถอดออกจาก `ActiveProcessLinks`}
+  - when:
+      tech: {not: 'DKOM: unlink process'}
+    steps: [ชื่อ parent และ path ดูปกติ]
+  - when: {tech: Classic DLL injection}
+    go: [dl]
+    steps: [มี DLL จาก path แปลกอยู่ใน loader list]
+    result: {status: พบที่ dlllist, tone: error, at: dl, summary: โหลดผ่าน `LoadLibrary` จึงมีไฟล์บนดิสก์ให้ hash และค้นเครื่องอื่นได้}
+  - when:
+      tech: {not: 'DKOM: unlink process'}
+    go: [dl]
+    steps: [loader list ไม่มีอะไรผิดปกติ]
+  - when: {tech: 'DKOM: unlink process'}
+    go: [dl]
+    steps: [ไม่มี process ให้ดู]
+  - when: {tech: Reflective DLL / shellcode}
+    go: [mf]
+    steps: [หน่วยความจำ private ที่เขียนและรันได้ ไม่มีไฟล์รองรับ และขึ้นต้นด้วย `MZ`]
+    result: {status: พบที่ malfind, tone: error, at: mf, summary: dump ช่วงนี้ด้วย `--dump` แล้วสแกน YARA และดู connection ของ PID เดียวกัน}
+  - when: {tech: 'ไม่มีการ inject: browser ที่ใช้ JIT'}
+    go: [mf]
+    steps: [พบหน่วยความจำที่เขียนและรันได้เหมือนกัน แต่เนื้อหาไม่ใช่ PE หรือ shellcode ที่รู้จัก]
+    result: {status: malfind เตือนผิด, tone: info, at: mf, summary: 'JIT สร้างหน่วยความจำแบบนี้เป็นปกติ ต้องเทียบเนื้อหา YARA, network และเครื่อง baseline
+        ก่อนตัดสิน'}
+  - when: {tech: Process hollowing}
+    go: [mf, hp]
+    steps: [image เดิมถูก unmap แล้วแทนด้วยของ malware, VAD ที่ image base ไม่ได้ map จากไฟล์ที่ควรเป็น หรือ protection ผิดจาก `PAGE_EXECUTE_WRITECOPY`]
+    result: {status: พบที่ hollowprocesses, tone: error, at: hp, summary: parent และ path ที่ถูกต้องเข้ากับทั้งสองสมมติฐาน จึงใช้ตัดสินไม่ได้ ต้องดู VAD}
+  - when: {tech: 'DKOM: unlink process'}
+    go: [mf, hp, ss]
+    steps: [สแกนหา `_EPROCESS` โดยตรง จึงเจอ process ที่ไม่มีใน pslist]
+    result:
+      status: พบที่ psscan
+      tone: error
+      at: ss
+      summary: ไม่มี ExitTime และยังมี thread แปลว่ายังรันอยู่ ถ้ามี ExitTime คือจบไปแล้วตามปกติ เครื่องนี้ต้อง rebuild
+cases:
+- {status: พบที่ malfind, at: mf}
+- with: {tech: Classic DLL injection}
+  status: พบที่ dlllist
+  at: dl
+- with: {tech: Process hollowing}
+  status: พบที่ hollowprocesses
+  at: hp
+- with: {tech: 'DKOM: unlink process'}
+  status: พบที่ psscan
+  at: ss
+- with: {tech: 'ไม่มีการ inject: browser ที่ใช้ JIT'}
+  status: malfind เตือนผิด
+  at: mf

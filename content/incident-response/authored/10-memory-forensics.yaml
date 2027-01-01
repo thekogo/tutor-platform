@@ -39,6 +39,10 @@ lessons:
 
       เหตุผลคือ ถ้ารีบูตก่อน หลักฐานว่า PowerShell รันอะไร ดึงสคริปต์อะไร และคุยกับใครจะหายไป และการ containment ทางเครือข่ายช่วยหยุดความเสียหายโดยไม่ทำลาย RAM
 
+      ลองเปลี่ยนสภาพของเครื่อง แล้วดูว่ายังเหลือแหล่ง memory ไหนให้ใช้
+
+      {{visualization: memory-sources}}
+
       ## สมมติฐานและการตรวจสอบ
 
       Memory dump ช่วยทดสอบสมมติฐานที่ดิสก์ตอบไม่ได้ เช่น "payload เป็น fileless และรันอยู่ใน process ของ PowerShell" หรือ "มี C2 session เปิดอยู่ ณ เวลาที่เก็บ" หลักฐานที่ยืนยันได้คือ process, command line และ connection ใน dump ส่วนหลักฐานที่หักล้างได้ต้องมาจาก dump ที่เก็บ **ขณะที่พฤติกรรมยังเกิดอยู่**
@@ -115,6 +119,10 @@ lessons:
 
       แล้วจึงดู `windows.netscan` ว่า PID 7344 มี connection หรือไม่ และ `windows.getsids` ว่ารันด้วยบัญชีใด
 
+      ลองดูรายการ process จาก `WS-ACC-07` แล้วตัดสินก่อนว่าตัวไหนผิดปกติ จากนั้นแตะดูเหตุผล
+
+      {{visualization: spot-odd-process}}
+
       ## สมมติฐานและการตรวจสอบ
 
       Process analysis ใช้ทดสอบสมมติฐานแบบ "ถ้า X จริง memory จะต้องแสดง Y" เช่น
@@ -170,6 +178,10 @@ lessons:
       ```
 
       การตีความ: `explorer.exe` มีช่วงหน่วยความจำ private (VadS, PrivateMemory 1) ที่เขียนและรันได้ และเริ่มต้นด้วย `MZ` ซึ่งเป็น header ของไฟล์ PE นี่คือรูปแบบของ PE ที่ถูกโหลดแบบ reflective ขั้นต่อไปคือ dump ช่วงนี้ด้วย `--dump` คำนวณ hash, สแกนด้วย YARA, ดู `windows.netscan` ของ PID 3120 และนำ indicator ไป sweep เครื่องอื่น
+
+      ลองเปลี่ยนเทคนิคที่ผู้โจมตีใช้ แล้วดูว่า plugin ตัวไหนมองเห็นและตัวไหนถูกหลอก
+
+      {{visualization: which-plugin-sees-it}}
 
       ## สมมติฐานและการตรวจสอบ
 

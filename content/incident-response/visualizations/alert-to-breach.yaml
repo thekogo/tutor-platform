@@ -1,0 +1,65 @@
+type: flow-simulator
+title: 'ลองติดป้าย: จาก event ไปถึง breach'
+description: เหตุการณ์ credential dumping บน FS01 เลือกได้ว่า rule ทำงานหรือไม่ พฤติกรรมเกิดจริงหรือไม่ การอนุญาตตรงหรือไม่ และรู้อะไรเรื่องข้อมูลรั่ว ผลคือป้ายที่ถูกต้อง
+  เช่น false positive, benign true positive, false negative, incident หรือ breach
+config:
+  inputs:
+  - {id: fired, kind: toggle, label: มี alert ดัง, default: true}
+  - {id: real, kind: select, label: มีการอ่านหน่วยความจำของ lsass.exe จริงไหม, options: [จริง, ไม่จริง]}
+  - {id: auth, kind: select, label: การอนุญาต, options: [มี ticket แต่ path และ session ไม่ตรง, 'ticket, บัญชี, เวลา และ host ตรงทุกข้อ']}
+  - {id: data, kind: select, label: ข้อมูลบน FS01, options: [ยังไม่ได้ตรวจ, ไม่มี log ของ egress, ยืนยันว่าถูกนำออก]}
+  rows:
+  - - {id: event, label: Event, note: สิ่งที่สังเกตได้}
+  - - {id: alert, label: Alert, note: คำกล่าวอ้างของเครื่องมือ}
+  - - {id: triage, label: Triage, note: ทดสอบคำกล่าวอ้าง}
+  - - {id: incident, label: Incident, note: ประกาศตามเกณฑ์}
+  - - {id: breach, label: Breach, note: ยืนยันว่าข้อมูลรั่ว}
+  edges: [[event, alert], [alert, triage], [triage, incident], [incident, breach]]
+  rules:
+  - when: {fired: false, real: ไม่จริง}
+    result: {status: ไม่มีอะไรต้องติดป้าย, tone: info, summary: ไม่มีพฤติกรรมอันตรายและไม่มี alert เป็น event ปกติ}
+  - when: {fired: false, auth: 'ticket, บัญชี, เวลา และ host ตรงทุกข้อ'}
+    result:
+      status: ไม่มี alert และไม่มีเหตุ
+      tone: info
+      summary: rule เงียบถูกต้องแล้ว เพราะกิจกรรมนี้ได้รับอนุญาต แต่ rule ก็พลาดพฤติกรรมที่ควรจับด้วย จึงควรทดสอบ rule
+  - when: {fired: false}
+    steps:
+    - {problem: true, text: พฤติกรรมอันตรายเกิดจริง แต่ไม่มีอะไรเข้าคิวของ SOC}
+    result: {status: False negative, tone: error, at: event, summary: มองไม่เห็นจากคิว alert จะพบได้จากการ hunt หรือการสืบย้อนหลังเท่านั้น}
+  - {go: [alert, triage], steps: [EDR อ้างว่ามีการอ่าน `lsass.exe` งานของ analyst คือทดสอบคำอ้างนี้]}
+  - when: {real: ไม่จริง}
+    steps: [พฤติกรรมที่ rule ตั้งใจจับไม่ได้เกิดขึ้น]
+    result: {status: False positive, tone: info, summary: ปิดพร้อมเหตุผล แล้วส่งให้ทีม detection ปรับ rule}
+  - when: {auth: 'ticket, บัญชี, เวลา และ host ตรงทุกข้อ'}
+    steps: [พฤติกรรมเกิดจริง และหลักฐานการอนุญาตตรงกับสิ่งที่เห็นทุกข้อ]
+    result: {status: Benign true positive, tone: ok, summary: rule ทำงานถูกแล้ว อย่าปิดเป็น FP เพราะทีม detection จะไปแก้ rule ที่ไม่ได้ผิด}
+  - go: [incident]
+    steps:
+    - มี ticket แต่ binary อยู่ผิด path และ session มาจาก IP ภายนอก จึงเป็น true positive
+    - ตรงเกณฑ์ "การใช้บัญชีโดยไม่ได้รับอนุญาต" จึงประกาศ incident และเรียก incident commander
+  - when: {data: ยืนยันว่าถูกนำออก}
+    go: [breach]
+    steps: [พบหลักฐานว่าข้อมูลถูกนำออกจริง]
+    result: {status: Breach, tone: error, summary: ยืนยันแล้วว่าข้อมูลถูกเปิดเผย ถ้าเป็นข้อมูลส่วนบุคคล ให้ประเมินหน้าที่แจ้ง สคส. ภายใน 72 ชั่วโมงนับแต่ทราบเหตุ}
+  - when: {data: ไม่มี log ของ egress}
+    steps: [ไม่มี log ให้ค้น จึงไม่พบอะไร]
+    result: {status: 'Incident, ยังตัดสิน breach ไม่ได้', tone: info, summary: ความไม่มีหลักฐานไม่ได้พิสูจน์ว่าไม่รั่ว ให้รายงานว่ายังตัดสินไม่ได้}
+  - result: {status: Incident, tone: error, summary: breach ยังเป็นสมมติฐานที่เปิดอยู่ ขั้นต่อไปคือหาหลักฐาน staging และ egress}
+cases:
+- {status: Incident, reaches: incident}
+- with: {fired: false}
+  status: False negative
+  at: event
+- with: {real: ไม่จริง}
+  status: False positive
+  reaches: triage
+- with: {auth: 'ticket, บัญชี, เวลา และ host ตรงทุกข้อ'}
+  status: Benign true positive
+  reaches: triage
+- with: {data: ยืนยันว่าถูกนำออก}
+  status: Breach
+  reaches: breach
+- with: {data: ไม่มี log ของ egress}
+  status: Incident, ยังตัดสิน breach ไม่ได้
+  reaches: incident

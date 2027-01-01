@@ -1,0 +1,60 @@
+type: flow-simulator
+title: 'ลองกำจัด: ผู้โจมตีกลับมาทางไหน'
+description: แผนกำจัดผู้โจมตีจาก WEB01 และ APP02 เลือกการปิดช่องโหว่ การ rebuild หรือลบเฉพาะที่พบ ขอบเขตการ reset credential และหลักฐาน DCSync ผลบอกช่องทางที่ผู้โจมตียังใช้กลับมาได้
+config:
+  inputs:
+  - {id: patch, kind: toggle, label: patch ช่องโหว่ upload บน WEB01, default: true}
+  - {id: host, kind: select, label: เครื่องที่ถูกยึดสิทธิ์, options: [Rebuild จาก image ที่สะอาด, ลบเฉพาะที่พบ]}
+  - {id: cred, kind: select, label: Reset credential, options: [svc_iis และ adm_it, ทุกบัญชี รวม krbtgt สองครั้ง, ไม่ reset]}
+  - {id: dc, kind: toggle, label: พบสัญญาณ DCSync บน DC}
+  rows:
+  - - {id: att, label: ผู้โจมตี}
+  - - {id: web, label: ช่องโหว่ upload, note: WEB01}
+    - {id: left, label: Persistence ที่เหลือ, note: APP02}
+    - {id: cred, label: Credential ที่ขโมย, note: 'adm_it, svc_iis'}
+    - {id: gold, label: Golden ticket, note: krbtgt}
+  - - {id: net, label: เครือข่ายขององค์กร}
+  edges: [[att, web], [att, left], [att, cred], [att, gold], [web, net], [left, net], [cred, net], [gold, net]]
+  rules:
+  - when: {patch: false}
+    go: [web, net]
+    steps:
+    - {problem: true, text: วาง web shell ตัวใหม่ผ่านช่องโหว่เดิม}
+    result: {status: กลับมาทางเดิม, tone: error, at: web, summary: ต้องปิด root cause ก่อน ไม่อย่างนั้นการล้างเครื่องเสียเปล่า}
+  - when: {host: ลบเฉพาะที่พบ}
+    go: [left, net]
+    steps:
+    - {problem: true, text: ผู้โจมตีเคยมีสิทธิ์ admin จึงพิสูจน์ไม่ได้ว่าพบ persistence ครบทุกจุด}
+    result: {status: อาจกลับมาทาง persistence, tone: error, at: left, summary: ค่าเริ่มต้นที่ปลอดภัยคือ rebuild ถ้าทำทันทีไม่ได้ ต้องเฝ้าดูเพิ่ม}
+  - when: {cred: ไม่ reset}
+    go: [cred, net]
+    steps:
+    - {problem: true, text: hash ที่ dump จาก LSASS ยังใช้ login ได้}
+    result: {status: กลับมาด้วยบัญชีจริง, tone: error, at: cred, summary: reset ทุกบัญชีที่เคยใช้บนเครื่องนั้น รวม service account และ secret ในแอป}
+  - when: {dc: true, cred: svc_iis และ adm_it}
+    go: [gold, net]
+    steps:
+    - {problem: true, text: เมื่อ hash ของ krbtgt รั่ว ผู้โจมตีปลอม TGT ได้เอง}
+    result: {status: โดเมนยังไม่ปลอดภัย, tone: error, at: gold, summary: ต้องถือว่าทุก credential ในโดเมนรั่ว และ reset krbtgt สองครั้ง}
+  - {steps: [ปิดช่องโหว่ rebuild เครื่อง และ reset credential แล้ว]}
+  - when: {dc: true}
+    result: {status: ขอบเขตตรงกับที่รั่ว, tone: ok, summary: กรณีนี้ reset ทั้งโดเมนสมเหตุสมผล เว้นช่วงสองครั้งให้ replicate ครบและ ticket เดิมหมดอายุ}
+  - when: {cred: ทุกบัญชี รวม krbtgt สองครั้ง}
+    result: {status: กว้างกว่าหลักฐาน, tone: info, summary: เหมาะเมื่อ DC ไม่ได้เปิด audit จนตัด DCSync ออกไม่ได้ แต่กระทบผู้ใช้ทั้งองค์กร}
+  - result: {status: ขอบเขตตรงกับที่รั่ว, tone: ok, summary: ลบบัญชี support01 ด้วย และยืนยันว่า DC เปิด audit อยู่จริงก่อนสรุปว่าไม่มี DCSync}
+cases:
+- {status: ขอบเขตตรงกับที่รั่ว}
+- with: {patch: false}
+  status: กลับมาทางเดิม
+  at: web
+- with: {host: ลบเฉพาะที่พบ}
+  status: อาจกลับมาทาง persistence
+  at: left
+- with: {cred: ไม่ reset}
+  status: กลับมาด้วยบัญชีจริง
+  at: cred
+- with: {dc: true}
+  status: โดเมนยังไม่ปลอดภัย
+  at: gold
+- with: {cred: ทุกบัญชี รวม krbtgt สองครั้ง}
+  status: กว้างกว่าหลักฐาน

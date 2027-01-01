@@ -1,0 +1,48 @@
+type: flow-simulator
+title: 'ลองตามรอย: service แปลกบน FS01'
+description: ร่องรอยการรันคำสั่งระยะไกลบน FS01 ตั้งแต่ logon จนถึงการสร้าง process เลือกได้ว่าเปิด Audit Process Creation และนโยบาย command line หรือไม่
+  และผู้โจมตีล้าง Security log หรือไม่ ผลบอกว่ายังพิสูจน์อะไรได้
+config:
+  inputs:
+  - {id: proc, kind: toggle, label: เปิด Audit Process Creation, default: true}
+  - {id: cmd, kind: toggle, label: เปิดนโยบาย include command line}
+  - {id: clear, kind: toggle, label: ผู้โจมตีล้าง Security log}
+  rows:
+  - - {id: logon, label: 4624 type 3, note: svc_backup จาก 10.20.5.37}
+  - - {id: priv, label: '4672', note: Logon ID เดียวกัน}
+  - - {id: svc, label: 7045 (System log), note: WinSvcUpd}
+  - - {id: child, label: '4688', note: services.exe เปิด wsu.exe}
+  edges: [[logon, priv], [priv, svc], [svc, child], [logon, svc]]
+  rules:
+  - when: {clear: true}
+    go: [svc]
+    steps:
+    - {problem: true, text: '4624, 4672 และ 4688 ใน Security log ถูกล้าง เหลือ 1102 ที่บอกว่าใครล้าง'}
+    - 7045 อยู่ใน System log จึงยังอยู่
+    result:
+      status: เหลือ 7045 กับ 1102
+      tone: error
+      at: logon
+      summary: ยังเห็นชื่อ service และ path ของ binary แต่ต้องหาที่มาของ logon จาก SIEM หรือจาก 4648 บนเครื่องต้นทาง
+  - {go: [priv], steps: [network logon ไม่ใช่ RDP ส่วน 4672 บอกว่าบัญชีมีสิทธิ์สูง และ `0x5A3F21` ผูกสอง event นี้ไว้ด้วยกัน]}
+  - {go: [svc], steps: [7045 เปิดเป็นค่าเริ่มต้น ต่างจาก 4697 ที่ต้องเปิด audit เอง]}
+  - when: {proc: false}
+    steps:
+    - {problem: true, text: ไม่มี 4688 ให้ดู}
+    result: {status: เห็นการติดตั้ง แต่ไม่เห็นการรัน, tone: info, at: child, summary: 'ไม่มี 4688 ไม่ได้แปลว่าไม่ได้รัน ให้ดู Sysmon 1, EDR หรือ Amcache
+        แทน'}
+  - {go: [child], steps: ['`services.exe` เป็น parent ตรงกับการรันผ่าน service']}
+  - when: {cmd: true}
+    result: {status: เห็นครบทั้งสาย, tone: ok, summary: รวมถึง argument ของ process ขั้นต่อไปคือดู 4648 และ Sysmon 3 บน `10.20.5.37`}
+  - result: {status: เห็นครบ แต่ไม่มี argument, tone: ok, summary: รู้ว่า `wsu.exe` ถูกรัน แต่ command line ว่าง เพราะเป็นนโยบายที่ต้องเปิดแยก}
+cases:
+- {status: เห็นครบ แต่ไม่มี argument, reaches: child}
+- with: {cmd: true}
+  status: เห็นครบทั้งสาย
+  reaches: child
+- with: {proc: false}
+  status: เห็นการติดตั้ง แต่ไม่เห็นการรัน
+  at: child
+- with: {clear: true}
+  status: เหลือ 7045 กับ 1102
+  at: logon

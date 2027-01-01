@@ -1,0 +1,79 @@
+type: option-switcher
+title: 'ลองเทียบ: ร่องรอยต้นทางและปลายทาง'
+description: การเคลื่อนที่จาก 10.20.5.31 ไป FS01 ห้าวิธี คือ PsExec, WMI, WinRM, RDP และ scheduled task แต่ละวิธีแสดงลำดับ event ที่ปลายทาง ร่องรอยที่ต้นทาง
+  และจุดที่มักพลาด
+config:
+  options:
+  - id: psexec
+    label: PsExec
+    diagram:
+    - {label: 10.20.5.31, note: source}
+    - {label: SMB, note: ADMIN$, highlight: true}
+    - {label: FS01, note: destination}
+    code: 'Security 4624  Logon Type=3
+
+      Security 5140  Share Name=\\*\ADMIN$
+
+      System   7045  Service Name=PSEXESVC'
+    points:
+    - {label: ที่ source, text: 'Prefetch ของ PSEXEC.EXE, registry EulaAccepted และ 4648 ถ้าระบุ credential'}
+    - {label: ที่ destination, text: service ใหม่และไฟล์ PSEXESVC.exe}
+    - {label: ระวัง, text: เปลี่ยนชื่อ service ได้ จึงควรดู ImagePath ด้วย}
+  - id: wmi
+    label: WMI
+    diagram:
+    - {label: 10.20.5.31, note: source}
+    - {label: RPC / DCOM, note: Win32_Process, highlight: true}
+    - {label: FS01, note: destination}
+    code: 'Security 4624  Logon Type=3
+
+      Sysmon   1     ParentImage=...\wbem\WmiPrvSE.exe'
+    points:
+    - {label: ที่ source, text: Prefetch ของ WMIC.EXE และ 4648}
+    - {label: ที่ destination, text: process ลูกของ WmiPrvSE.exe}
+    - {label: ระวัง, text: ไม่มี 7045 เพราะไม่ได้สร้าง service}
+  - id: winrm
+    label: WinRM
+    diagram:
+    - {label: 10.20.5.31, note: source}
+    - {label: WinRM, note: PowerShell remoting, highlight: true}
+    - {label: FS01, note: destination}
+    code: 'Security 4624  Logon Type=3
+
+      WinRM/Operational 91
+
+      PowerShell/Operational 4104'
+    points:
+    - {label: ที่ source, text: 4648 และประวัติคำสั่ง PowerShell}
+    - {label: ที่ destination, text: process ลูกของ wsmprovhost.exe และเนื้อหาสคริปต์ใน 4104}
+    - {label: ระวัง, text: ไม่มี 7045 และไม่มีไฟล์ service ให้หา}
+  - id: rdp
+    label: RDP
+    diagram:
+    - {label: 10.20.5.31, note: source}
+    - {label: RDP, note: หน้าจอ, highlight: true}
+    - {label: FS01, note: destination}
+    code: 'RemoteConnectionManager 1149
+
+      Security 4624  Logon Type=10
+
+      LocalSessionManager 21'
+    points:
+    - {label: ที่ source, text: 'registry Terminal Server Client\Servers, RDPClient 1024 และ Jump List ของ mstsc.exe'}
+    - {label: ที่ destination, text: logon type 10 และ session เปิดปิดใน 4778 / 4779}
+    - {label: ระวัง, text: ถ้าใช้ NLA อาจเห็น type 3 นำหน้า ให้ยืนยันด้วย type 10}
+  - id: task
+    label: Scheduled task
+    diagram:
+    - {label: 10.20.5.31, note: source}
+    - {label: SMB / RPC, note: schtasks /s, highlight: true}
+    - {label: FS01, note: destination}
+    code: 'Security 4624  Logon Type=3
+
+      Security 4698  Task Name=...
+
+      TaskScheduler/Operational 106'
+    points:
+    - {label: ที่ source, text: Prefetch ของ SCHTASKS.EXE และ 4648}
+    - {label: ที่ destination, text: 'ไฟล์ task ใน C:\Windows\System32\Tasks'}
+    - {label: ระวัง, text: 4698 ต้องเปิด audit ก่อน แต่ 106 อยู่คนละ log จึงช่วยได้}

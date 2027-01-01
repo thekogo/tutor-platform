@@ -1,0 +1,68 @@
+type: flow-simulator
+title: 'ลองแก้หลักฐาน: hash จับได้เมื่อไร'
+description: เส้นทางของหลักฐาน E03 จาก laptop ไปจนถึงการวิเคราะห์ เลือกจุดที่เกิดปัญหาได้ห้าแบบ ผลบอกว่า hash ตรงหรือไม่ และหลักฐานยังใช้ยืนยันอะไรได้
+config:
+  inputs:
+  - id: fault
+    kind: select
+    label: สิ่งที่เกิดขึ้น
+    options: [ไม่มีอะไรผิดปกติ, ผู้โจมตีแก้ log ก่อนเก็บ, สำเนาเสียหายระหว่าง copy, มีคนแก้ master image, ส่งต่อหลักฐานโดยไม่ลงบันทึก]
+  rows:
+  - - {id: src, label: Laptop, note: ก่อนเก็บ}
+  - - {id: acq, label: Acquisition, note: hash ครั้งแรก}
+  - - {id: store, label: ผู้ดูแลหลักฐาน, note: master image}
+  - - {id: copy, label: Working copy}
+  - - {id: ver, label: Verify, note: hash ซ้ำเทียบของเดิม}
+  edges: [[src, acq], [acq, store], [store, copy], [copy, ver]]
+  rules:
+  - when: {fault: ผู้โจมตีแก้ log ก่อนเก็บ}
+    steps:
+    - {problem: true, text: ผู้โจมตีแก้ log บนเครื่องไปแล้ว}
+  - {go: [acq], steps: [ทำ image ผ่าน write blocker แล้วคำนวณ SHA-256]}
+  - when:
+      fault: {not: ส่งต่อหลักฐานโดยไม่ลงบันทึก}
+    go: [store]
+    steps: [ใส่ถุงซีล ส่งให้ผู้ดูแล และลงบันทึกเวลา]
+  - when: {fault: ส่งต่อหลักฐานโดยไม่ลงบันทึก}
+    go: [store]
+    steps:
+    - {problem: true, text: เปลี่ยนมือโดยไม่มีใครลงเวลาหรือชื่อ}
+  - when: {fault: มีคนแก้ master image}
+    steps:
+    - {problem: true, text: master image ถูกเปิดแบบเขียนได้ และเนื้อหาเปลี่ยน}
+  - {go: [copy], steps: [ทำสำเนาไว้วิเคราะห์]}
+  - when: {fault: สำเนาเสียหายระหว่าง copy}
+    steps:
+    - {problem: true, text: บาง sector copy มาไม่ครบ}
+  - {go: [ver]}
+  - when: {fault: สำเนาเสียหายระหว่าง copy}
+    result: {status: Hash ไม่ตรง, tone: error, at: copy, summary: hash master image ซ้ำ ถ้ายังตรงกับค่าแรก แปลว่าเสียที่สำเนา ทำสำเนาใหม่ได้}
+  - when: {fault: มีคนแก้ master image}
+    result: {status: Hash ไม่ตรง, tone: error, at: store, summary: hash master image ซ้ำก็ไม่ตรง ต้องดู access log ว่าใครเข้าถึง และหลักฐานชิ้นนี้ถูกโต้แย้งได้}
+  - when: {fault: ผู้โจมตีแก้ log ก่อนเก็บ}
+    result:
+      status: Hash ตรง แต่เนื้อหาถูกแก้มาก่อน
+      tone: error
+      at: src
+      summary: hash พิสูจน์แค่ว่าไม่เปลี่ยนหลังเก็บ ต้องเทียบกับแหล่งอื่น เช่น สำเนา log ใน SIEM
+  - when: {fault: ส่งต่อหลักฐานโดยไม่ลงบันทึก}
+    result:
+      status: Hash ตรง แต่บันทึกมีช่องว่าง
+      tone: info
+      at: store
+      summary: เนื้อหาไม่เปลี่ยน แต่ตอบไม่ได้ว่าช่วงนั้นอยู่กับใคร ฝ่ายตรงข้ามจะเริ่มโต้แย้งจากจุดนี้
+  - result: {status: Hash ตรง และบันทึกครบ, tone: ok, summary: ยืนยันได้ว่าเหมือนตอนเก็บ และตอบได้ว่าใครถือไว้ตลอดทาง}
+cases:
+- {status: Hash ตรง และบันทึกครบ, reaches: ver}
+- with: {fault: ผู้โจมตีแก้ log ก่อนเก็บ}
+  status: Hash ตรง แต่เนื้อหาถูกแก้มาก่อน
+  at: src
+- with: {fault: สำเนาเสียหายระหว่าง copy}
+  status: Hash ไม่ตรง
+  at: copy
+- with: {fault: มีคนแก้ master image}
+  status: Hash ไม่ตรง
+  at: store
+- with: {fault: ส่งต่อหลักฐานโดยไม่ลงบันทึก}
+  status: Hash ตรง แต่บันทึกมีช่องว่าง
+  at: store

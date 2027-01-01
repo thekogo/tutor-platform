@@ -1,0 +1,46 @@
+type: annotated-passage
+title: 'ลอง map: ลงลึกเท่าที่หลักฐานรองรับ'
+description: ประโยคจากรายงานสองฉบับแยกเป็น tactic, technique, sub-technique และ procedure ของ ATT&CK พร้อมข้อความให้ตัดสินว่าหลักฐานรองรับการ map นั้นหรือไม่
+config:
+  roles:
+  - {id: ta, label: 'Tactic: เพื่ออะไร'}
+  - {id: te, label: 'Technique: อย่างไร'}
+  - {id: su, label: Sub-technique}
+  - {id: pr, label: 'Procedure: ลงมือจริง'}
+  verdicts: {'yes': รองรับ, 'no': ไม่รองรับ}
+  passages:
+  - label: 10:02 น.
+    parts:
+    - {text: 'ผู้โจมตีต้องการ '}
+    - {id: a, text: ขโมย credential, role: ta, note: Credential Access (TA0006)}
+    - {text: ' ด้วยการ '}
+    - {id: b, text: dump credential จากระบบปฏิบัติการ, role: te, note: T1003 OS Credential Dumping}
+    - {text: ' โดยเฉพาะ '}
+    - {id: c, text: จากหน่วยความจำของ LSASS, role: su, note: T1003.001 LSASS Memory}
+    - {text: ' ซึ่งครั้งนี้ใช้คำสั่ง '}
+    - {id: d, text: 'rundll32.exe comsvcs.dll, MiniDump กับ PID ของ lsass', role: pr, note: วิธีที่ใช้จริงในเหตุนี้ คือสิ่งที่เห็นใน log}
+    question: หลักฐานรองรับไหม
+    statements:
+    - {text: พบคำสั่งนี้ใน Sysmon Event ID 1 จึง map เป็น T1003.001, verdict: 'yes', because: มีหลักฐานการรัน และคำสั่งระบุ lsass ชัดเจน, from: [d]}
+    - {text: พบไฟล์ mimikatz บนดิสก์ จึง map เป็น T1003.001, verdict: 'no', because: พิสูจน์ได้แค่ว่ามีการนำเครื่องมือเข้ามา คือ T1105 ยังไม่มีหลักฐานการรัน}
+    - {text: กลุ่ม X ก็ใช้ T1003.001 จึงเป็นฝีมือกลุ่ม X, verdict: 'no', because: technique เดียวกันถูกใช้โดยกลุ่มจำนวนมาก ไม่ใช่หลักฐาน attribution}
+  - label: 11:30 น.
+    parts:
+    - {text: 'ขั้นสุดท้ายคือ '}
+    - {id: a, text: นำข้อมูลออก, role: ta, note: Exfiltration (TA0010)}
+    - {text: ' '}
+    - {id: b, text: ผ่านบริการบนเว็บ, role: te, note: T1567 Exfiltration Over Web Service}
+    - {text: ' คือ '}
+    - {id: c, text: อัปโหลดไป cloud storage, role: su, note: T1567.002 Exfiltration to Cloud Storage}
+    - {text: ' ด้วย '}
+    - {id: d, text: rclone, role: pr, note: เครื่องมือที่ใช้จริงในเหตุนี้}
+    question: หลักฐานรองรับไหม
+    statements:
+    - {text: เห็นการรัน rclone และปลายทางเป็น cloud storage จึง map เป็น T1567.002, verdict: 'yes', because: ทั้งเครื่องมือและปลายทางมีหลักฐาน, from: [
+        c, d]}
+    - text: firewall เห็นแค่ HTTPS ออกไปเป็นระยะ จึง map เป็น T1567.002
+      verdict: 'no'
+      because: รองรับได้แค่ T1071.001 Web Protocols ยังไม่เห็นว่าข้อมูลถูกส่งไปไหน
+    - text: Navigator เป็นสีเขียวที่ T1567.002 จึงตรวจจับได้แน่
+      verdict: 'no'
+      because: ต้องทดสอบจริงก่อน ถ้า log ไม่เข้าหรือ rule ไม่เคยทดสอบ สีเขียวไม่มีความหมาย

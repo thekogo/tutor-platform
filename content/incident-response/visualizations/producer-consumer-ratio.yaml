@@ -1,0 +1,45 @@
+type: calculator
+title: 'ลองแยก: exfiltration หรือ backup'
+description: producer-consumer ratio ของเครื่องหนึ่ง ปรับปริมาณข้อมูลออกและเข้า และเลือกว่าปลายทางเป็นผู้ให้บริการ backup ขององค์กรหรือไม่ กับมี job log
+  ตรงเวลาหรือไม่ ผลบอกทิศทางของข้อมูลและหลักฐานใดที่แยกสองสมมติฐานได้
+config:
+  inputs:
+  - {id: up, kind: range, label: ส่งออก, min: 0.5, max: 60, step: 0.5, default: 38, unit: ' GB'}
+  - {id: down, kind: range, label: รับเข้า, min: 0.5, max: 60, step: 0.5, default: 1, unit: ' GB'}
+  - {id: dest, kind: toggle, label: ปลายทางเป็นผู้ให้บริการ backup ที่องค์กรใช้, default: false}
+  - {id: job, kind: toggle, label: job log ของ backup ตรงเวลา, default: false}
+  values:
+  - {id: pcr, label: PCR (-1 รับอย่างเดียว ถึง +1 ส่งอย่างเดียว), formula: (up - down) / (up + down), digits: 2}
+  chart:
+    kind: bar
+    label: GB
+    unit: ' GB'
+    digits: 1
+    bars:
+    - {label: ส่งออก (orig_bytes), to: up}
+    - {label: รับเข้า (resp_bytes), to: down}
+    min: 0
+    max: 60
+  messages:
+  - when: pcr < 0.3
+    tone: info
+    text: เป็นการรับเข้ามากกว่าหรือพอ ๆ กัน เหมือน client ทั่วไป ตัวเลขนี้ไม่ได้ชี้ไปทาง exfiltration แต่ไม่ได้ตัดการส่งออกทีละน้อย
+  - {when: dest == 1 and job == 1, tone: ok, text: 'อธิบายได้ว่าเป็น backup: หลักฐานทั้งสองชิ้นแยกสมมติฐานได้ และตรวจซ้ำกับเจ้าของระบบได้'}
+  - when: dest == 1 or job == 1
+    tone: info
+    text: 'หลักฐานยังขัดกัน: ตรงแค่ข้อเดียว อาจเป็น backup ที่ตั้งผิด หรือผู้โจมตีใช้บริการเดียวกับองค์กร ต้องหา process ที่ต่อออก'
+  - tone: error
+    text: ส่งออกเป็นหลัก แต่ปริมาณมากและเวลาตีสองเข้ากับทั้ง exfiltration และ backup เมื่อไม่มีทั้ง job log และปลายทางที่รู้จัก ให้จัดการเป็น exfiltration
+      จนกว่าจะพิสูจน์ได้
+cases:
+- values: {pcr: 0.95}
+  tone: error
+- with: {dest: true, job: true}
+  values: {pcr: 0.95}
+  tone: ok
+- with: {up: 10, down: 10}
+  values: {pcr: 0}
+  tone: info
+- with: {dest: true}
+  values: {pcr: 0.95}
+  tone: info

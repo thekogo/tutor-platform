@@ -1,0 +1,51 @@
+type: flow-simulator
+title: 'ลองตัดสินใจ: ต้องหยุดท่อส่งหรือไม่'
+description: แบบจำลองการตัดสินใจจากเหตุ Colonial Pipeline เลือกว่า VPN profile เก่ามี MFA หรือไม่ ยืนยันการแยก IT กับ OT ได้หรือไม่ และ OT ทำงานได้เองเมื่อ
+  IT ล่มหรือไม่ ผลบอกการตัดสินใจที่สมเหตุสมผล เป็นกรณีสมมติ ไม่ใช่ข้อสรุปของการสืบสวน
+config:
+  inputs:
+  - {id: mfa, kind: toggle, label: VPN profile เก่าถูกปิด หรือบังคับ MFA}
+  - {id: seg, kind: toggle, label: มี log ที่ขอบ IT/OT ยืนยันว่าไม่มีการข้ามไป OT}
+  - {id: man, kind: toggle, label: OT ทำงานได้เองเมื่อ IT ล่ม}
+  rows:
+  - - {id: vpn, label: VPN profile เก่า, note: single-factor}
+  - - {id: it, label: ระบบ IT, note: ransom note}
+  - - {id: dmz, label: ขอบ IT/OT, note: 'DMZ, jump host'}
+  - - {id: ot, label: ระบบ OT, note: ควบคุมท่อ}
+  edges: [[vpn, it], [it, dmz], [dmz, ot]]
+  rules:
+  - when: {mfa: true}
+    steps:
+    - {problem: true, text: รหัสผ่านอย่างเดียวเข้าไม่ได้}
+    result: {status: หยุดได้ที่ประตู, tone: ok, at: vpn, summary: แต่บัญชี remote access อื่นที่ไม่มี MFA ยังเป็นความเสี่ยงแบบเดียวกัน}
+  - go: [it]
+    steps:
+    - {problem: true, text: login ด้วยรหัสผ่านที่ได้มา แล้วเข้ารหัสและขโมยข้อมูลบน IT}
+  - when: {seg: false}
+    go: [dmz]
+    steps:
+    - {problem: true, text: ไม่มีหลักฐานพอจะตัดออกว่าผู้โจมตีไปถึง OT}
+    result:
+      status: หยุดท่อเชิงป้องกัน
+      tone: error
+      at: dmz
+      summary: ตัดสินใจจากความเสี่ยงต่อความปลอดภัย ไม่ใช่เพราะพบมัลแวร์ใน OT เหตุการณ์จริงก็ไม่มีสิ่งบ่งชี้ว่าเข้าไปใน OT
+  - {go: [dmz], steps: [log ที่ขอบครอบคลุมช่วงที่ผู้โจมตีอยู่ และไม่พบการข้าม]}
+  - when: {man: false}
+    steps:
+    - {problem: true, text: แต่ OT พึ่งระบบ IT ที่ใช้ไม่ได้แล้ว}
+    result: {status: อาจต้องหยุดเพราะธุรกิจ, tone: info, at: it, summary: OT ไม่ติด แต่เดินต่อไม่ได้ถ้าไม่มีแผน manual ให้ซ้อมกรณีนี้ล่วงหน้า}
+  - go: [ot]
+    steps: [ตัดการเชื่อมต่อ IT กับ OT แล้วเดินท่อแบบ manual]
+    result: {status: เดินต่อได้โดยแยกจาก IT, tone: ok, summary: ยังต้องเฝ้าดู OT และปิดทางเข้าก่อน restore ระบบ IT}
+cases:
+- {status: หยุดท่อเชิงป้องกัน, at: dmz}
+- with: {mfa: true}
+  status: หยุดได้ที่ประตู
+  at: vpn
+- with: {seg: true}
+  status: อาจต้องหยุดเพราะธุรกิจ
+  at: it
+- with: {seg: true, man: true}
+  status: เดินต่อได้โดยแยกจาก IT
+  reaches: ot

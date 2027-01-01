@@ -1,0 +1,40 @@
+type: calculator
+title: 'ลองเลือกคำ: likelihood กับ confidence'
+description: ปรับความน่าจะเป็นเพื่อดูคำตามตารางของ ICD 203 และเลือกคุณภาพของหลักฐานเพื่อดูระดับ confidence ผลแสดงว่าเป็นคนละเรื่องกัน เกณฑ์ confidence เป็นแบบย่อเพื่อการเรียน
+config:
+  inputs:
+  - {id: p, kind: range, label: คิดว่าน่าจะเกิดแค่ไหน, min: 1, max: 99, step: 1, default: 88, unit: '%'}
+  - {id: multi, kind: toggle, label: มีหลายแหล่งที่เป็นอิสระและสอดคล้องกัน, default: true}
+  - {id: tested, kind: toggle, label: ลองหักล้างแล้ว และ assumption สำคัญตรวจแล้ว, default: false}
+  values:
+  - {id: conf, label: 'Confidence (1 ต่ำ, 2 ปานกลาง, 3 สูง)', formula: 1 + multi + tested}
+  chart:
+    kind: bar
+    label: ช่วงของแต่ละคำ (ICD 203)
+    unit: '%'
+    bars:
+    - {label: almost no chance, from: '1', to: '5', highlight: p >= 1 and p < 5}
+    - {label: very unlikely, from: '5', to: '20', highlight: p >= 5 and p < 20}
+    - {label: unlikely, from: '20', to: '45', highlight: p >= 20 and p < 45}
+    - {label: roughly even, from: '45', to: '55', highlight: p >= 45 and p < 55}
+    - {label: likely, from: '55', to: '80', highlight: p >= 55 and p < 80}
+    - {label: very likely, from: '80', to: '95', highlight: p >= 80 and p < 95}
+    - {label: almost certainly, from: '95', to: '99', highlight: p >= 95}
+    highlight: คำที่ควรใช้
+    min: 0
+    max: 100
+  messages:
+  - when: conf == 1
+    tone: error
+    text: หลักฐานยังเป็นชิ้นส่วนหรือพึ่ง assumption จึงเป็น low confidence แต่ไม่ได้แปลว่าเรื่องนี้ไม่น่าเกิด เขียน likelihood กับ confidence คนละประโยค
+  - {when: conf == 2, tone: info, text: 'moderate confidence: หลักฐานน่าเชื่อถือแต่ยังไม่ครบ เขียนด้วยว่าหลักฐานอะไรจะทำให้มั่นใจขึ้น'}
+  - {tone: ok, text: 'high confidence: ฐานหลักฐานดี แต่ไม่ได้แปลว่าแน่นอน และใช้ได้แม้กับเรื่องที่ประเมินว่า unlikely'}
+cases:
+- values: {conf: 2}
+  tone: info
+- with: {multi: false}
+  values: {conf: 1}
+  tone: error
+- with: {tested: true, p: 30}
+  values: {conf: 3}
+  tone: ok

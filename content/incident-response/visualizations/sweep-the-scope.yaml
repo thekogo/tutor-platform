@@ -1,0 +1,49 @@
+type: flow-simulator
+title: 'ลองหาขอบเขต: เครื่องเดียวจริงหรือ'
+description: การกำหนดขอบเขตจาก alert บน FIN-PC07 เลือกว่าค้น IP ของ C2 ค้นไฟล์ DLL และตามบัญชีที่ login จากเครื่องนี้หรือไม่ ผลแสดงเครื่องและบัญชีที่พบเพิ่ม
+  และสิ่งที่ยังตกหล่น
+config:
+  inputs:
+  - {id: ip, kind: toggle, label: ค้น 203.0.113.45 ใน proxy log 30 วัน}
+  - {id: dll, kind: toggle, label: ค้นไฟล์ DLL ทั้งองค์กร}
+  - {id: acc, kind: toggle, label: ตามบัญชีที่ login จาก FIN-PC07}
+  - {id: spread, kind: toggle, label: ความเสียหายกำลังขยาย}
+  rows:
+  - - {id: fin, label: FIN-PC07, note: alert แรก}
+  - - {id: two, label: อีก 2 เครื่อง, note: ติดต่อ C2 เดียวกัน}
+    - {id: fs, label: FS01, note: file server}
+  - - {id: svc, label: svc_backup, note: บัญชีที่ถูกใช้}
+  edges: [[fin, two], [two, fs], [fin, fs], [fs, svc], [two, svc], [fin, svc]]
+  rules:
+  - {steps: [EDR เห็น rundll32 เชื่อมต่อ C2 ทุก 60 วินาทีบนเครื่องนี้]}
+  - when: {ip: true}
+    go: [two]
+    steps: [เครื่องอื่นอีก 2 เครื่องติดต่อ IP เดียวกัน]
+  - when: {dll: true}
+    go: [fs]
+    steps: [พบ DLL เดียวกันบน FS01]
+  - when: {acc: true}
+    go: [svc]
+    steps: [4624 type 3 บน FS01 แสดงว่า `svc_backup` login มาจาก FIN-PC07]
+  - when: {spread: true}
+    steps:
+    - {problem: true, text: ไฟล์กำลังถูกเข้ารหัสหรือส่งออก}
+    result: {status: ควบคุมสิ่งที่รู้ทันที, tone: error, at: fin, summary: ขอบเขตยังไม่ต้องครบ ให้หยุดความเสียหายก่อน แล้วค้นต่อคู่ขนาน}
+  - when: {ip: false, dll: false, acc: false}
+    result: {status: ยังเห็นแค่เครื่องเดียว, tone: error, at: fin, summary: ถ้าตัดเครื่องนี้ตอนนี้ อีก 3 เครื่องและบัญชีที่ถูกขโมยยังอยู่ในมือผู้โจมตี}
+  - when: {ip: true, dll: true, acc: true}
+    result: {status: ครบเท่าที่หลักฐานมี, tone: ok, summary: ขอบเขตคือ 4 เครื่องกับ 1 บัญชี นำ indicator ใหม่ไปค้นอีกรอบ และตรวจว่าเครื่องไหนไม่มี EDR หรือ
+        log}
+  - steps:
+    - {problem: true, text: ยังมีการค้นที่ไม่ได้ทำ}
+    result: {status: ขอบเขตยังไม่ครบ, tone: info, at: fin, summary: แต่ละ indicator พบคนละส่วน ไม่มีตัวไหนตัวเดียวที่เห็นทั้งหมด}
+cases:
+- {status: ยังเห็นแค่เครื่องเดียว, at: fin}
+- with: {ip: true}
+  status: ขอบเขตยังไม่ครบ
+  at: fin
+- with: {ip: true, dll: true, acc: true}
+  status: ครบเท่าที่หลักฐานมี
+- with: {spread: true}
+  status: ควบคุมสิ่งที่รู้ทันที
+  at: fin

@@ -1,0 +1,62 @@
+type: flow-simulator
+title: 'ลองเดิน: playbook phishing'
+description: playbook เมื่อผู้ใช้รายงานอีเมล phishing เลือกได้ว่ามีคนคลิกหรือไม่ proxy log บอกอะไร มี sign-in แปลกหรือไม่ และมีการเข้าถึงข้อมูลสำคัญหรือไม่
+  ผลคือทางออกของ playbook และผู้รับผิดชอบ
+config:
+  inputs:
+  - {id: click, kind: toggle, label: มีผู้ใช้คลิก, default: true}
+  - id: post
+    kind: select
+    label: proxy log เรื่องการส่งรหัสผ่าน
+    options: [พบ POST ไปโดเมน phishing, ไม่พบ POST และเครื่องใช้ proxy ตลอด, ไม่พบ POST แต่เครื่องใช้ split tunnel]
+  - {id: signin, kind: toggle, label: มี sign-in สำเร็จจาก IP แปลกหลังคลิก}
+  - {id: data, kind: toggle, label: พบการเข้าถึงอีเมลการเงินหรือข้อมูลส่วนบุคคล}
+  rows:
+  - - {id: trigger, label: Trigger, note: SOC L1}
+  - - {id: evidence, label: เก็บหลักฐาน, note: อีเมลพร้อม header}
+  - - {id: d1, label: มีใครคลิกไหม, note: proxy / DNS log}
+  - - {id: d2, label: ส่งรหัสผ่านไหม, note: 'POST, sign-in log'}
+  - - {id: exit, label: Exit, note: ลบอีเมล บล็อกโดเมน}
+    - {id: iam, label: IAM team, note: 'reset, revoke, ตรวจ rule'}
+  - - {id: esc, label: Escalate, note: 'IC, legal/DPO'}
+  edges: [[trigger, evidence], [evidence, d1], [d1, exit], [d1, d2], [d2, exit], [d2, iam], [iam, esc]]
+  rules:
+  - {go: [evidence], steps: [เก็บอีเมลต้นฉบับ URL และรายชื่อผู้รับก่อนลบอะไร]}
+  - {go: [d1]}
+  - when: {click: false}
+    go: [exit]
+    steps: [ไม่มีการคลิก]
+    result: {status: Exit, tone: ok, summary: ลบอีเมลจากทุก mailbox แล้วบล็อกโดเมน}
+  - {go: [d2], steps: [มีการคลิก จึงต้องตรวจว่าส่งรหัสผ่านหรือไม่]}
+  - when: {post: ไม่พบ POST และเครื่องใช้ proxy ตลอด, signin: false}
+    go: [exit]
+    steps: [แหล่งหลักฐานครอบคลุมเครื่องนี้ และไม่พบทั้ง POST และ sign-in แปลก]
+    result: {status: 'Exit, ไม่พบการส่งรหัส', tone: ok, summary: ปิดได้เพราะแหล่งที่ตรวจเห็นกรณีนี้จริง ลบอีเมล บล็อกโดเมน และบันทึกเหตุผล}
+  - when: {post: ไม่พบ POST แต่เครื่องใช้ split tunnel, signin: false}
+    steps:
+    - {problem: true, text: traffic ของเครื่องนี้ไม่ผ่าน proxy การไม่เห็น POST จึงไม่ได้หักล้างอะไร}
+    result:
+      status: ยังตอบไม่ได้
+      tone: error
+      at: d2
+      summary: ไม่มี sign-in แปลกตอนนี้ก็ยังไม่พอ ให้ตรวจแหล่งอื่น เช่น EDR หรือ browser history และเฝ้าดู sign-in ต่อ
+  - {go: [iam], steps: ['ถือว่ารหัสผ่านหลุด: reset password, revoke sessions, ตรวจ MFA method และ inbox rule']}
+  - when: {data: true}
+    go: [esc]
+    steps: [พบการเข้าถึงข้อมูลสำคัญ]
+    result: {status: Escalate, tone: error, summary: แจ้ง IC และ legal/DPO พร้อมพิจารณาเปลี่ยนไปใช้ playbook BEC}
+  - result: {status: จัดการที่ IAM team, tone: info, summary: เฝ้าดูบัญชีต่อ ถ้าพบการเข้าถึงอีเมลการเงินให้ escalate}
+cases:
+- {status: จัดการที่ IAM team, reaches: iam}
+- with: {click: false}
+  status: Exit
+  reaches: exit
+- with: {post: ไม่พบ POST และเครื่องใช้ proxy ตลอด}
+  status: Exit, ไม่พบการส่งรหัส
+  reaches: exit
+- with: {post: ไม่พบ POST แต่เครื่องใช้ split tunnel}
+  status: ยังตอบไม่ได้
+  at: d2
+- with: {data: true}
+  status: Escalate
+  reaches: esc

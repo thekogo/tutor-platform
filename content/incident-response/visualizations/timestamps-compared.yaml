@@ -1,0 +1,74 @@
+type: option-switcher
+title: 'ลองเทียบเวลา: copy, timestomp หรือปกติ'
+description: เวลาใน $SI, $FN และ $UsnJrnl ของไฟล์เดียวกันในสี่กรณี คือสร้างตามปกติ copy มา ถูก timestomp และถูก timestomp แล้วเปลี่ยนชื่อ เปรียบเทียบว่าแหล่งไหนยังบอกความจริง
+  เวลาเป็นค่าตัวอย่าง
+config:
+  options:
+  - id: stomp
+    label: timestomp
+    code: '$SI Created   2019-03-19 04:45:12.0000000
+
+      $SI Modified  2019-03-19 04:45:12.0000000
+
+      $FN Created   2026-11-02 01:31:47.6620314
+
+      $UsnJrnl      01:31 FILE_CREATE, BASIC_INFO_CHANGE'
+    diagram:
+    - {label: $SI, note: ปลอม, highlight: true}
+    - {label: $FN, note: ตรง, highlight: false}
+    - {label: $UsnJrnl, note: ตรง}
+    points:
+    - {label: สังเกต, text: $SI เก่ากว่า $FN และวินาทีย่อยของ $SI เป็นศูนย์}
+    - {label: เพราะ, text: เครื่องมือแก้ $SI ผ่าน API ได้ แต่แก้ $FN ตรง ๆ ไม่ได้}
+    - {label: ทำต่อ, text: หา process ที่สร้างไฟล์จาก Sysmon 11 และ Sysmon 2}
+  - id: double
+    label: timestomp แล้วเปลี่ยนชื่อ
+    code: '$SI Created   2019-03-19 04:45:12.0000000
+
+      $SI Modified  2019-03-19 04:45:12.0000000
+
+      $FN Created   2019-03-19 04:45:12.0000000
+
+      $UsnJrnl      01:31 FILE_CREATE, BASIC_INFO_CHANGE, RENAME'
+    diagram:
+    - {label: $SI, note: ปลอม, highlight: true}
+    - {label: $FN, note: ปลอม, highlight: true}
+    - {label: $UsnJrnl, note: ตรง}
+    points:
+    - {label: สังเกต, text: $SI กับ $FN ตรงกัน ดูเหมือนไฟล์เก่าจริง}
+    - {label: เพราะ, text: ตอนเปลี่ยนชื่อ kernel เอาค่าจาก $SI ที่ปลอมแล้วมาใส่ $FN}
+    - {label: ทำต่อ, text: ดู FILE_CREATE ใน $UsnJrnl ของ MFT entry เดียวกัน ซึ่งขัดกับปี 2019}
+  - id: copy
+    label: copy มาตามปกติ
+    code: '$SI Created   2026-11-02 01:31:47.6620314
+
+      $SI Modified  2024-06-10 03:20:55.4187702
+
+      $FN Created   2026-11-02 01:31:47.6620314
+
+      $UsnJrnl      01:31 FILE_CREATE, DATA_EXTEND'
+    diagram:
+    - {label: $SI, note: ตรง, highlight: false}
+    - {label: $FN, note: ตรง, highlight: false}
+    - {label: $UsnJrnl, note: ตรง}
+    points:
+    - {label: สังเกต, text: Created ใหม่กว่า Modified แต่ $SI กับ $FN ตรงกัน}
+    - {label: เพราะ, text: การ copy เก็บ Modified ของต้นฉบับ ส่วน Created คือเวลาที่ copy}
+    - {label: ทำต่อ, text: ไม่ใช่ timestomp ให้ถามว่าใคร copy มาและจากไหน}
+  - id: normal
+    label: สร้างตามปกติ
+    code: '$SI Created   2026-11-02 01:31:47.6620314
+
+      $SI Modified  2026-11-02 01:31:47.6620314
+
+      $FN Created   2026-11-02 01:31:47.6620314
+
+      $UsnJrnl      01:31 FILE_CREATE, DATA_EXTEND'
+    diagram:
+    - {label: $SI, note: ตรง, highlight: false}
+    - {label: $FN, note: ตรง, highlight: false}
+    - {label: $UsnJrnl, note: ตรง}
+    points:
+    - {label: สังเกต, text: ทุกแหล่งตรงกัน และวินาทีย่อยไม่เป็นศูนย์}
+    - {label: เพราะ, text: ไม่มีใครแก้เวลา}
+    - {label: ทำต่อ, text: ใช้เวลานี้ใน timeline ได้ และยืนยันกับแหล่งอื่นอีกหนึ่งแหล่ง}

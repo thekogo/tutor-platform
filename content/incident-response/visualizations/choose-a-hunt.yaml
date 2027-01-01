@@ -1,0 +1,62 @@
+type: flow-simulator
+title: 'ลองเลือก: hunt แบบไหนตรงกับคำถาม'
+description: การเลือกประเภท hunt ของ PEAK จากคำถามตั้งต้น เลือกได้ว่ารู้อะไรอยู่แล้ว ผลที่พบระหว่าง Execute และทำ phase Act หรือไม่ ผลคือประเภท hunt ที่เหมาะและสิ่งที่ต้องทำต่อ
+config:
+  inputs:
+  - id: know
+    kind: select
+    label: เริ่มจาก
+    options:
+    - รู้พฤติกรรมที่จะหา เช่น DNS tunneling
+    - เพิ่งรับ log VPN ใหม่ ไม่รู้ว่าปกติเป็นอย่างไร
+    - ข้อมูลมาก ซับซ้อนเกินเขียน rule และมีทักษะ data science
+  - id: find
+    kind: select
+    label: ระหว่าง Execute
+    options: [พบเครื่องเดียวที่ query ผิดปกติชัดเจน, ไม่พบ และข้อมูลครอบคลุม, ไม่พบ แต่ log ไม่เห็น IP ต้นทาง]
+  - {id: act, kind: toggle, label: ทำ phase Act ให้ครบ, default: true}
+  rows:
+  - - {id: q, label: คำถามตั้งต้น}
+  - - {id: hyp, label: Hypothesis-driven, note: เขียนแบบ ABLE}
+    - {id: base, label: Baseline (EDA), note: หาค่าปกติก่อน}
+    - {id: math, label: M-ATH, note: ใช้โมเดลช่วย}
+  - - {id: exe, label: Execute, note: วิเคราะห์ข้อมูล}
+  - - {id: ir, label: ส่งต่อ IR, note: ทันที}
+    - {id: act, label: Act, note: 'เก็บ query, สร้าง detection'}
+  edges: [[q, hyp], [q, base], [q, math], [hyp, exe], [base, exe], [math, exe], [exe, ir], [exe, act], [ir, act]]
+  rules:
+  - when: {know: รู้พฤติกรรมที่จะหา เช่น DNS tunneling}
+    go: [hyp, exe]
+    steps: [รู้ Behavior แล้ว จึงเขียน Location และ Evidence ต่อได้]
+  - when: {know: เพิ่งรับ log VPN ใหม่ ไม่รู้ว่าปกติเป็นอย่างไร}
+    go: [base, exe]
+    steps: [ยังไม่รู้ว่าอะไรปกติ จึงทำ data dictionary และดูการกระจายก่อน]
+  - when: {know: ข้อมูลมาก ซับซ้อนเกินเขียน rule และมีทักษะ data science}
+    go: [math, exe]
+    steps: [ให้โมเดลแยกสิ่งที่เบี่ยงจากปกติ แล้วคนตรวจต่อ]
+  - when: {find: พบเครื่องเดียวที่ query ผิดปกติชัดเจน}
+    go: [ir]
+    steps: [Escalate critical findings เป็นขั้นหนึ่งของ Execute ไม่ต้องรอปิด hunt]
+  - when: {find: ไม่พบ แต่ log ไม่เห็น IP ต้นทาง}
+    steps:
+    - {problem: true, text: data source ไม่ครอบคลุม Location}
+  - when: {act: false}
+    steps:
+    - {problem: true, text: ไม่มีใครเก็บ query และไม่มี detection ใหม่}
+    result: {status: hunt ครั้งหน้าเริ่มจากศูนย์, tone: error, summary: ข้าม Act แล้วความรู้หายหมด แม้จะพบเหตุจริงก็ตาม}
+  - {go: [act], steps: [เก็บ query เขียน findings สร้าง detection และนำ topic กลับเข้า backlog]}
+  - when: {find: พบเครื่องเดียวที่ query ผิดปกติชัดเจน}
+    result: {status: ส่ง IR แล้ว และได้ detection ใหม่, tone: error, summary: พบของจริงระหว่าง hunt ต้องแจ้งทันที ส่วนงานของ hunt ทำต่อได้}
+  - when: {find: ไม่พบ และข้อมูลครอบคลุม}
+    result: {status: หักล้างได้ในขอบเขตที่ค้น, tone: ok, summary: การไม่พบมีความหมาย เพราะข้อมูลครอบคลุม Location จริง}
+  - result: {status: ยังสรุปไม่ได้, tone: info, summary: บันทึกเป็นช่องว่างของข้อมูล แก้ logging แล้วค่อย hunt ซ้ำ}
+cases:
+- {status: ส่ง IR แล้ว และได้ detection ใหม่, reaches: act}
+- with: {find: ไม่พบ และข้อมูลครอบคลุม}
+  status: หักล้างได้ในขอบเขตที่ค้น
+  reaches: act
+- with: {find: ไม่พบ แต่ log ไม่เห็น IP ต้นทาง}
+  status: ยังสรุปไม่ได้
+  reaches: act
+- with: {act: false}
+  status: hunt ครั้งหน้าเริ่มจากศูนย์

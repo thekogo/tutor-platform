@@ -1,0 +1,47 @@
+type: calculator
+title: 'ลองถอด: หลักฐานชิ้นไหนค้ำข้อสรุป'
+description: matrix ของเคสบัญชี somchai ที่ดาวน์โหลด 4,000 ไฟล์ เลือกได้ว่าจะนับหลักฐานแถวใดบ้าง ผลคือจำนวนหลักฐานที่ขัดแย้งกับสามสมมติฐาน คือคนในขโมย บัญชีถูกยึด
+  และงานที่ได้รับอนุญาต
+config:
+  inputs:
+  - {id: files, kind: toggle, label: 'ดาวน์โหลด 4,000 ไฟล์', default: true}
+  - {id: mfa, kind: toggle, label: logon ผ่าน VPN และ MFA ผ่าน, default: true}
+  - {id: device, kind: toggle, label: device ID เป็นโน้ตบุ๊กของ somchai และเชื่อถือได้, default: true}
+  - {id: ticket, kind: toggle, label: ไม่มี change ticket, default: true}
+  - {id: resign, kind: toggle, label: ยื่นใบลาออกสัปดาห์ก่อน, default: true}
+  values:
+  - {id: i1, label: 'H1 คนในขโมย: ขัดแย้ง', formula: '0', unit: ' ชิ้น'}
+  - {id: i2, label: 'H2 บัญชีถูกยึด: ขัดแย้ง', formula: device, unit: ' ชิ้น'}
+  - {id: i3, label: 'H3 งานอนุญาต: ขัดแย้ง', formula: ticket, unit: ' ชิ้น'}
+  - {id: c1, label: H1 สอดคล้อง, formula: files + mfa + device + ticket + resign, unit: ' ชิ้น'}
+  - {id: c2, label: H2 สอดคล้อง, formula: files + mfa + ticket, unit: ' ชิ้น'}
+  - {id: c3, label: H3 สอดคล้อง, formula: files + mfa + device, unit: ' ชิ้น'}
+  chart:
+    kind: bar
+    label: จำนวนหลักฐานที่ขัดแย้ง (ยิ่งน้อยยิ่งรอด)
+    unit: ' ชิ้น'
+    bars:
+    - {label: H1 คนในขโมย, to: i1}
+    - {label: H2 บัญชีถูกยึด, to: i2}
+    - {label: H3 งานอนุญาต, to: i3}
+    min: 0
+    max: 2
+  messages:
+  - {when: i2 == 1 and i3 == 1, tone: info, text: 'H1 มีหลักฐานขัดแย้งน้อยที่สุด ลองถอดสองแถวแรกดู: ผลไม่เปลี่ยน เพราะสองแถวนั้นเข้ากับทุกสมมติฐาน'}
+  - when: i2 == 0 and i3 == 1
+    tone: error
+    text: H2 กลับมาเป็นไปได้ทันที ข้อสรุปเรื่องคนในแขวนอยู่กับ device ID แถวเดียว จึงต้องทดสอบแถวนี้ก่อน เช่น ดู EDR บนโน้ตบุ๊ก
+  - {when: i2 == 1 and i3 == 0, tone: error, text: ตัด H3 ไม่ได้แล้ว งานที่ได้รับอนุญาตยังเป็นคำอธิบายได้ ต้องถามหา ticket หรือหัวหน้างาน}
+  - {tone: error, text: ไม่เหลือหลักฐานที่แยกสมมติฐานได้เลย ต่อให้มีหลักฐานที่สอดคล้องหลายชิ้นก็สรุปไม่ได้}
+cases:
+- values: {i1: 0, i2: 1, i3: 1, c1: 5, c2: 3, c3: 3}
+  tone: info
+- with: {device: false}
+  values: {i2: 0, i3: 1}
+  tone: error
+- with: {files: false, mfa: false}
+  values: {i2: 1, i3: 1, c1: 3}
+  tone: info
+- with: {ticket: false}
+  values: {i3: 0}
+  tone: error

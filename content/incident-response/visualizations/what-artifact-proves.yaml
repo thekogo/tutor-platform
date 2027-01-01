@@ -1,0 +1,57 @@
+type: flow-simulator
+title: 'ลองพิสูจน์: อยู่บนเครื่อง หรือถูกรัน'
+description: ไฟล์ rclone.exe บนเครื่อง Windows เลือกวิธีที่ไฟล์ถูกใช้และชนิดของระบบปฏิบัติการ ผลบอกว่า Amcache, Prefetch และ UserAssist น่าจะมีรายการหรือไม่
+  และเขียนลงรายงานได้ระดับไหน
+config:
+  inputs:
+  - {id: how, kind: select, label: สิ่งที่เกิดขึ้นจริง, options: [ดับเบิลคลิกใน Explorer, รันจาก command line, รันโดย service, วางไฟล์ไว้ ไม่เคยรัน]}
+  - {id: os, kind: select, label: เครื่อง, options: [Windows 11, Windows Server (Prefetch ปิดตามค่าเริ่มต้น)]}
+  rows:
+  - - {id: file, label: rclone.exe}
+  - - {id: pres, label: การมีอยู่, note: 'Shimcache, Amcache'}
+  - - {id: exec, label: การรัน, note: 'Prefetch, BAM'}
+  - - {id: user, label: ผู้ใช้เปิดเอง, note: UserAssist}
+  - - {id: rep, label: เขียนในรายงาน}
+  edges: [[file, pres], [pres, exec], [exec, user], [user, rep], [exec, rep], [pres, rep]]
+  rules:
+  - {go: [pres], steps: [Shimcache หรือ Amcache มี path ของไฟล์ได้ แม้ไฟล์จะไม่เคยรัน]}
+  - when: {how: วางไฟล์ไว้ ไม่เคยรัน, os: Windows 11}
+    go: [rep]
+    steps:
+    - {problem: true, text: 'ไม่มี Prefetch, BAM หรือ UserAssist ของไฟล์นี้'}
+    result: {status: '"ไฟล์เคยอยู่บนเครื่อง"', tone: info, at: pres, summary: อย่าเขียนว่าถูกรัน เวลาใน Shimcache คือ last modified ของไฟล์ ไม่ใช่เวลารัน}
+  - when: {how: วางไฟล์ไว้ ไม่เคยรัน}
+    go: [rep]
+    steps:
+    - {problem: true, text: เซิร์ฟเวอร์ไม่มี Prefetch อยู่แล้ว การไม่พบจึงไม่บอกอะไร}
+    result: {status: '"ไฟล์เคยอยู่บนเครื่อง"', tone: info, at: pres, summary: 'ยังตอบไม่ได้ว่าถูกรันหรือไม่ ให้ดู BAM, Sysmon 1, 4688 หรือ EDR'}
+  - when: {os: Windows 11}
+    go: [exec]
+    steps: [Prefetch ให้จำนวนครั้ง เวลารันล่าสุด และไฟล์ที่โหลด]
+  - when:
+      os: {not: Windows 11}
+    go: [exec]
+    steps:
+    - {problem: true, text: ไม่มี Prefetch เพราะปิดอยู่ ไม่ใช่เพราะไม่ได้รัน ต้องใช้ BAM ถ้ามี หรือ Sysmon 1 และ 4688}
+  - when: {how: ดับเบิลคลิกใน Explorer}
+    go: [user, rep]
+    steps: [UserAssist ใน hive ของผู้ใช้มีจำนวนครั้งและเวลารันล่าสุด]
+    result: {status: '"ผู้ใช้คนนี้เปิดโปรแกรมผ่าน Explorer"', tone: ok, summary: เป็นระดับที่หนักแน่นที่สุด แต่ยังเป็นบัญชีของผู้ใช้ ไม่ใช่ตัวคน}
+  - when: {how: รันจาก command line}
+    go: [rep]
+    steps: [ไม่มี UserAssist เพราะไม่ได้เปิดผ่าน Explorer]
+    result: {status: '"ไฟล์ถูกรัน"', tone: ok, summary: บอกได้ว่ารัน แต่การไม่มี UserAssist ไม่ได้แปลว่าผู้ใช้ไม่เกี่ยว ให้ดู parent process ต่อ}
+  - go: [rep]
+    steps: [ไม่มี UserAssist เพราะ service เป็นผู้สร้าง process]
+    result: {status: '"ไฟล์ถูกรัน โดย service"', tone: ok, summary: ต้องมี 7045 หรือ parent เป็น `services.exe` มายืนยันด้วย และอย่าเขียนว่าผู้ใช้เปิดเอง}
+cases:
+- {status: '"ผู้ใช้คนนี้เปิดโปรแกรมผ่าน Explorer"', reaches: rep}
+- with: {how: รันจาก command line}
+  status: '"ไฟล์ถูกรัน"'
+  reaches: rep
+- with: {how: วางไฟล์ไว้ ไม่เคยรัน}
+  status: '"ไฟล์เคยอยู่บนเครื่อง"'
+  reaches: rep
+- with: {how: รันโดย service, os: Windows Server (Prefetch ปิดตามค่าเริ่มต้น)}
+  status: '"ไฟล์ถูกรัน โดย service"'
+  reaches: rep

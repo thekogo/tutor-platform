@@ -1,0 +1,96 @@
+type: flow-simulator
+title: 'ลองเลือกมาตรการ: ตรงกับช่องทางไหม'
+description: การจับคู่มาตรการควบคุมความเสียหายกับช่องทางที่ผู้โจมตีใช้จริง เลือกช่องทางสี่แบบและมาตรการหกแบบ ผลบอกว่ามาตรการหยุดได้ หยุดได้ชั่วคราว หรือไม่ตรงกับช่องทาง
+config:
+  inputs:
+  - id: th
+    kind: select
+    label: ผู้โจมตีใช้
+    options: [C2 ผ่าน domain ที่เปลี่ยน IP บ่อย, บัญชี cloud ที่ถูกขโมย session, Lateral movement ผ่าน SMB, มัลแวร์ที่รันอยู่บนเครื่องเดียว]
+  - id: act
+    kind: select
+    label: มาตรการ
+    options:
+    - Block IP ที่ firewall
+    - Sinkhole domain ที่ DNS
+    - Reset รหัสผ่านอย่างเดียว
+    - Disable บัญชีและ revoke session
+    - จำกัด SMB ที่ host firewall
+    - Isolate เครื่องผ่าน EDR
+  rows:
+  - - {id: att, label: ผู้โจมตี}
+  - - {id: ch, label: ช่องทางที่ใช้}
+  - - {id: ctl, label: มาตรการของทีม}
+  - - {id: tgt, label: ผลที่ผู้โจมตีต้องการ}
+  edges: [[att, ch], [ch, ctl], [ctl, tgt]]
+  rules:
+  - when: {th: C2 ผ่าน domain ที่เปลี่ยน IP บ่อย}
+    go: [ch]
+    steps: [ติดต่อ c2.example.net]
+  - when: {th: บัญชี cloud ที่ถูกขโมย session}
+    go: [ch]
+    steps: [ใช้ refresh token ที่ขโมยมา]
+  - when: {th: Lateral movement ผ่าน SMB}
+    go: [ch]
+    steps: [ใช้ credential ที่ถูกต้องเข้า ADMIN$ ของเครื่องอื่น]
+  - when: {th: มัลแวร์ที่รันอยู่บนเครื่องเดียว}
+    go: [ch]
+    steps: [process ทำงานอยู่บนเครื่อง]
+  - when: {th: C2 ผ่าน domain ที่เปลี่ยน IP บ่อย, act: Block IP ที่ firewall}
+    go: [ctl, tgt]
+    steps:
+    - {problem: true, text: domain ชี้ไป IP ใหม่ภายในไม่นาน}
+    result: {status: หยุดได้ชั่วคราว, tone: info, at: ctl, summary: ให้ sinkhole หรือ block ที่ DNS และ proxy แทน}
+  - when: {th: C2 ผ่าน domain ที่เปลี่ยน IP บ่อย, act: Sinkhole domain ที่ DNS}
+    go: [ctl]
+    steps: [ทุกเครื่องที่ถาม domain นี้ได้คำตอบเป็น sinkhole]
+    result: {status: หยุดได้ตรงชั้น, tone: ok, summary: ได้รายชื่อเครื่องที่ติดเพิ่มด้วย แต่เฝ้าดู C2 สำรองที่จังหวะเดียวกัน}
+  - when: {th: บัญชี cloud ที่ถูกขโมย session, act: Reset รหัสผ่านอย่างเดียว}
+    go: [ctl, tgt]
+    steps:
+    - {problem: true, text: refresh token เดิมยังใช้ได้}
+    result: {status: ผู้โจมตียังอยู่, tone: error, at: ctl, summary: ต้อง revoke session ด้วย}
+  - when: {th: บัญชี cloud ที่ถูกขโมย session, act: Disable บัญชีและ revoke session}
+    go: [ctl]
+    steps: [token เดิมขอ access token ใหม่ไม่ได้]
+    result: {status: หยุดได้ตรงชั้น, tone: ok, summary: access token ที่ออกไปแล้วอาจใช้ได้จนหมดอายุ}
+  - when: {th: Lateral movement ผ่าน SMB, act: จำกัด SMB ที่ host firewall}
+    go: [ctl]
+    steps: [เครื่องอื่นไม่รับ SMB จากเครื่องผู้ใช้]
+    result: {status: หยุดได้ตรงชั้น, tone: ok, summary: บัญชีที่ถูกขโมยยังต้อง disable ไม่อย่างนั้นผู้โจมตีย้ายไปใช้ RDP หรือ WinRM}
+  - when: {th: Lateral movement ผ่าน SMB, act: Disable บัญชีและ revoke session}
+    go: [ctl]
+    steps: [บัญชีใช้ login ไม่ได้]
+    result: {status: หยุดได้เฉพาะบัญชีนี้, tone: info, at: ctl, summary: ถ้ามี credential อื่นที่ถูกขโมย ผู้โจมตียังเคลื่อนที่ต่อได้ ให้จำกัดที่เครือข่ายด้วย}
+  - when: {act: Isolate เครื่องผ่าน EDR, th: [Lateral movement ผ่าน SMB, มัลแวร์ที่รันอยู่บนเครื่องเดียว]}
+    go: [ctl]
+    steps: [เครื่องคุยได้แต่กับ EDR console จึงเก็บ memory ต่อได้]
+    result: {status: หยุดได้ตรงชั้น, tone: ok, summary: ดีกว่าปิดเครื่อง เพราะหลักฐานใน memory ไม่หาย แจ้งเจ้าของระบบก่อน}
+  - when: {act: Isolate เครื่องผ่าน EDR, th: C2 ผ่าน domain ที่เปลี่ยน IP บ่อย}
+    go: [ctl]
+    steps: [เครื่องที่ isolate ติดต่อ C2 ไม่ได้]
+    result: {status: หยุดได้เฉพาะเครื่องนี้, tone: info, at: ctl, summary: เครื่องอื่นที่ติดอยู่ยังติดต่อ domain ได้ ให้ block ที่ DNS ร่วมด้วย}
+  - go: [ctl, tgt]
+    steps:
+    - {problem: true, text: มาตรการอยู่คนละชั้นกับสิ่งที่ผู้โจมตีใช้}
+    result: {status: ไม่ตรงกับช่องทาง, tone: error, at: ctl, summary: ถามก่อนว่าผู้โจมตีใช้อะไรอยู่จริง แล้วเลือกชั้นที่ตัดสิ่งนั้นได้}
+cases:
+- {status: หยุดได้ชั่วคราว, at: ctl}
+- with: {act: Sinkhole domain ที่ DNS}
+  status: หยุดได้ตรงชั้น
+  reaches: ctl
+- with: {th: บัญชี cloud ที่ถูกขโมย session, act: Reset รหัสผ่านอย่างเดียว}
+  status: ผู้โจมตียังอยู่
+  at: ctl
+- with: {th: บัญชี cloud ที่ถูกขโมย session, act: Isolate เครื่องผ่าน EDR}
+  status: ไม่ตรงกับช่องทาง
+  at: ctl
+- with: {th: Lateral movement ผ่าน SMB, act: Disable บัญชีและ revoke session}
+  status: หยุดได้เฉพาะบัญชีนี้
+  at: ctl
+- with: {act: Isolate เครื่องผ่าน EDR}
+  status: หยุดได้เฉพาะเครื่องนี้
+  at: ctl
+- with: {th: มัลแวร์ที่รันอยู่บนเครื่องเดียว, act: Reset รหัสผ่านอย่างเดียว}
+  status: ไม่ตรงกับช่องทาง
+  at: ctl

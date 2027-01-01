@@ -1,0 +1,59 @@
+type: flow-simulator
+title: 'ลองกำจัด: หลัง reboot ยังกลับมาไหม'
+description: การกำจัด persistence บนเครื่อง Windows เลือกกลไกที่ผู้โจมตีฝังไว้ ขอบเขตที่ทีมตรวจ และเก็บหลักฐานก่อนลบหรือไม่ ผลบอกว่าผู้โจมตีกลับมาได้หรือไม่
+  และระดับสิทธิ์ที่ผู้โจมตีต้องมี
+config:
+  inputs:
+  - {id: plant, kind: select, label: ผู้โจมตีฝังไว้ที่, options: [Run key และ WMI พร้อมกัน, Run key ใน HKCU, WMI event subscription, Service ใน HKLM]}
+  - {id: scan, kind: select, label: ทีมตรวจ, options: [เฉพาะ Run key, 'ทุกชนิด: Run, service, task, WMI, IFEO']}
+  - {id: keep, kind: toggle, label: เก็บเวลา hash และไฟล์ก่อนลบ, default: true}
+  rows:
+  - - {id: find, label: พบรายการแปลก, note: ผลจาก autorunsc}
+  - - {id: ev, label: เก็บหลักฐาน, note: 'เวลา, SHA1, ไฟล์'}
+  - - {id: clean, label: ลบ persistence}
+  - - {id: boot, label: Reboot}
+  - - {id: back, label: ผู้โจมตีกลับมา}
+  edges: [[find, ev], [ev, clean], [find, clean], [clean, boot], [boot, back]]
+  rules:
+  - when: {plant: Run key ใน HKCU}
+    steps: [Run key ใน HKCU ต้องการแค่สิทธิ์ผู้ใช้]
+  - when:
+      plant: {not: Run key ใน HKCU}
+    steps: [WMI และ service ต้องการสิทธิ์ admin แปลว่า scope ใหญ่กว่าผู้ใช้คนเดียว]
+  - when: {keep: true}
+    go: [ev, clean]
+    steps: ['จดเวลาที่เขียน key, hash และ path ไว้ sweep เครื่องอื่น']
+  - when: {keep: false}
+    go: [clean]
+    steps:
+    - {problem: true, text: ลบทันที ไม่เหลือเวลาและ hash ให้ทำ timeline หรือ sweep เครื่องอื่น}
+  - when: {scan: เฉพาะ Run key, plant: [WMI event subscription, Run key และ WMI พร้อมกัน]}
+    go: [boot, back]
+    steps:
+    - {problem: true, text: WMI subscription อยู่ใน repository ไม่ใช่ registry การดูแค่ Run key จึงไม่เห็น}
+    result: {status: กลับมาได้, tone: error, at: back, summary: 'filter, consumer และ binding ยังอยู่ครบ จึงรันคำสั่งอีกครั้งตามเงื่อนไข'}
+  - when: {scan: เฉพาะ Run key, plant: Service ใน HKLM}
+    go: [boot, back]
+    steps:
+    - {problem: true, text: service ใหม่ยังตั้งให้เริ่มอัตโนมัติ}
+    result: {status: กลับมาได้, tone: error, at: back, summary: ให้ดู System 7045 และ `ImagePath` ใต้ Services ด้วย}
+  - {go: [boot], steps: [ไม่มีอะไรเรียก code กลับมา]}
+  - when: {keep: false}
+    result: {status: ไม่กลับมา แต่ขาดหลักฐาน, tone: info, at: clean, summary: ตอบไม่ได้ว่าฝังเมื่อไร และเครื่องอื่นมีเหมือนกันไหม}
+  - when: {scan: 'ทุกชนิด: Run, service, task, WMI, IFEO'}
+    result: {status: ไม่กลับมาบนเครื่องนี้, tone: ok, summary: ขั้นต่อไปคือ stack ผล Autoruns ข้ามเครื่องเพื่อหารายการเดียวกัน}
+  - result: {status: ไม่กลับมา เพราะโชคดี, tone: info, summary: ครั้งนี้มีแค่ Run key พอดี แต่ทีมยังไม่ได้ตรวจชนิดอื่น จึงยังบอกไม่ได้ว่ากำจัดครบ}
+cases:
+- {status: กลับมาได้, reaches: back}
+- with: {scan: 'ทุกชนิด: Run, service, task, WMI, IFEO'}
+  status: ไม่กลับมาบนเครื่องนี้
+  reaches: boot
+- with: {plant: Run key ใน HKCU}
+  status: ไม่กลับมา เพราะโชคดี
+  reaches: boot
+- with: {scan: 'ทุกชนิด: Run, service, task, WMI, IFEO', keep: false}
+  status: ไม่กลับมา แต่ขาดหลักฐาน
+  at: clean
+- with: {plant: Service ใน HKLM}
+  status: กลับมาได้
+  reaches: back

@@ -1,0 +1,82 @@
+type: flow-simulator
+title: 'ลองเลือก: physical หรือ logical'
+description: การเลือกทำ image ของเครื่อง Windows เลือกคำถามที่ต้องตอบ ชนิดของ image ว่า disk เข้ารหัสด้วย BitLocker หรือไม่ มี recovery key หรือไม่ และเครื่องยังเปิดอยู่หรือไม่
+  ผลบอกว่า image ที่ได้ตอบคำถามได้หรือไม่
+config:
+  inputs:
+  - {id: ask, kind: select, label: ต้องการ, options: [กู้เครื่องมือที่ผู้โจมตีลบ, อ่านเอกสารที่ยังอยู่]}
+  - {id: kind, kind: select, label: ทำ, options: [physical image, logical image]}
+  - {id: bl, kind: toggle, label: volume เข้ารหัสด้วย BitLocker, default: true}
+  - {id: key, kind: toggle, label: มี recovery key}
+  - {id: 'on', kind: toggle, label: เครื่องเปิดอยู่และ volume ปลดล็อกแล้ว, default: true}
+  rows:
+  - - {id: disk, label: Disk ต้นทาง}
+  - - {id: lock, label: BitLocker, note: อ่านได้ไหม}
+  - - {id: phy, label: Physical image, note: ทุก sector}
+    - {id: log, label: Logical image, note: ไฟล์ที่มองเห็น}
+  - - {id: ans, label: คำตอบ}
+  edges: [[disk, lock], [lock, phy], [lock, log], [phy, ans], [log, ans]]
+  rules:
+  - {go: [lock]}
+  - when: {kind: logical image, bl: true, key: false, 'on': false}
+    go: [log]
+    steps:
+    - {problem: true, text: เครื่องปิดและไม่มี key จึง mount volume ไม่ได้}
+    result: {status: อ่านไม่ได้, tone: error, at: lock, summary: 'ต้องหา recovery key จาก AD, Entra ID หรือระบบจัดการ key ก่อน'}
+  - when: {kind: logical image, bl: true, key: false, 'on': true}
+    go: [log]
+    steps: [volume เปิดอยู่ จึง copy ไฟล์ที่ถอดรหัสแล้วได้]
+  - when: {kind: logical image, bl: true, key: true}
+    go: [log]
+    steps: [ปลดล็อกด้วย recovery key แล้ว copy ไฟล์]
+  - when: {kind: logical image, bl: false}
+    go: [log]
+    steps: [copy ไฟล์ที่มองเห็นผ่าน file system]
+  - when: {kind: physical image, bl: true, key: false, 'on': true}
+    go: [phy]
+    steps:
+    - {problem: true, text: ได้ทุก sector แต่เป็นข้อมูลที่เข้ารหัส และไม่มี key}
+    result: {status: image อ่านไม่ออก, tone: error, at: phy, summary: 'เครื่องยังเปิดอยู่ อย่าเพิ่งปิด: เก็บ memory ทำ logical image และหา recovery key
+        ก่อน'}
+  - when: {kind: physical image, bl: true, key: false, 'on': false}
+    go: [phy]
+    steps:
+    - {problem: true, text: ได้ทุก sector แต่เป็นข้อมูลที่เข้ารหัส และไม่มี key}
+    result:
+      status: image อ่านไม่ออก
+      tone: error
+      at: phy
+      summary: ปิดเครื่องก่อนหา key ทำให้ได้ image ที่เปิดไม่ได้ เก็บ image ไว้ แล้วหา recovery key จาก AD หรือ Entra ID
+  - when: {kind: physical image, bl: true, key: true}
+    go: [phy]
+    steps: [copy ทุก sector รวม unallocated space แล้วถอดรหัสด้วย key]
+  - when: {kind: physical image, bl: false}
+    go: [phy]
+    steps: [copy ทุก sector รวม unallocated space]
+  - when: {ask: กู้เครื่องมือที่ผู้โจมตีลบ, kind: logical image}
+    steps:
+    - {problem: true, text: logical image ไม่มี unallocated space}
+    result: {status: ตอบไม่ได้, tone: error, at: log, summary: ไฟล์ที่ลบแล้วไม่อยู่ใน logical image การไม่พบจึงไม่ได้แปลว่าไม่เคยมี}
+  - when: {ask: กู้เครื่องมือที่ผู้โจมตีลบ}
+    go: [ans]
+    steps: [carving และดู `$MFT` entry ที่ถูก mark ว่าลบ]
+    result: {status: ทดสอบได้, tone: ok, summary: กู้ได้ถ้ายังไม่ถูกเขียนทับ แต่บน SSD ที่เปิด TRIM ข้อมูลที่ลบมักหายเร็ว}
+  - go: [ans]
+    result: {status: ตอบได้, tone: ok, summary: ไฟล์ที่ยังอยู่อ่านได้จากทั้งสองแบบ logical image เร็วและเล็กกว่า อย่าลืม verify hash}
+cases:
+- {status: image อ่านไม่ออก, at: phy}
+- with: {key: true}
+  status: ทดสอบได้
+  reaches: ans
+- with: {kind: logical image}
+  status: ตอบไม่ได้
+  at: log
+- with: {kind: logical image, ask: อ่านเอกสารที่ยังอยู่}
+  status: ตอบได้
+  reaches: ans
+- with: {kind: logical image, 'on': false}
+  status: อ่านไม่ได้
+  at: lock
+- with: {bl: false}
+  status: ทดสอบได้
+  reaches: ans

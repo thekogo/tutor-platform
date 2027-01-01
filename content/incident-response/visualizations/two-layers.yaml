@@ -1,0 +1,63 @@
+type: flow-simulator
+title: 'ลองไล่ผู้โจมตี: ล้าง Orion แล้วจบไหม'
+description: การตอบสนองต่อ SUNBURST แยกเป็นชั้น implant และชั้น identity เลือกว่าผู้โจมตีไปถึงขั้นไหน และองค์กรถอด Orion, reset รหัสผ่าน, หมุน token-signing
+  certificate หรือไม่ เป็นแบบจำลองเพื่อการเรียนรู้จากรายงานสาธารณะ
+config:
+  inputs:
+  - {id: stage, kind: select, label: ผู้โจมตีไปถึงขั้น, options: [Backdoor ขั้นแรกเท่านั้น, ใช้รหัสผ่านที่ขโมยมา, ขโมย token-signing certificate]}
+  - {id: orion, kind: toggle, label: เก็บหลักฐานแล้วแยก Orion ออก, default: true}
+  - {id: pw, kind: toggle, label: Reset รหัสผ่านที่เกี่ยวข้อง}
+  - {id: cert, kind: toggle, label: หมุน token-signing certificate}
+  rows:
+  - - {id: att, label: ผู้โจมตี}
+  - - {id: imp, label: SUNBURST ใน Orion, note: update ที่ sign ถูกต้อง}
+    - {id: pw, label: รหัสผ่านจริง, note: 'VPN, remote access'}
+    - {id: saml, label: SAML token ปลอม, note: ไม่ต้อง login ที่ IdP}
+  - - {id: org, label: ระบบขององค์กรและ cloud}
+  edges: [[att, imp], [att, pw], [att, saml], [imp, org], [pw, org], [saml, org]]
+  rules:
+  - when: {orion: false}
+    go: [imp, org]
+    steps:
+    - {problem: true, text: backdoor ยังติดต่อ C2 ได้ แม้ signature ของไฟล์ถูกต้อง}
+    result: {status: ยังเข้าได้ทาง Orion, tone: error, at: imp, summary: แยกเครื่องและบล็อก egress หลังเก็บ image กับ memory}
+  - {steps: [ตัดชั้น implant แล้ว]}
+  - when: {pw: false, stage: ใช้รหัสผ่านที่ขโมยมา}
+    go: [pw, org]
+    steps:
+    - {problem: true, text: ผู้โจมตีใช้บัญชีจริง และอาจถอด backdoor ออกเองไปแล้ว}
+    result: {status: ยังเข้าได้ด้วยบัญชีจริง, tone: error, at: pw, summary: ดู login จาก ASN ที่ไม่เคยเห็น และอุปกรณ์ MFA ที่เพิ่งลงทะเบียน}
+  - when: {cert: false, stage: ขโมย token-signing certificate}
+    go: [saml, org]
+    steps:
+    - {problem: true, text: ใช้ certificate ที่ขโมยมาเซ็น token เอง จึงไม่เกี่ยวกับรหัสผ่านของใคร}
+    result: {status: ยังปลอม token ได้, tone: error, at: saml, summary: ต้องหมุน token-signing certificate และตรวจ federation trust ที่ถูกเพิ่ม}
+  - when: {pw: false, stage: ขโมย token-signing certificate}
+    go: [pw, org]
+    steps:
+    - {problem: true, text: หมุน certificate แล้ว แต่รหัสผ่านที่เกี่ยวข้องยังใช้ได้}
+    result: {status: ยังเข้าได้ด้วยบัญชีจริง, tone: error, at: pw, summary: ผู้ที่ขโมย certificate ได้ย่อมมีสิทธิ์สูงมาก่อน จึงต้องถือว่า credential อื่นรั่วด้วย}
+  - when:
+      stage: {not: Backdoor ขั้นแรกเท่านั้น}
+    result: {status: ปิดครบสองชั้นเท่าที่รู้, tone: ok, summary: ต้อง scope ให้ครบและขับไล่พร้อมกัน รวมถึง KRBTGT และ secret อื่น}
+  - result:
+      status: ตัดขั้นแรกได้ แต่ต้องพิสูจน์ต่อ
+      tone: info
+      at: imp
+      summary: องค์กรส่วนใหญ่ที่ได้รับ update ไม่ถูกลงมือขั้นที่สอง แต่ต้องดู DNS log, IdP log และ federation ก่อนสรุปว่าเราเป็นหนึ่งในนั้น
+cases:
+- {status: ตัดขั้นแรกได้ แต่ต้องพิสูจน์ต่อ, at: imp}
+- with: {orion: false}
+  status: ยังเข้าได้ทาง Orion
+  at: imp
+- with: {stage: ใช้รหัสผ่านที่ขโมยมา}
+  status: ยังเข้าได้ด้วยบัญชีจริง
+  at: pw
+- with: {stage: ขโมย token-signing certificate, pw: true}
+  status: ยังปลอม token ได้
+  at: saml
+- with: {stage: ขโมย token-signing certificate, cert: true}
+  status: ยังเข้าได้ด้วยบัญชีจริง
+  at: pw
+- with: {stage: ขโมย token-signing certificate, cert: true, pw: true}
+  status: ปิดครบสองชั้นเท่าที่รู้

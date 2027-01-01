@@ -1,0 +1,57 @@
+type: flow-simulator
+title: 'ลองคัดกรอง: Word เปิด PowerShell'
+description: alert Suspicious PowerShell บน FIN-WS-023 เลือกที่มาของเอกสาร เนื้อหาคำสั่งที่ถอดได้ ผลจาก threat intel และจำนวนเครื่องที่พบ ผลคือคำตัดสินว่าเป็น
+  true positive หรือ benign true positive และต้อง escalate หรือไม่
+config:
+  inputs:
+  - {id: doc, kind: select, label: เอกสารมาจาก, options: [อีเมลภายนอก 3 นาทีก่อน alert, add-in ของบริษัทที่ลงทุกเครื่อง]}
+  - {id: cmd, kind: select, label: คำสั่งที่ถอดได้, options: [ดาวน์โหลดแล้วรันในหน่วยความจำ, เรียกสคริปต์ที่บริษัทเซ็นไว้]}
+  - {id: intel, kind: select, label: threat intel ของปลายทาง, options: [ไม่รู้จัก, อยู่ในรายการอันตราย]}
+  - {id: others, kind: toggle, label: rule เดียวกัน fire บนอีก 2 เครื่องใน 10 นาที, default: true}
+  rows:
+  - - {id: rule, label: อ่าน rule, note: fire เพราะ field ไหน}
+  - - {id: fact, label: เกิดอะไรจริง, note: 'process tree, command'}
+  - - {id: ctx, label: เพิ่มบริบท, note: 'asset, user, intel, history'}
+  - - {id: verdict, label: ตัดสิน}
+  - - {id: esc, label: Escalate, note: ตาม playbook}
+  edges: [[rule, fact], [fact, ctx], [ctx, verdict], [verdict, esc]]
+  rules:
+  - {go: [fact], steps: ['`WINWORD.EXE` เปิด `powershell.exe -w hidden -enc` ข้อนี้เข้ากับทั้ง macro อันตรายและ add-in จึงยังไม่ตัดสินอะไร']}
+  - {go: [ctx]}
+  - when: {intel: ไม่รู้จัก}
+    steps: [intel ไม่รู้จักปลายทาง แปลว่ายังไม่มีใครรายงาน ไม่ได้แปลว่าปลอดภัย]
+  - when: {intel: อยู่ในรายการอันตราย}
+    steps: [intel hit เป็นหลักฐานประกอบเท่านั้น IP อาจเป็น hosting ที่ใช้ร่วมกัน]
+  - when: {doc: add-in ของบริษัทที่ลงทุกเครื่อง, cmd: เรียกสคริปต์ที่บริษัทเซ็นไว้}
+    go: [verdict]
+    steps: [ทั้งที่มาและคำสั่งตรงกับงานที่บริษัทอนุญาต]
+    result: {status: Benign true positive, tone: ok, summary: 'พฤติกรรมเกิดจริงแต่ได้รับอนุญาต tune แคบ ๆ ด้วย parent, path และ signer อย่า disable ทั้ง
+        rule'}
+  - when: {doc: add-in ของบริษัทที่ลงทุกเครื่อง}
+    go: [verdict]
+    steps:
+    - {problem: true, text: 'หลักฐานสองชิ้นขัดกัน: ที่มาและคำสั่งไม่ไปทางเดียวกัน'}
+    result: {status: ยังปิดไม่ได้, tone: info, at: verdict, summary: ตรวจเพิ่ม เช่น signer ของสคริปต์ การเชื่อมต่อของ PowerShell และไฟล์ add-in ถูกแก้หรือไม่}
+  - when: {cmd: เรียกสคริปต์ที่บริษัทเซ็นไว้}
+    go: [verdict]
+    steps:
+    - {problem: true, text: 'หลักฐานสองชิ้นขัดกัน: ที่มาและคำสั่งไม่ไปทางเดียวกัน'}
+    result: {status: ยังปิดไม่ได้, tone: info, at: verdict, summary: ตรวจเพิ่ม เช่น signer ของสคริปต์ และทำไมเอกสารจากภายนอกจึงเรียกสคริปต์ของบริษัทได้}
+  - {go: [verdict], steps: [เอกสารจากภายนอก และคำสั่งดาวน์โหลดแล้วรัน สองชิ้นนี้แยกสมมติฐานได้]}
+  - when: {others: true}
+    go: [esc]
+    steps: [พบหลายเครื่อง เข้าเกณฑ์ escalate]
+    result: {status: 'True positive, escalate', tone: error, summary: น่าจะเป็น phishing campaign เก็บ triage package แยกเครื่องตาม playbook แล้วส่ง timeline
+        ให้ทีม IR}
+  - result: {status: True positive, tone: error, summary: ค้น indicator เดียวกันบนเครื่องอื่นก่อนสรุปว่ามีเครื่องเดียว แล้วเทียบกับเกณฑ์ escalate}
+cases:
+- {status: 'True positive, escalate', reaches: esc}
+- with: {others: false}
+  status: True positive
+  reaches: verdict
+- with: {doc: add-in ของบริษัทที่ลงทุกเครื่อง, cmd: เรียกสคริปต์ที่บริษัทเซ็นไว้, intel: อยู่ในรายการอันตราย}
+  status: Benign true positive
+  reaches: verdict
+- with: {cmd: เรียกสคริปต์ที่บริษัทเซ็นไว้}
+  status: ยังปิดไม่ได้
+  at: verdict
