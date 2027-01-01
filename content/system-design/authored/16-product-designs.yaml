@@ -1,0 +1,795 @@
+lessons:
+  - concept: design-notification-system
+    body_md: |
+      # Design a notification system
+
+      Many services need to tell users things: "your order shipped", "someone commented", "your code is 482913". A notification platform accepts these requests from internal services and delivers them over push, SMS, email and in-app channels, reliably, without spamming users or double-sending.
+
+      ## Key ideas
+
+      **1. Requirements.**
+      - Functional: send to a user (or segment) across channels; templates and localisation; user preferences (opt-outs per category and channel, quiet hours); scheduling; in-app inbox; delivery status.
+      - Non-functional: high throughput with bursts (a marketing campaign to 50M users), reliable at-least-once delivery without visible duplicates, low latency for transactional messages (OTP codes within seconds), prioritisation (OTPs never wait behind a marketing blast), respecting provider rate limits.
+
+      **2. API.**
+      ```
+      POST /v1/notifications
+      { "idempotency_key": "order-123-shipped", "user_id": 42, "category": "order_updates",
+        "template": "order_shipped", "params": {...}, "channels": ["push","email"], "priority": "high" }
+      → 202 Accepted { "notification_id": ... }
+      ```
+      Accept fast (202) and process asynchronously.
+
+      **3. Pipeline.**
+      1. **Ingest API**: validate, dedupe on the idempotency key (store keys with a TTL), persist the request, enqueue it.
+      2. **Orchestrator/router**: load user preferences and contact info (device tokens, email, phone), drop disallowed channels, apply quiet hours (defer), per-user frequency caps, render templates.
+      3. **Per-channel queues** (separate topics or queues per channel and priority): push, SMS, email, in-app.
+      4. **Channel workers** call providers (APNs/FCM for push, an SMS gateway, an email service), respecting each provider's rate limits, with retries with backoff and a **dead-letter queue** for permanent failures.
+      5. **Status tracking**: sent / delivered / opened events from providers' callbacks into a status store. Invalid tokens and bounced emails update the contact data.
+
+      **4. Data.** Preferences per user (key-value, cached); device tokens per user (many devices); a notification log (wide-column, partitioned by user, time-ordered) for the in-app inbox and audits; templates with versions.
+
+      **5. Deep dives.**
+      - *Dedupe*: idempotency key at ingest, plus per-(notification, channel) send records so a retried worker does not send twice.
+      - *Priority isolation*: separate queues and worker pools for transactional vs. bulk, so a 50M-user campaign cannot delay OTPs.
+      - *Bulk campaigns*: expand the segment into per-user tasks in batches, throttled to provider limits and spread over time.
+      - *Provider failover*: secondary SMS and email providers behind circuit breakers.
+      - *Fan-out for in-app*: write to the user's inbox store and push a realtime signal if they are online.
+
+      ## Example
+
+      A campaign to 40M users plus normal transactional traffic of 2,000/s. Push via FCM, rate-limited to, say, 10,000/s for this sender: 40M ÷ 10,000 ≈ 67 minutes to deliver, so the campaign is spread over about an hour on the bulk queue while transactional pushes use a separate high-priority queue and quota. Storage: 40M log rows × 300 B ≈ 12 GB per campaign in the notification log, with a 90-day retention.
+
+      ## Tradeoffs
+
+      At-least-once delivery plus dedupe gives reliability without duplicates, at the cost of storing keys and send records. Strict quiet hours and frequency caps reduce engagement spikes but protect user trust. One generic pipeline is simpler, while per-channel pipelines isolate failures better.
+
+      ## Common mistakes
+
+      - Sending synchronously from the calling service.
+      - One shared queue, where bulk floods delay OTPs.
+      - No idempotency, so retries double-send.
+      - Ignoring preferences and opt-outs (legal risk).
+      - Not cleaning invalid device tokens (wasted calls, provider penalties).
+
+      ## In an interview
+
+      "Ingest with idempotency keys → orchestrator applies preferences, quiet hours, caps and templates → per-channel, per-priority queues → workers with provider rate limits, retries and DLQ → status callbacks." One-liner: *accept fast, decide per user, queue per channel and priority, deliver at least once without duplicates.*
+
+  - concept: design-chat
+    body_md: |
+      # Design a chat and messaging system
+
+      One-to-one and group messaging (WhatsApp, Slack, Messenger): send and receive messages in real time, see history on every device, know what was delivered and read. It combines realtime connections, ordered storage and fan-out.
+
+      ## Key ideas
+
+      **1. Requirements.**
+      - Functional: 1:1 and group chats (say, up to 1,000 members); send text and media; message history on multiple devices; delivery and read receipts; online presence; push notifications when offline.
+      - Non-functional: low latency (< 200 ms within a region), messages never lost once acknowledged, per-conversation ordering, high availability, very high write volume.
+
+      **2. Connections.** Clients hold a **WebSocket** to a *gateway* server. A **presence/routing service** maps user (and device) → gateway, with TTLs refreshed by heartbeats. Gateways are stateful, so the load balancer spreads new connections, and clients reconnect with backoff.
+
+      **3. Send path.**
+      1. The client sends `{client_msg_id, conversation_id, body}` over its socket.
+      2. The chat service **dedupes** on `client_msg_id` (retries are safe), assigns a **server message ID** that orders messages within the conversation (a Snowflake-style ID, or a per-conversation sequence number), and **persists** the message.
+      3. It **acknowledges** to the sender (message shown as "sent").
+      4. It fans out: for each recipient device, look up its gateway and push. For offline devices, send a push notification.
+      5. The recipient's client acknowledges receipt, giving the "delivered" receipt. Opening the chat moves its read pointer, giving "read".
+
+      **4. Storage.** Messages are write-heavy and read by conversation and time, which suits a **wide-column store** partitioned by `(conversation_id, time_bucket)` and clustered by message ID descending. "Load the latest 50" is a single-partition read, and older history pages by cursor. Separate tables: conversations and memberships (relational or key-value), per-user conversation list ordered by last activity, per-user read pointers.
+
+      **5. Groups.** Store each message once per conversation (not per member). Fan-out happens in delivery only: send to the online members' gateways and push to the offline ones. Large groups or channels fan out through async workers in batches.
+
+      **6. Multi-device sync.** Each device tracks the last message ID it has seen per conversation, or a per-user sync cursor over an inbox stream. On reconnect, it fetches everything after its cursor. The socket is a hint, and the store is the truth.
+
+      **7. Deep dives.** Ordering (server-assigned IDs per conversation; clients display by server order, not client clocks); end-to-end encryption (the server stores ciphertext, and keys are per device: the Signal protocol); media (upload via signed URL, send a reference); hot groups; data retention.
+
+      ## Example
+
+      500M daily users, 40 messages/user/day = 20 billion messages/day ≈ **230,000 messages/s** on average, perhaps 1M/s at peak. At ~200 bytes each: 4 TB/day, about 1.5 PB/year before replication. Concurrent connections at peak might be 100M, so at ~200,000 sockets per gateway, about 500 gateway servers. Each message is delivered to about 1.5 devices on average, giving ~350,000 pushes/s through the gateways.
+
+      ## Tradeoffs
+
+      Persist-before-ack adds a few ms but guarantees no loss. A per-conversation sequence gives perfect order but needs a single writer per conversation, while Snowflake IDs avoid coordination but only roughly order messages from different senders. Storing per conversation (rather than per recipient inbox) saves storage and makes multi-device sync a cursor problem.
+
+      ## Common mistakes
+
+      - Delivering over the socket before persisting.
+      - Ordering by client timestamps.
+      - Storing a copy of each group message per member.
+      - Assuming the user is on one device.
+      - No dedupe for client retries, so double-sent messages appear.
+
+      ## In an interview
+
+      "WebSocket gateways + presence registry; chat service dedupes, assigns ordered IDs, persists to a wide-column store partitioned by (conversation, bucket), acks, then routes to recipients' gateways or push; receipts via acks and read pointers; devices sync by cursor." One-liner: *persist, then ack, then fan out; order by server IDs; sync devices by cursor.*
+
+  - concept: design-news-feed
+    body_md: |
+      # Design a social news feed
+
+      The home feed (Twitter/X, Instagram, Facebook): posts from people you follow, newest or best first, loading in well under a second for hundreds of millions of users. It is the standard exercise in read-heavy design and fan-out trade-offs.
+
+      ## Key ideas
+
+      **1. Requirements.**
+      - Functional: publish a post (text, media); follow and unfollow; view a home feed of followees' posts (chronological or ranked), with infinite scroll; like and comment counts shown.
+      - Non-functional: feed load p99 < ~500 ms; reads ≫ writes (perhaps 100:1); new posts visible to followers within seconds to a minute (eventual consistency is fine); highly available; skewed follower counts (celebrities).
+
+      **2. API.**
+      ```
+      POST /v1/posts {text, media_ids}         → 201 {post_id}
+      GET  /v1/feed?cursor=…&limit=20          → {items: [...], next_cursor}
+      POST /v1/users/{id}/follow
+      ```
+
+      **3. Components.**
+      - **Post service**: writes posts to a post store (sharded by post ID or author), time-ordered IDs (Snowflake), media via object storage + CDN.
+      - **Social graph service**: follower and followee edges, both directions (see social-graph modeling).
+      - **Fan-out service**: on a new post, async workers push the post ID into followers' **timelines**: capped lists in a sharded in-memory store (Redis), for example the latest 800 IDs per user.
+      - **Feed service**: on read, fetch the user's timeline IDs, merge with recent posts from followed **celebrities** (not fanned out), filter (deleted, blocked, muted), **hydrate** IDs into posts plus author info plus counts from caches, optionally **rank**, and return a page with a cursor.
+
+      **4. Hybrid fan-out.** Push for normal accounts, pull for accounts above a follower threshold, and skip fan-out to inactive users (rebuild their timeline on return). This bounds both write amplification and read cost.
+
+      **5. Ranking (if required).** Candidates (timeline + celebrities + maybe recommendations) are scored by an engagement model using features like author affinity, recency, post type and engagement so far. Ranking runs at read time on a few hundred candidates, with the final list cached briefly.
+
+      **6. Counts.** Like and comment counts come from sharded or batched counters (eventually consistent), not `COUNT(*)`.
+
+      **7. Deep dives.** Celebrity handling; cache sizing; consistency of deletes (filter at hydration); pagination stability with ranked feeds (snapshot the candidate list per session); hot posts (cache hydrated posts aggressively).
+
+      ## Example
+
+      300M DAU, each opening the feed 10 times/day = 3 billion feed loads/day ≈ **35,000/s** average, perhaps 100,000/s at peak. Posts: 30M/day ≈ 350/s. Average fan-out of 300 followers → ~100,000 timeline inserts/s. Timeline cache: 300M × 800 IDs × 8 B ≈ **1.9 TB** (more with overhead), sharded over dozens of Redis nodes. Hydration: 20 posts per page × 100,000 pages/s = 2M post lookups/s, which must come from caches (a batched multi-get).
+
+      ## Tradeoffs
+
+      Push gives cheap reads and expensive writes. Pull is the reverse. Hybrid has two code paths. A ranked feed gives better engagement, at the cost of compute and less predictable pagination. Bigger cached timelines give deeper scroll without a fallback, at the cost of memory.
+
+      ## Common mistakes
+
+      - Pure push with celebrities, or pure pull at scale.
+      - Storing full posts in timelines.
+      - Counting likes with `COUNT(*)`.
+      - OFFSET pagination.
+      - Forgetting deletes and blocks in precomputed timelines.
+
+      ## In an interview
+
+      "Posts with Snowflake IDs in a sharded store; graph service; async hybrid fan-out into Redis timelines of IDs; feed service merges timeline plus celebrity pulls, filters, hydrates from caches, ranks, and paginates by cursor; counts via batched counters." One-liner: *precompute timelines for the many, pull for the famous, hydrate and rank on read.*
+
+  - concept: design-booking-payments
+    body_md: |
+      # Design a ticket booking and payment system
+
+      Selling seats for concerts, flights or cinemas, and charging money for them. The two absolute invariants: **never sell the same seat twice** and **never charge a customer twice (or lose a payment)**. Everything else is designed around them.
+
+      ## Key ideas
+
+      **1. Requirements.**
+      - Functional: browse events and seat maps; select seats; hold them while paying (for example 10 minutes); pay; receive a confirmed ticket; cancel and refund.
+      - Non-functional: strong consistency for seat state and money; handle on-sale spikes (100× normal traffic); payments are exactly-once from the customer's point of view; full auditability.
+
+      **2. Seat inventory and holds.**
+      - Seat state machine: `AVAILABLE → HELD (by order X, until T) → SOLD`, or back to `AVAILABLE` when the hold expires or is cancelled.
+      - Claim seats with an **atomic conditional update**: `UPDATE seats SET state='HELD', order_id=?, hold_until=now()+10min WHERE event_id=? AND seat_id IN (...) AND state='AVAILABLE'`, inside a transaction, checking that all requested seats were updated (otherwise roll back).
+      - Expired holds are released by a sweeper (or treated as available by the conditional update itself: `... OR (state='HELD' AND hold_until < now())`).
+      - Seat-map reads can be cached (slightly stale is fine). The final claim always goes to the source of truth.
+      - On-sale spikes: a waiting room, and seat maps served from cache. See flash-sale contention.
+
+      **3. Payments.**
+      - Create an **order** (PENDING) tied to the held seats, then a **payment intent** with an **idempotency key** (derived from the order ID) at the payment service provider (PSP: Stripe, Adyen...).
+      - The client completes payment (card details go directly to the PSP, so you never touch raw card data). The PSP confirms through a synchronous response and/or a **webhook**.
+      - Webhooks are delivered at least once and possibly out of order, so handlers are **idempotent** (dedupe by event ID) and drive the order's state machine: `PENDING → PAID → TICKETED`, or `PENDING → FAILED/EXPIRED`.
+      - On PAID: mark seats SOLD (conditional on the hold still belonging to this order) and issue tickets.
+      - Race: the payment succeeds after the hold expired and the seat was resold. Detect it (the conditional update fails), and **refund automatically**. Never allow two owners.
+
+      **4. Ledger.** Record money movements in a **double-entry ledger**: every transaction has entries that sum to zero (debit customer receivable, credit revenue, credit fees payable...). The ledger is append-only (corrections are new entries) and is the basis for audits.
+
+      **5. Reconciliation.** Daily (or continuous) jobs compare the PSP's settlement reports with the internal ledger and orders, and flag mismatches (paid but not ticketed, ticketed but not paid, amount differences) for automated repair or human review.
+
+      **6. Distributed flow.** Inventory, orders, payments and ticketing may be separate services, coordinated by a **saga** (an orchestrated workflow) with compensations: release seats if payment fails, refund if ticketing fails. Every step is idempotent.
+
+      ## Example
+
+      An on-sale: 60,000 seats, 1.5M users in the waiting room, admitted at 5,000/min. Each admitted user holds up to 6 seats for 10 minutes. The conditional updates on the seats table are partitioned by event and section, so contention is spread out. Payments: ~15,000 orders over 30 minutes ≈ 8/s, which is modest. The hard part is the seat contention and the correctness of the state transitions, not throughput.
+
+      ## Tradeoffs
+
+      Short holds turn seats over faster but rush customers. Long holds lock up inventory. Synchronous payment confirmation is simpler for UX, while webhooks are authoritative but asynchronous, so use both, with idempotent handling. Sagas avoid distributed transactions but require careful compensation design.
+
+      ## Common mistakes
+
+      - Check-then-update on seats.
+      - Holding a database lock during payment.
+      - Non-idempotent webhook handlers (double tickets or double refunds).
+      - Trusting the client's "payment succeeded" redirect instead of the PSP's confirmation.
+      - No reconciliation, so silent mismatches accumulate.
+      - Storing card numbers yourself.
+
+      ## In an interview
+
+      "Seats as a state machine with atomic conditional holds plus expiry; order + payment intent with an idempotency key; PSP webhooks drive the order state idempotently; double-entry ledger; reconciliation; a saga with compensations (refund when a late payment loses its seat)." One-liner: *atomic holds for seats, idempotency keys and webhooks for money, a ledger and reconciliation for truth.*
+
+questions:
+  # ── design-notification-system ──
+  - c: design-notification-system
+    d: 1
+    f: design-step
+    q: |
+      An internal service calls the notification API to send "order shipped". How should the API respond?
+    a: Validate and persist the request, enqueue it, and return 202 Accepted at once
+    x:
+      - Call every delivery provider synchronously, and return 200 only after the push and the email have both been sent
+      - Return 500 if any user device is offline
+      - Wait until the user opens the notification
+    why: |
+      Delivery involves preferences, templates and slow external providers, so accepting quickly and processing asynchronously keeps callers decoupled and lets the platform retry.
+  - c: design-notification-system
+    d: 1
+    f: concept-check
+    q: |
+      Why should a notification request carry an **idempotency key** (e.g. "order-123-shipped")?
+    a: So retries or duplicate events don't notify twice
+    x:
+      - To encrypt the notification content
+      - To choose which channel to use, based on a hash of the key
+      - To make the notification arrive faster
+    why: |
+      Callers retry on timeouts, and event streams redeliver. Deduping on a key stored with a TTL turns these duplicates into no-ops, so users get one message.
+    also: [retries-idempotency]
+  - c: design-notification-system
+    d: 1
+    f: concept-check
+    q: |
+      What is a **dead-letter queue** used for in a notification pipeline?
+    a: Parking messages that keep failing, without blocking the rest
+    x:
+      - Storing notifications for users who have died
+      - Sending low-priority notifications late at night, when providers are least busy
+      - Caching templates
+    why: |
+      After a number of retries, a permanently failing message is parked in the DLQ so the queue keeps moving, and engineers can inspect it or replay it later.
+  - c: design-notification-system
+    d: 1
+    f: tradeoff-choice
+    q: |
+      Where should user preferences (opt-outs, quiet hours) be applied?
+    a: In the platform's orchestrator, before a message is queued for a channel
+    x:
+      - In each calling service, each with its own copy of the preference logic
+      - In the delivery provider
+      - Nowhere; users can uninstall the app
+    why: |
+      Centralising preference checks makes them consistent and legally compliant, and saves wasted sends. Duplicating the logic in every caller drifts, and providers do not know your categories.
+  - c: design-notification-system
+    d: 2
+    f: failure-scenario
+    q: |
+      A marketing campaign to 30 million users is enqueued on the same queue as one-time login codes. Users can't log in for 40 minutes because their codes arrive late. What should change?
+    a: Separate queues, worker pools and provider quotas by priority (transactional vs. bulk)
+    x:
+      - Add retries to the login code requests, so that a late code is resent until one arrives
+      - Send the campaign by SMS too, so it finishes faster
+      - Make login codes valid for 2 hours
+    why: |
+      Shared FIFO queues let bulk traffic block urgent messages. Isolating priorities, with dedicated capacity and quotas, means OTPs never wait behind campaigns. Retries just add more messages to the same backlog.
+    also: [overload-control]
+  - c: design-notification-system
+    d: 2
+    f: estimation
+    q: |
+      A push provider allows your app 15,000 sends per second. How long does a campaign to 45 million users take at that limit?
+    a: About 50 minutes
+    x: ["About 5 minutes", "About 8 hours", "About 50 seconds"]
+    why: |
+      45,000,000 ÷ 15,000 = 3,000 s = 50 minutes. Large campaigns must be throttled and spread out, and transactional traffic needs its own quota.
+  - c: design-notification-system
+    d: 2
+    f: failure-scenario
+    q: |
+      A push worker sends a notification, then crashes before recording "sent". On restart, the message is retried and the user gets it twice. How do you prevent this?
+    a: Record sends per (notification, channel, device) idempotently, and use provider collapse keys
+    x:
+      - Never retry failed workers, accepting that some notifications are lost when a worker crashes
+      - Send each notification twice on purpose so users get used to it
+      - Use a longer visibility timeout
+    why: |
+      At-least-once processing needs idempotent sends. A send record, checked and claimed before the call, plus provider-side dedupe or collapse IDs where available, prevents visible duplicates without losing messages.
+  - c: design-notification-system
+    d: 2
+    f: design-step
+    q: |
+      Users have several devices, and push tokens become invalid when apps are uninstalled. What should happen when the provider reports a token as invalid?
+    a: Remove or deactivate the token in the contact store, so future sends skip it
+    x:
+      - Retry the token every hour, forever
+      - Delete the user's account entirely, together with every other device token they have registered
+      - Ignore the response
+    why: |
+      Cleaning invalid tokens avoids wasted calls and provider penalties, and keeps delivery metrics accurate. Endless retries waste capacity.
+  - c: design-notification-system
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A user receives 25 "someone liked your post" pushes in an hour after a post goes viral. What feature addresses this?
+    a: Per-user caps and digests ("Ana and 24 others...")
+    x:
+      - Send all 25 pushes, since every like matters to the user
+      - Turn off like notifications for every user permanently
+      - Move like notifications to SMS
+    why: |
+      Caps and aggregation protect users from spam and reduce opt-outs. Batching similar events into one digest keeps the information while cutting noise.
+  - c: design-notification-system
+    d: 3
+    f: tradeoff-choice
+    q: |
+      The primary SMS provider starts timing out on 50% of requests. OTP delivery must stay fast. What design handles this?
+    a: A circuit breaker that fails over to a second SMS provider
+    x:
+      - Retry each OTP five times on the primary provider before giving up and reporting a failure
+      - Pause OTPs until the provider recovers
+      - Switch OTPs to email permanently
+    why: |
+      A breaker stops wasting time on a failing dependency, and a secondary provider keeps critical traffic flowing. Hammering a degraded provider with retries makes it worse and delays every OTP.
+    also: [retries-idempotency]
+  - c: design-notification-system
+    d: 3
+    f: design-step
+    q: |
+      A user in Tokyo has quiet hours from 22:00 to 08:00. A non-urgent notification is generated at 23:30 their time. What should the orchestrator do?
+    a: Schedule it for delivery after 08:00 local time (delayed queue/scheduler)
+    x:
+      - Drop it permanently, since the user did not want notifications during quiet hours
+      - Send it immediately, since quiet hours are only a suggestion
+      - Send it at 08:00 server time, whatever the user's time zone
+    why: |
+      Quiet hours defer rather than discard, using the user's own time zone. A delayed queue or scheduler releases the message at the right time. Urgent categories such as security alerts may be exempt.
+    also: [task-scheduling-workflows]
+  - c: design-notification-system
+    d: 3
+    f: estimation
+    q: |
+      A platform keeps an in-app notification log of 2 billion notifications per day, about 400 bytes each, for 90 days, with 3× replication. Roughly how much storage is that?
+    a: About 216 TB
+    x: ["About 72 TB", "About 2 PB", "About 800 GB"]
+    why: |
+      2 × 10⁹ × 400 B = 800 GB/day, × 90 = 72 TB, × 3 = 216 TB. That is a good fit for a wide-column store partitioned by user and time, with TTL-based expiry. 72 TB forgets the replication.
+
+  # ── design-chat ──
+  - c: design-chat
+    d: 1
+    f: design-step
+    q: |
+      In a chat send path, what is the correct order of steps?
+    a: Persist the message, acknowledge the sender, then deliver to recipients
+    x:
+      - Deliver to recipients first, then persist the message if they all received it
+      - Acknowledge the sender, deliver, and persist the message later in a nightly batch
+      - Deliver only, without persisting
+    why: |
+      Persisting before acknowledging means a crash can never lose a message the sender saw as sent, and recipients who miss the live push catch up from the store.
+  - c: design-chat
+    d: 1
+    f: concept-check
+    q: |
+      Why should messages be ordered by **server-assigned** IDs rather than client timestamps?
+    a: Client clocks are skewed and can be changed by users
+    x:
+      - Client timestamps are too large to store
+      - Servers can send messages faster than clients can produce timestamps for them
+      - Ordering does not matter in chat
+    why: |
+      Two clients' clocks may disagree by seconds or minutes, and users can change them. A server-assigned per-conversation order is the same for everyone.
+    also: [clocks-ordering]
+  - c: design-chat
+    d: 1
+    f: concept-check
+    q: |
+      How are "delivered" and "read" receipts typically produced?
+    a: Delivered when the recipient device acks receipt; read when the user's read pointer moves past it
+    x:
+      - Both are set when the server stores the message
+      - Read receipts are guessed from how long the app was open, using a model trained on past sessions
+      - The sender's device marks them after a fixed delay
+    why: |
+      Receipts reflect real events: a device acknowledgement for delivered, and the user viewing the conversation (advancing a read pointer) for read. These are then relayed to the sender.
+  - c: design-chat
+    d: 1
+    f: tradeoff-choice
+    q: |
+      How should a message to a 500-member group be stored?
+    a: Once per conversation, with delivery fanned out to members
+    x:
+      - Once per member, in each member's inbox
+      - Only on the sender's device
+      - Once per member device, so that every phone and laptop has its own server-side copy
+    why: |
+      Storing once and fanning out delivery avoids multiplying storage by group size. Each member's devices track a cursor into the conversation.
+  - c: design-chat
+    d: 2
+    f: estimation
+    q: |
+      A chat app has 200 million daily users sending 50 messages each per day. What is the average message rate?
+    a: About 116,000 per second
+    x: ["About 11,600 per second", "About 1.2 million per second", "About 2,300 per second"]
+    why: |
+      2 × 10⁸ × 50 = 10¹⁰ messages per day, ÷ 86,400 ≈ 116,000/s, with peaks several times higher. That points to a write-scalable store and partitioned processing.
+  - c: design-chat
+    d: 2
+    f: design-step
+    q: |
+      Which storage layout fits chat messages best at scale?
+    a: Wide-column, partitioned by (conversation_id, time bucket), clustered by message ID descending
+    x:
+      - One relational table on a single primary, indexed by message ID
+      - A document per user containing every message they ever received, appended on each delivery
+      - A graph database linking consecutive messages
+    why: |
+      This layout spreads huge write volumes, keeps partitions bounded, and makes "latest N in a conversation" a single sequential read. A single primary cannot absorb the writes, and per-user documents grow without bound.
+    also: [nosql-choice]
+  - c: design-chat
+    d: 2
+    f: failure-scenario
+    q: |
+      A client sends a message, the connection drops before the ack arrives, and the client resends. The recipient sees the message twice. What prevents this?
+    a: A client-generated message ID that the server dedupes on
+    x:
+      - Never resend messages; tell the user to retype them
+      - The recipient's app hides any message that is identical to the one immediately before it
+      - A longer WebSocket timeout
+    why: |
+      The client cannot know whether the first send was stored, so retrying must be safe. Deduping on client_msg_id makes the retry return the original stored message. Hiding identical consecutive messages would also hide genuine repeats.
+    also: [retries-idempotency]
+  - c: design-chat
+    d: 2
+    f: design-step
+    q: |
+      A user has a phone, a laptop and a tablet. The laptop was asleep for 2 days. How does it catch up when it wakes?
+    a: It sends its last-seen cursor per conversation (or per inbox) and fetches everything after it
+    x:
+      - The server re-sends every message from the past 2 days over the socket to all three devices
+      - It copies the history from the phone over Bluetooth
+      - It only shows messages that arrive from now on
+    why: |
+      Each device keeps its own cursor into the durable store, so catching up means fetching after the cursor. The live socket only carries new traffic.
+  - c: design-chat
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A recipient is offline when a message arrives. What should the system do?
+    a: Store it, send a push, and deliver on reconnect by cursor
+    x:
+      - Drop the message, since the recipient is not connected
+      - Keep retrying the dead socket every second until the user comes back online
+      - Ask the sender to try again later
+    why: |
+      Durable storage plus a push notification informs the user, and the reconnect sync delivers the content. Messages must never depend on the recipient being online.
+    also: [design-notification-system]
+  - c: design-chat
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A messaging product must offer end-to-end encryption. How does this change the server's role?
+    a: The server stores and routes ciphertext, and clients hold per-device keys
+    x:
+      - The server decrypts each message to index it for search, then re-encrypts it before delivery
+      - Encryption is applied only on the network link, and the server keeps plaintext
+      - Each conversation shares one password stored on the server
+    why: |
+      With E2EE the server never sees plaintext. It relays and stores opaque blobs and distributes public keys. Server-side search and content moderation become impossible or must move to the client.
+  - c: design-chat
+    d: 3
+    f: failure-scenario
+    q: |
+      A huge public group (100,000 members) has bursts of messages. The chat service fans out each message synchronously to every online member before acknowledging the sender, and send latency reaches 10 seconds. What should change?
+    a: Persist and ack first, then fan out in async batches
+    x:
+      - Limit all groups to 10 members
+      - Send group messages over SMS instead, which scales better for large groups
+      - Store a copy per member synchronously before acknowledging
+    why: |
+      The sender only needs to know the message is durably stored. Delivery to 100k members can proceed in parallel batches afterwards. Per-member synchronous copies are slower still.
+    also: [fanout-patterns]
+  - c: design-chat
+    d: 3
+    f: estimation
+    q: |
+      Peak concurrent connections are 80 million, and each gateway holds 200,000 WebSocket connections at a safe load. You also want to survive losing 10% of gateways. About how many gateways are needed?
+    a: About 450
+    x: ["About 40", "About 4,000", "About 400"]
+    why: |
+      80M ÷ 200k = 400 gateways at full load, and with 10% spare capacity for failures, 400 ÷ 0.9 ≈ 445, so about 450. 400 leaves no room for reconnects when servers fail.
+    also: [realtime-transport]
+
+  # ── design-news-feed ──
+  - c: design-news-feed
+    d: 1
+    f: concept-check
+    q: |
+      Why is a social news feed considered a **read-heavy** system?
+    a: Users open the feed often but post rarely
+    x:
+      - Each post is edited many times after publishing
+      - The feed is only read by administrators
+      - Posts must be written to disk several times
+    why: |
+      Feed loads often outnumber posts by 100:1 or more, which is why designs precompute timelines and cache hydrated posts.
+  - c: design-news-feed
+    d: 1
+    f: design-step
+    q: |
+      What does the feed service do with the post IDs it gets from a user's cached timeline?
+    a: Filters them, then hydrates them into posts from caches
+    x:
+      - Returns the raw IDs to the client, which renders them as numbers in the feed
+      - Re-runs fan-out for each ID
+      - Deletes the IDs after reading
+    why: |
+      Timelines hold IDs only, so the content stays canonical (edits and deletes apply everywhere). Hydration assembles what the client shows, using batched cache lookups for speed.
+  - c: design-news-feed
+    d: 1
+    f: tradeoff-choice
+    q: |
+      How should like counts on feed posts be produced?
+    a: From pre-aggregated counters updated asynchronously (sharded or batched)
+    x:
+      - With COUNT(*) on the likes table for each post on every feed load
+      - From the number of times the post appears in other users' timelines
+      - They should not be shown
+    why: |
+      COUNT(*) per post per load is far too expensive at feed scale. Maintained counters give fast reads at the cost of a few seconds of staleness.
+    also: [counting-at-scale]
+  - c: design-news-feed
+    d: 1
+    f: concept-check
+    q: |
+      In a hybrid feed design, which accounts' posts are **pulled** at read time instead of fanned out?
+    a: Accounts with very large follower counts (above a threshold)
+    x:
+      - Accounts with no followers
+      - Every account that posted in the last hour, regardless of how many followers it has
+      - Accounts that use the mobile app
+    why: |
+      Fanning out a celebrity's post costs millions of writes. Pulling a few high-follower accounts per reader and merging them at read time is much cheaper.
+    also: [feed-generation]
+  - c: design-news-feed
+    d: 2
+    f: estimation
+    q: |
+      200 million daily users open the feed 12 times per day. What is the average feed-load rate?
+    a: About 28,000 per second
+    x: ["About 2,800 per second", "About 280,000 per second", "About 2.4 million per second"]
+    why: |
+      2 × 10⁸ × 12 = 2.4 × 10⁹ loads/day, ÷ 86,400 ≈ 27,800/s. Peaks may be 3-4× that, which is why reads must be cache-served.
+  - c: design-news-feed
+    d: 2
+    f: estimation
+    q: |
+      At 100,000 feed loads per second, each page shows 20 posts that must be hydrated. How many post lookups per second does hydration need?
+    a: About 2 million per second
+    x: ["About 100,000 per second", "About 20 million per second", "About 5,000 per second"]
+    why: |
+      100,000 × 20 = 2,000,000 post lookups/s. That is why hydrated posts live in a large distributed cache with batched multi-gets. 100,000 counts pages, not posts.
+  - c: design-news-feed
+    d: 2
+    f: failure-scenario
+    q: |
+      A ranked feed uses offset pagination. As new posts arrive and scores change between requests, users see duplicates and miss posts while scrolling. What fixes this?
+    a: Snapshot the ranked candidates per session and paginate through it with a cursor
+    x:
+      - Rerank the entire feed on every page request, using the newest scores each time
+      - Use page numbers with larger pages
+      - Disable scrolling
+    why: |
+      Ranked results shift between requests, so offsets point at different items. Freezing the candidate order for the session (or a time-bounded cursor) makes scrolling stable. Reranking on every page is exactly what causes the problem.
+  - c: design-news-feed
+    d: 2
+    f: design-step
+    q: |
+      A user follows a new account. What should their feed show, and how?
+    a: Backfill a few of its recent posts asynchronously, then fan out new ones
+    x:
+      - Rebuild the user's whole timeline synchronously before the follow request returns
+      - Show nothing from that account until it posts something new
+      - Copy the account's entire posting history into the user's timeline
+    why: |
+      A small asynchronous backfill makes the follow feel immediate without blocking the request. A full rebuild or copying the whole history is wasteful.
+  - c: design-news-feed
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Product wants posts ranked by predicted engagement rather than time. Where does ranking fit in the design?
+    a: At read time, scoring a few hundred candidates
+    x:
+      - At write time: each post gets one global score shared by every follower
+      - In the client, after downloading every post from every followee
+      - In the database, as an ORDER BY over all posts in the system
+    why: |
+      Engagement predictions depend on the viewer and on fresh signals, so ranking happens per request on a bounded candidate set. A global score cannot personalise, and downloading or sorting everything does not scale.
+    also: [matching-recommendations]
+  - c: design-news-feed
+    d: 3
+    f: estimation
+    q: |
+      40 million posts per day, average follower count 250, pure push fan-out. Each timeline insert is ~100 bytes of work in Redis, including overhead. Roughly how many inserts per second, and how much data written per day?
+    a: About 116,000 inserts/s and about 1 TB written per day
+    x:
+      - About 460 inserts/s and about 4 GB per day
+      - About 11.6 million inserts/s and about 100 TB per day
+      - About 116,000 inserts/s and about 10 GB per day
+    why: |
+      40M × 250 = 10¹⁰ inserts/day, ÷ 86,400 ≈ 116,000/s. 10¹⁰ × 100 B = 10¹² B ≈ 1 TB of writes per day (timelines are capped, so the stored size stays bounded). Manageable on average, which is why the real concern is celebrity spikes.
+  - c: design-news-feed
+    d: 3
+    f: failure-scenario
+    q: |
+      After a celebrity with 60 million followers posts, timeline fan-out falls behind and normal users' posts take 15 minutes to appear. The design is pure push. What is the most effective change?
+    a: Stop fanning out accounts above a follower threshold; pull and merge their posts at read time
+    x:
+      - Give the fan-out workers twice as many CPUs, so that the backlog clears faster after each post
+      - Make celebrity posts visible only to their most active followers
+      - Rate-limit how often celebrities can post
+    why: |
+      The hybrid model removes the huge fan-out jobs entirely, and readers merge the few celebrity feeds they follow cheaply. More CPU helps a little but scales poorly with the next bigger account. Product restrictions do not fix the architecture.
+  - c: design-news-feed
+    d: 3
+    f: design-step
+    q: |
+      A post is deleted by its author. It exists in 2 million cached timelines and in the hydrated-post cache. What is the correct handling?
+    a: Mark deleted in the post store, invalidate its cache entry, filter at hydration, clean timelines lazily
+    x:
+      - Synchronously remove the ID from all 2 million timelines before confirming the delete to the author
+      - Leave it visible until the timeline caches expire
+      - Rebuild every follower's timeline from scratch
+    why: |
+      Hydration always consults the canonical post (its cache entry is invalidated), so the deletion takes effect at once. Stale IDs are removed lazily or in the background. Synchronous mass removal makes deletes slow and fragile.
+
+  # ── design-booking-payments ──
+  - c: design-booking-payments
+    d: 1
+    f: concept-check
+    q: |
+      Why are seats put into a **HELD** state with an expiry before payment?
+    a: To reserve them during payment while letting abandoned holds return to sale
+    x:
+      - To let several customers pay for the same seat and keep the fastest payment
+      - Because payment providers require it
+      - To make seat maps load faster
+    why: |
+      A hold gives the buyer exclusive time to pay without long database locks, and the expiry prevents abandoned checkouts from blocking inventory forever.
+  - c: design-booking-payments
+    d: 1
+    f: concept-check
+    q: |
+      Why must payment webhook handlers be **idempotent**?
+    a: Providers deliver webhooks at least once, possibly repeated and out of order
+    x:
+      - Webhooks always arrive exactly once and in order
+      - Idempotent handlers make payments clear faster at the bank, because the card network trusts them
+      - It is required to encrypt the webhook payload
+    why: |
+      Retries and redeliveries are normal. Deduping by event ID and driving a state machine that ignores invalid transitions prevents double tickets or double refunds.
+  - c: design-booking-payments
+    d: 1
+    f: concept-check
+    q: |
+      What property defines a **double-entry ledger**?
+    a: Each transaction's debits and credits sum to zero
+    x:
+      - Every payment is recorded twice in the same account
+      - Entries can be edited in place to fix mistakes, as long as the edit is logged somewhere
+      - Each customer has two balances
+    why: |
+      Balanced entries make inconsistencies detectable, and an append-only log (corrections as new entries) gives a complete audit trail.
+  - c: design-booking-payments
+    d: 1
+    f: tradeoff-choice
+    q: |
+      How should card details be handled in a booking system?
+    a: Sent by the client straight to the PSP; your servers never see them
+    x:
+      - Stored encrypted in your orders table for faster repeat purchases
+      - Logged in plain text for debugging payment failures
+      - Emailed to the finance team for manual processing
+    why: |
+      Letting the PSP collect card data keeps you out of most PCI-DSS scope and removes a major breach risk. Storing or logging card numbers yourself is both dangerous and heavily regulated.
+  - c: design-booking-payments
+    d: 2
+    f: failure-scenario
+    q: |
+      A customer's hold expires at 10:10. Their payment confirmation arrives at 10:11, after the seat was held and bought by someone else. What should the system do?
+    a: The SOLD update fails since the hold isn't theirs; refund them
+    x:
+      - Give both customers the same seat and sort it out at the venue
+      - Cancel the second customer's ticket, because the first customer started paying earlier
+      - Keep the money and issue no ticket
+    why: |
+      The invariant "one owner per seat" wins, so the late payment is detected by the failed conditional transition and compensated with a refund (or another seat, if offered). Taking money with no ticket or double-selling breaks trust and the law.
+  - c: design-booking-payments
+    d: 2
+    f: design-step
+    q: |
+      A customer clicks "Pay" twice quickly, or the client retries after a timeout. How do you make sure they are charged only once?
+    a: Create the payment with an idempotency key tied to the order
+    x:
+      - Disable the Pay button for 2 seconds, which removes the need for any server-side handling
+      - Charge twice and refund once automatically
+      - Ask the bank to detect duplicates
+    why: |
+      A stable idempotency key (for example, derived from the order ID) makes repeated create-payment calls safe end to end. UI debouncing helps but cannot cover network retries.
+    also: [case-stripe-idempotency]
+  - c: design-booking-payments
+    d: 2
+    f: failure-scenario
+    q: |
+      After payment, the user's browser is redirected to /success?order=123, and the server marks order 123 as PAID on that request. Fraudsters visit /success URLs without paying. What is the flaw?
+    a: Payment state must come from the PSP, not a client redirect
+    x:
+      - The success URL should use POST instead of GET, which would stop the fraudsters
+      - Order IDs should be longer
+      - The success page needs a CAPTCHA
+    why: |
+      Anything the client sends can be forged. Only the PSP's signed webhook, or a server-side query to the PSP, proves the payment. The redirect is just for UX.
+  - c: design-booking-payments
+    d: 2
+    f: concept-check
+    q: |
+      What does **reconciliation** catch in a payments system?
+    a: Mismatches between PSP settlement reports, the internal ledger and order states
+    x:
+      - Slow database queries
+      - Users who forgot their passwords and need help logging in to see their tickets
+      - Duplicate seat maps
+    why: |
+      Despite idempotency and webhooks, edge cases slip through (lost webhooks, bugs, partial failures). Comparing independent records regularly finds and fixes them before they pile up.
+  - c: design-booking-payments
+    d: 2
+    f: tradeoff-choice
+    q: |
+      Inventory, orders, payments and ticketing are separate services. How should a purchase be coordinated across them?
+    a: An orchestrated saga with idempotent steps and compensations
+    x:
+      - A two-phase commit across all four services and the external PSP
+      - Each service updates the others' databases directly
+      - Run each step independently, with no coordination at all
+    why: |
+      A saga sequences local transactions and defines how to undo earlier steps when later ones fail. 2PC cannot include an external PSP and blocks on failures, and shared databases couple the services.
+    also: [task-scheduling-workflows]
+  - c: design-booking-payments
+    d: 3
+    f: design-step
+    q: |
+      A customer selects 4 adjacent seats. Two are taken by someone else at the same moment. How should the hold be applied?
+    a: Hold all 4 conditionally in one transaction, or roll back
+    x:
+      - Hold the seats one by one, and keep whichever ones succeed
+      - Hold all 4 without any conditions, overwriting the other customer's selection
+      - Ask the other customer to release the seats
+    why: |
+      Group bookings are all or nothing: checking the number of updated rows inside a transaction gives atomicity, so the customer never ends up with 2 scattered seats. Overwriting breaks the invariant.
+    also: [transactions-isolation]
+  - c: design-booking-payments
+    d: 3
+    f: failure-scenario
+    q: |
+      Ledger entries are written by the payment service, but a bug occasionally records a payment twice. Finance finds the totals don't match the PSP's reports at month end. Which combination would have caught and prevented this sooner?
+    a: Idempotent ledger writes (unique key per PSP event) plus daily reconciliation
+    x:
+      - Editing the ledger in place at month end to make the totals match the PSP's reports
+      - Storing the ledger in a spreadsheet maintained by hand by the finance team
+      - Writing ledger entries only once a month
+    why: |
+      A uniqueness constraint per external event prevents duplicate entries, and daily reconciliation flags any mismatch within a day. Editing in place destroys the audit trail.
+  - c: design-booking-payments
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Seat holds last 10 minutes. On-sale analytics show many users take 12-15 minutes, and holds expire mid-payment, causing failed bookings and refunds. Others abandon carts, keeping seats locked. What is a balanced change?
+    a: Extend the hold once payment starts; keep browsing holds short
+    x:
+      - Make all holds last 2 hours
+      - Remove holds entirely and let the payment decide who gets each seat
+      - Shorten holds to 2 minutes, so that more seats are freed quickly
+    why: |
+      Users who are actively paying get the time they need, while browsing holds stay short so abandoned carts free seats quickly. Long holds lock up inventory, and no holds means paying for seats that may be gone.

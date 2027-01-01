@@ -1,0 +1,34 @@
+type: calculator
+title: "ลองปรับ: ผลต่างราคากับผลต่างปริมาณ"
+description: >-
+  มาตรฐานวัตถุดิบ 2 กก. ต่อหน่วย กก. ละ 50 บาท งบคงที่ 10,000 หน่วย ปรับผลผลิตจริง วัตถุดิบที่ใช้จริง และราคาที่ซื้อได้
+  แล้วดูผลต่างราคา ผลต่างปริมาณ และผลต่างเทียบงบยืดหยุ่น ค่าบวกคือไม่พึงพอใจ (U) ค่าลบคือพึงพอใจ (F)
+config:
+  inputs:
+    - {id: out, kind: range, label: ผลผลิตจริง, min: 8000, max: 13000, step: 500, default: 11000, unit: " หน่วย"}
+    - {id: kg, kind: range, label: วัตถุดิบที่ใช้จริง, min: 15000, max: 28000, step: 500, default: 23000, unit: " กก."}
+    - {id: price, kind: range, label: ราคาซื้อจริงต่อ กก., min: 42, max: 58, step: 1, default: 48, unit: " บาท"}
+  values:
+    - {id: actual, label: ต้นทุนจริง, formula: kg * price, unit: " บาท"}
+    - {id: flex, label: งบยืดหยุ่น, formula: out * 100, unit: " บาท"}
+    - {id: static, label: ต่างจากงบคงที่, formula: actual - 1000000, unit: " บาท"}
+    - {id: pv, label: ผลต่างราคา, formula: (price - 50) * kg, unit: " บาท"}
+    - {id: qv, label: ผลต่างปริมาณ, formula: (kg - 2 * out) * 50, unit: " บาท"}
+    - {id: total, label: รวมเทียบงบยืดหยุ่น, formula: pv + qv, unit: " บาท"}
+  chart:
+    kind: bar
+    label: ผลต่าง (ขวาของศูนย์คือเกินมาตรฐาน)
+    unit: " บาท"
+    highlight: ไม่พึงพอใจ (U)
+    bars:
+      - {label: ผลต่างราคา, to: pv, highlight: pv > 0}
+      - {label: ผลต่างปริมาณ, to: qv, highlight: qv > 0}
+      - {label: รวม, to: total, highlight: total > 0}
+  messages:
+    - {when: pv < 0 and qv > 0, tone: info, text: "ซื้อถูกกว่ามาตรฐานแต่ใช้เปลืองกว่า ยอดรวม {{total}} กลบปัญหาไว้ ควรถามว่าของถูกคุณภาพต่ำจนเสียมากหรือไม่"}
+    - {when: pv > 0 and qv < 0, tone: info, text: "ซื้อแพงกว่าแต่ใช้น้อยกว่า อาจเป็นเพราะคุณภาพดีขึ้น ดูยอดรวม {{total}} ก่อนตำหนิฝ่ายจัดซื้อ"}
+    - {when: pv > 0 or qv > 0, tone: error, text: "มีแต่ผลต่างไม่พึงพอใจ เกินงบยืดหยุ่น {{total}} แยกถามฝ่ายจัดซื้อเรื่องราคาและฝ่ายผลิตเรื่องปริมาณ"}
+    - {tone: ok, text: "ไม่มีผลต่างที่ไม่พึงพอใจ ลองเพิ่มผลผลิตดู งบยืดหยุ่นขยับตาม แต่งบคงที่ไม่ขยับ"}
+cases:
+  - {values: {actual: 1104000, flex: 1100000, static: 104000, pv: -46000, qv: 50000, total: 4000}, tone: info}
+  - {with: {price: 50, kg: 22000}, values: {pv: 0, qv: 0, total: 0}, tone: ok}

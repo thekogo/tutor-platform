@@ -1,0 +1,801 @@
+lessons:
+  - concept: requirements-clarification
+    body_md: |
+      # Requirements clarification and invariants
+
+      Every system design starts with the same failure mode: building the wrong thing well. Clarifying requirements is the step that prevents it, and in an interview it is the step that is graded first.
+
+      ## Key ideas
+
+      **1. Name the actors and the core operations.** List who uses the system and the two or three operations that matter most. For a link shortener: a *creator* makes links, a *visitor* follows them, an *operator* disables abusive ones. Everything else (custom aliases, dashboards, QR codes) is a candidate feature you explicitly put in or out of scope.
+
+      **2. Find the invariants.** An invariant is something that must *always* be true, whatever fails. Examples:
+      - A short code maps to at most one destination; creating a link must never silently overwrite another.
+      - A payment is captured at most once.
+      - A seat is sold to at most one person.
+
+      Invariants tell you where you need strong consistency, transactions or uniqueness constraints, and where eventual consistency is fine.
+
+      **3. Identify the source of truth.** Decide which store is authoritative for each piece of data and which copies (caches, search indexes, analytics tables) are derived and may lag. Then ask *how stale may a derived copy be?* ("a disabled link may keep redirecting for at most 60 seconds").
+
+      **4. Split synchronous from asynchronous work.** What must finish before the user gets a response, and what can happen later? A redirect must look up the destination now; updating the click dashboard can happen seconds later from an event.
+
+      **5. Put numbers and boundaries in the brief.** Scale (users, requests per day, peak factor), data size and retention, latency targets, availability target, privacy constraints, and what is out of scope.
+
+      ## Example
+
+      Prompt: "Design a pastebin." A good clarification pass produces a short brief:
+
+      | Area | Decision |
+      |---|---|
+      | Actors | Author (creates paste), reader (views), operator (takes down) |
+      | Core ops | create paste, read paste by ID |
+      | Invariants | IDs are unique; a paste is immutable after creation; taken-down pastes never served from origin |
+      | Source of truth | metadata in a database, content in object storage; CDN copies are derived |
+      | Sync vs. async | store content + metadata before returning the ID; view counts async |
+      | Numbers | 1M new pastes/day, 10:1 read/write, max 1 MB, retained 1 year by default |
+      | Out of scope | editing, syntax highlighting service, user accounts |
+
+      With this brief the design almost writes itself: a write path that must be durable, a read path that is cacheable, and an async counter.
+
+      ## Tradeoffs
+
+      Clarification costs time. In a 45-minute interview spend about 5 minutes on it; in real projects, a one-page brief. Too little and you design for imaginary requirements; too much and you never reach the design. When the interviewer says "you decide", state an assumption out loud and move on.
+
+      ## Common mistakes
+
+      - Jumping straight to "we'll use Kafka and Cassandra" before knowing the operations.
+      - Listing features but no invariants, so consistency decisions later look arbitrary.
+      - Treating every piece of data as equally critical instead of separating the source of truth from derived copies.
+      - Making everything synchronous, so a slow analytics write blocks the user-facing path.
+      - Never writing down what is out of scope, so the design keeps growing.
+
+      ## In an interview
+
+      Open with: "Let me confirm the core use cases, the scale and what must never go wrong." Interviewers probe whether you can find the one or two invariants that drive the design and whether you push non-critical work off the hot path. One-liner: *actors, operations, invariants, source of truth, sync vs. async, numbers, out of scope.*
+
+  - concept: non-functional-requirements
+    body_md: |
+      # Non-functional requirements: availability, durability, consistency, cost
+
+      Functional requirements say *what* the system does. Non-functional requirements (NFRs) say *how well*: how often it may be down, how much data it may lose, how fresh reads must be, how fast, and at what cost. They drive almost every architectural choice.
+
+      ## Key ideas
+
+      **Availability** is the fraction of time the system serves requests successfully. Translate "nines" into downtime:
+
+      | Target | Downtime per year | per 30 days |
+      |---|---|---|
+      | 99% | ~3.65 days | ~7.2 hours |
+      | 99.9% | ~8.8 hours | ~43 minutes |
+      | 99.99% | ~53 minutes | ~4.3 minutes |
+      | 99.999% | ~5.3 minutes | ~26 seconds |
+
+      Components in series multiply: two 99.9% dependencies on the critical path give ~99.8%. Redundant components in parallel improve it: two independent 99% replicas give 1 − 0.01² = 99.99% (if failures really are independent).
+
+      **Durability** is the probability that acknowledged data is not lost. It is separate from availability: a system can be down (unavailable) without losing data, and it can be up while having silently lost data. Durability comes from replication across failure domains, checksums and backups.
+
+      **RPO and RTO.** Recovery Point Objective = how much data (in time) you may lose; Recovery Time Objective = how long recovery may take. Async replication gives RPO > 0; synchronous replication can give RPO = 0 at a latency cost.
+
+      **Consistency** here means how fresh and ordered reads are: strong (every read sees the latest write) vs. eventual (replicas converge). Strong consistency usually costs latency and availability during partitions.
+
+      **Latency** is specified by percentiles, not averages: "p99 < 200 ms" means 99% of requests finish within 200 ms. Tail latency matters because one user request often touches many services.
+
+      **Cost** is a real requirement. Three replicas triple storage; cross-region traffic is billed; an always-on cluster costs money at 3 a.m.
+
+      ## Example
+
+      A checkout API calls auth (99.95%), inventory (99.9%) and payments (99.9%) in series. Combined availability ≈ 0.9995 × 0.999 × 0.999 ≈ 0.9975, i.e. ~99.75%, about 1.8 hours of downtime per month, worse than any single dependency. Options: make inventory checks asynchronous with a reservation, add a fallback, or accept the number explicitly.
+
+      ## Tradeoffs
+
+      Each extra nine roughly multiplies cost and complexity: more regions, automated failover, on-call. Stronger consistency means more coordination and higher latency. Higher durability means more copies and slower writes if acknowledged synchronously. Good designs pick different targets for different data: a bank balance needs strong consistency and RPO = 0; a "like" count can be eventually consistent and lose a few seconds.
+
+      ## Common mistakes
+
+      - Saying "highly available and strongly consistent" without numbers.
+      - Confusing availability with durability.
+      - Using average latency instead of percentiles.
+      - Forgetting that serial dependencies multiply unavailability.
+      - Ignoring cost until the end.
+
+      ## In an interview
+
+      Ask: "What availability target? Can we lose any acknowledged data? How stale can reads be? What p99 latency?" Then state the trade: "I'll keep the order write strongly consistent and make analytics eventually consistent." One-liner: *put a number on every -ility and say what you trade for it.*
+
+  - concept: capacity-estimation
+    body_md: |
+      # Back-of-the-envelope capacity estimation
+
+      Estimation turns "large scale" into numbers that decide the design: does it fit on one machine? Is it read-heavy? Does the working set fit in memory? The goal is the right order of magnitude in two minutes, not precision.
+
+      ## Key ideas
+
+      **Useful constants**
+      - 1 day ≈ 86,400 s ≈ 10⁵ s (round up for easy maths). 1 month ≈ 2.5 × 10⁶ s. 1 year ≈ 3 × 10⁷ s.
+      - 1 million requests/day ≈ 12 requests/s on average.
+      - Peak ≈ 2-10× average depending on how bursty the traffic is.
+
+      **Latency orders of magnitude**
+      - L1/L2 cache: ~1-10 ns; main memory: ~100 ns
+      - SSD random read: ~100 µs; HDD seek: ~10 ms
+      - Round trip within a datacenter: ~0.5 ms; across a continent/ocean: ~50-150 ms
+      - Read 1 MB sequentially from memory: ~0.1 ms (memory bandwidth on the order of 10 GB/s); from SSD: ~1 ms
+
+      **Formulas**
+      - QPS = daily active users × actions per user per day ÷ 86,400
+      - Storage = new items per day × item size × retention days × replication factor
+      - Bandwidth = QPS × response size
+      - Cache memory ≈ hot fraction × total data (the 80/20 rule is a starting guess)
+
+      **Single-machine rough limits** (modern server): tens of thousands of simple HTTP requests/s, ~10k-50k simple indexed DB queries/s, hundreds of GB of RAM, tens of TB of SSD. If the numbers fit, prefer the simple design.
+
+      ## Example
+
+      A photo app: 10M DAU, each views 50 photos and uploads 0.2 photos per day; average photo 500 KB; keep 5 years; 3 replicas.
+
+      - Reads: 10M × 50 = 5 × 10⁸/day ÷ 10⁵ ≈ **5,000 reads/s** average, ~25,000 at a 5× peak.
+      - Uploads: 10M × 0.2 = 2M/day ≈ **23 uploads/s**. The read:write ratio is ~250:1, so it is read-heavy: caching and a CDN matter most.
+      - Storage per day: 2M × 500 KB = 1 TB/day. 5 years ≈ 1,825 TB ≈ **1.8 PB**, × 3 replicas ≈ **5.5 PB**. Object storage, not a database.
+      - Egress: 5,000 × 500 KB = 2.5 GB/s ≈ 20 Gbit/s average. A CDN is mandatory.
+
+      ## Tradeoffs
+
+      Estimation is only as good as its assumptions, so say them out loud. Over-precision wastes interview time; under-estimation by 10× leads to the wrong architecture. Round to one significant figure and keep units explicit.
+
+      ## Common mistakes
+
+      - Mixing bits and bytes (network in Gbit/s, storage in GB): divide bits by 8.
+      - Forgetting replication, indexes or metadata overhead in storage.
+      - Designing for average load and ignoring the peak.
+      - Doing arithmetic without stating which conclusion it supports.
+      - Computing everything; only estimate the numbers that change a decision.
+
+      ## In an interview
+
+      Say: "Let me size this quickly: QPS, storage, and whether the hot set fits in memory." Then draw a conclusion from each number ("~25k reads/s at peak, so one database is not enough without a cache"). One-liner: *round hard, show units, and turn every number into a design decision.*
+
+  - concept: scaling-architecture
+    body_md: |
+      # Scaling and architecture style: vertical vs. horizontal, monolith vs. microservices
+
+      Most systems start as one process on one machine. How they grow (bigger machines, more machines, more services) is a sequence of decisions. Each should be justified by a number, not by fashion.
+
+      ## Key ideas
+
+      **Vertical scaling (scale up):** a bigger machine, with more CPU, RAM and faster disks. No code changes and no distributed-systems problems, but it has a hard ceiling, gets expensive at the top end, and a single machine is a single point of failure.
+
+      **Horizontal scaling (scale out):** more machines behind a load balancer. Near-linear capacity growth and redundancy, but it requires **stateless** application servers. Session state, uploads and caches must live outside the process (in a shared store, object storage or a distributed cache), so any server can handle any request.
+
+      **Stateful tiers scale differently.** Stateless web tiers scale out trivially. Databases scale reads with replicas and writes with partitioning, both of which add real complexity (replication lag, cross-shard queries). That is why the database is usually the first bottleneck.
+
+      **Concurrency vs. parallelism.** A server handles many requests by concurrency (interleaving: event loops, async I/O, thread pools) and uses many cores by parallelism. I/O-bound services gain most from async I/O; CPU-bound work needs more cores or machines.
+
+      **Monolith vs. microservices.** A modular monolith is one deployable with clear internal modules: simple to develop, test, deploy and debug, with in-process calls and one database transaction. Microservices split along business boundaries, so each service owns its data and is deployed independently. They help when many teams need to ship independently or when parts have very different scaling needs. They cost network calls, partial failures, distributed transactions, and operational overhead (deploy pipelines, observability, versioned APIs).
+
+      **When not to add infrastructure.** Every new component (a queue, cache or search cluster) is something to run, monitor, secure and keep consistent. Add it when a requirement or estimate demands it.
+
+      ## Example
+
+      A B2B app with 2,000 RPS peak and 200 GB of data. One well-indexed PostgreSQL primary (plus a replica for failover) and 4 stateless app servers behind a load balancer handle this comfortably. Introducing six microservices and Kafka would multiply failure modes without adding needed capacity. Revisit when a measured bottleneck appears, for example a reporting workload hurting OLTP latency. Then add a read replica for reports.
+
+      ## Tradeoffs
+
+      | | Vertical | Horizontal |
+      |---|---|---|
+      | Complexity | low | higher (LB, statelessness, distributed data) |
+      | Ceiling | hardware limit | very high |
+      | Failure | single point of failure | redundancy |
+      | Cost curve | steep at the top | roughly linear |
+
+      Microservices trade development-time coupling for runtime coupling. Choose them for organisational scale, not for technical prestige.
+
+      ## Common mistakes
+
+      - Storing sessions in app-server memory and then adding servers (users get logged out randomly).
+      - Splitting into microservices that share one database. That gives the costs of both and the benefits of neither.
+      - Scaling the web tier when the database is the bottleneck.
+      - Adding a cache or queue "for scale" without a number that requires it.
+
+      ## In an interview
+
+      Start simple: "One app tier behind a load balancer, one database with a replica." Then scale the component your estimate says will break first. Interviewers like hearing "I wouldn't add X yet because the numbers don't need it." One-liner: *stateless out, stateful carefully, and add infrastructure only when a number demands it.*
+
+questions:
+  # ── requirements-clarification ──
+  - c: requirements-clarification
+    d: 1
+    f: concept-check
+    q: |
+      In system design, what is an **invariant**?
+    a: A property that must hold whatever fails, such as "a seat is never sold twice"
+    x:
+      - A requirement that the team agrees to relax temporarily whenever the system becomes too expensive to operate at its current scale
+      - The average load the system must handle on a normal day
+      - A configuration value that never changes after deployment
+    why: |
+      An invariant is a correctness rule that must survive every failure, and it tells you where you need transactions, uniqueness constraints or strong consistency. Average load is a capacity requirement, not an invariant, and invariants are exactly the requirements you may not relax.
+  - c: requirements-clarification
+    d: 1
+    f: concept-check
+    q: |
+      Why should you separate the **source of truth** from derived data (caches, search indexes, analytics tables) early in a design?
+    a: It shows which data needs strong guarantees and which copies may lag and be rebuilt from the source
+    x:
+      - It lets you store derived data in the same database as the source of truth, which keeps every copy strongly consistent with it at all times
+      - Only the source of truth needs to be backed up, so derived data can skip replication entirely
+      - It means caches can be written to first and synced back to the database later
+    why: |
+      Knowing which store is authoritative tells you where correctness guarantees live and lets you decide how stale each derived copy may be; derived copies can be rebuilt. Writing caches first and syncing later inverts the relationship and risks losing data.
+  - c: requirements-clarification
+    d: 1
+    f: design-step
+    q: |
+      An interviewer asks you to "design a food-delivery app" and says nothing else. What is the best first step?
+    a: Ask who the actors are, which core operations matter most, the expected scale, and what is out of scope
+    x:
+      - Draw the microservices for orders, payments, drivers and restaurants
+      - Pick a database that can scale to billions of rows, since a delivery app will need to store every order, menu and location update
+      - Estimate storage for five years of order history
+    why: |
+      Without knowing the actors, core operations and scale, any architecture is a guess. Estimation comes after you know what to estimate, and services and databases come after that.
+  - c: requirements-clarification
+    d: 1
+    f: concept-check
+    q: |
+      Which item belongs in the **out of scope** list of a requirements brief?
+    a: Features you deliberately will not design now, such as user profiles for a link shortener
+    x:
+      - Requirements the interviewer forgot to mention, which you should quietly assume will be handled by another team later
+      - Non-functional requirements like latency and availability
+      - Failure cases you do not know how to handle yet
+    why: |
+      Out of scope records features you consciously exclude so the design does not keep growing. NFRs are part of the brief, and unknown failure cases should be discussed, not hidden.
+  - c: requirements-clarification
+    d: 2
+    f: tradeoff-choice
+    q: |
+      In a link shortener, every redirect should also count a click for the creator's dashboard. Dashboards may be up to a minute behind. How should click counting relate to the redirect?
+    a: Emit a click event and return the redirect immediately; aggregate the counts asynchronously
+    x:
+      - Increment the click counter in the link's database row inside the redirect request, and only respond once the update has committed
+      - Skip counting clicks during peak hours to protect redirect latency
+      - Count clicks only in the browser and upload them once a day
+    why: |
+      The redirect is the user-facing, latency-critical path and the dashboard tolerates a minute of lag, so counting belongs off the hot path as an async event. Updating a counter synchronously adds latency and a write hotspot to every redirect for no requirement.
+  - c: requirements-clarification
+    d: 2
+    f: design-step
+    q: |
+      A ticketing system must guarantee that no seat is ever sold twice. Which design consequence follows most directly from this invariant?
+    a: Seat assignment needs an atomic, strongly consistent operation, such as a conditional update or uniqueness constraint
+    x:
+      - Seat maps should be cached at the CDN with a short TTL so that the database is protected from the read load of seat selection
+      - Seat assignment events should be published to an eventually consistent stream first
+      - The system should use multi-region active-active writes for seat inventory
+    why: |
+      An "at most once" invariant needs a single authoritative, atomic decision, so it calls for a conditional update, a unique constraint or a lock. Eventually consistent or multi-leader writes allow two buyers to win concurrently, which is exactly what the invariant forbids.
+    also: [transactions-isolation]
+  - c: requirements-clarification
+    d: 2
+    f: failure-scenario
+    q: |
+      An operator disables an abusive short link. Redirect servers cache link destinations for 24 hours, so the link keeps working for a day. Which missing requirement caused this?
+    a: How stale a cached copy of the authoritative "disabled" state is allowed to be
+    x:
+      - How many redirects per second the system must serve at peak, which determines how long cached entries are allowed to live
+      - Which database engine stores the link table
+      - How long the link mappings must be retained
+    why: |
+      The cache TTL was chosen without a freshness requirement for the disable action. Stating "a disabled link stops within 60 s" leads to a short TTL or explicit invalidation. Peak QPS and retention are real requirements but would not have prevented this.
+    also: [caching-layers]
+  - c: requirements-clarification
+    d: 2
+    f: tradeoff-choice
+    q: |
+      For a photo upload, which work must complete **before** the API returns success to the user?
+    a: Durably storing the original photo and its metadata record
+    x:
+      - Generating every thumbnail size and pushing them to the CDN
+      - Notifying all followers that a new photo is available
+      - Running the image through the recommendation model
+    why: |
+      Success means "your photo is safe", so the original and its metadata must be durable first. Thumbnails, follower notifications and recommendations can all happen asynchronously from an event. Doing them inline only adds latency and failure points.
+  - c: requirements-clarification
+    d: 2
+    f: concept-check
+    q: |
+      Which brief entry is the **most useful** for later design decisions?
+    a: "100M redirects/day, 1M new links/day, p99 redirect latency under 50 ms, links kept 3 years"
+    x:
+      - "The system must be fast, scalable and reliable"
+      - "Use a NoSQL database because it scales horizontally, and deploy it in three regions so the service is fast for every user"
+      - "Support all features of competing products"
+    why: |
+      Concrete numbers for scale, latency and retention drive QPS, storage and caching decisions. Adjectives cannot be designed against, and naming a technology is a solution, not a requirement.
+  - c: requirements-clarification
+    d: 3
+    f: failure-scenario
+    q: |
+      A link shortener writes each click to an analytics store before redirecting. One day the analytics store is down, and every redirect fails. The team argues the redirect should still work. Which requirement statement best captures the correct design?
+    a: Redirects depend only on the link mapping; click events are best-effort and buffered, so analytics outages never block redirects
+    x:
+      - Redirects and analytics must succeed or fail together to keep reports accurate
+      - Analytics should move into the same database as the link mapping, so that a single highly available cluster protects both of them at once
+      - Redirects should retry the analytics write until it succeeds, then redirect
+    why: |
+      Separating the critical path (mapping lookup) from best-effort work (click recording, buffered locally or in a queue) means a non-critical dependency cannot take down the core operation. Retrying until success just turns the outage into very slow redirects.
+    also: [non-functional-requirements]
+  - c: requirements-clarification
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Users can pick custom aliases for short links. Two users submit the same alias at the same moment. The invariant is "an alias never silently replaces an existing mapping". Which approach satisfies it?
+    a: Insert with a unique constraint on the alias and return a conflict error to whichever insert loses
+    x:
+      - Check whether the alias exists with a read first, then insert it in a second statement if that read found no existing row
+      - Let the most recent write win so the newest user gets the alias
+      - Cache aliases in each app server and reject duplicates seen in the local cache
+    why: |
+      A unique constraint makes the check and the insert one atomic operation, so exactly one request wins and the other gets a clear error. Read-then-insert has a race window in which both reads see "free", last-write-wins violates the invariant by design, and local caches do not see other servers' writes.
+    also: [transactions-isolation]
+  - c: requirements-clarification
+    d: 3
+    f: design-step
+    q: |
+      You have 45 minutes for "design a ride-hailing app". After 12 minutes you have listed 20 features with the interviewer and drawn nothing. What should you do?
+    a: Pick 2-3 core flows (request, match, track), mark the rest out of scope, and move on to the design
+    x:
+      - Keep going until every feature is fully specified, since requirements are graded first and a complete list protects you from surprises later
+      - Design all 20 features at a shallow level so nothing is missing
+      - Ask the interviewer to choose the architecture so you can save time
+    why: |
+      Requirements gathering should take about five minutes and end with a clear, narrow scope. Then the depth goes into the core flows. Designing 20 features shallowly shows no depth, and endless clarification leaves no time for the design itself.
+
+  # ── non-functional-requirements ──
+  - c: non-functional-requirements
+    d: 1
+    f: estimation
+    q: |
+      Roughly how much downtime per 30-day month does a **99.9%** availability target allow?
+    a: About 43 minutes
+    x:
+      - About 4 minutes
+      - About 7 hours
+      - About 26 seconds
+    why: |
+      0.1% of 30 days = 0.001 × 30 × 24 × 60 ≈ 43 minutes. About 4 minutes is 99.99%, about 7 hours is 99%, and about 26 seconds is 99.999%.
+  - c: non-functional-requirements
+    d: 1
+    f: concept-check
+    q: |
+      What is the difference between **availability** and **durability**?
+    a: Availability is whether requests are being served right now; durability is whether acknowledged data survives
+    x:
+      - They are the same property measured over different time windows
+      - Availability applies to databases; durability applies to web servers
+      - Durability is how quickly the system recovers after a crash, while availability is how much of the stored data it manages to keep over time
+    why: |
+      A system can be down but lose nothing (available no, durable yes) or be up but have silently lost writes (available yes, durable no). Recovery speed is the RTO, which is a different metric.
+  - c: non-functional-requirements
+    d: 1
+    f: concept-check
+    q: |
+      What does an **RPO of 5 minutes** mean?
+    a: After a disaster, at most the last 5 minutes of acknowledged data may be lost
+    x:
+      - The system must be fully back online and serving traffic within 5 minutes of a disaster being declared
+      - Backups are deleted after 5 minutes
+      - Replicas must be no more than 5 minutes apart geographically
+    why: |
+      Recovery Point Objective limits how far back in time recovery may go, which is how much data may be lost. "Back online within 5 minutes" is the Recovery Time Objective (RTO).
+  - c: non-functional-requirements
+    d: 1
+    f: concept-check
+    q: |
+      Why are latency requirements usually written as percentiles such as p99 instead of averages?
+    a: Averages hide the slow tail that many users actually experience, especially when one request touches many services
+    x:
+      - Percentiles are cheaper to compute and store than averages, so monitoring systems can keep them for much longer at lower cost
+      - Averages cannot be measured in distributed systems
+      - p99 is always lower than the average, so targets are easier to meet
+    why: |
+      A good average can hide a terrible slowest 1%, and with fan-out most user requests hit at least one slow backend call. Percentiles are not cheaper to compute, and p99 is usually higher than the average, not lower.
+  - c: non-functional-requirements
+    d: 2
+    f: estimation
+    q: |
+      A request must call three services **in series**, each with 99.9% availability (independent failures). What is the approximate availability of the request path?
+    a: About 99.7%
+    x:
+      - About 99.9%
+      - About 99.97%
+      - About 97%
+    why: |
+      Serial dependencies multiply: 0.999³ ≈ 0.997, so about 99.7%. The path is less available than any single dependency. 99.97% would come from adding nines, and 97% would be three 99% services.
+  - c: non-functional-requirements
+    d: 2
+    f: estimation
+    q: |
+      Two independent replicas each have 99% availability, and the service is up if **either** replica is up. What is the service's availability?
+    a: About 99.99%
+    x:
+      - About 99%
+      - About 98%
+      - About 99.9%
+    why: |
+      The service is down only when both are down: 0.01 × 0.01 = 0.0001, so availability is 1 − 0.0001 = 99.99%. 98% is what you get if both must be up (series). The calculation assumes truly independent failures, which shared racks or deploys can break.
+  - c: non-functional-requirements
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A banking app stores account balances and also shows a "recently viewed products" list. Which NFR assignment is most sensible?
+    a: Balances get strong consistency and zero data loss; the recently-viewed list can be eventually consistent and may lose recent entries
+    x:
+      - Both get strong consistency so the app behaves uniformly
+      - Both are eventually consistent to maximise availability
+      - Balances can be eventually consistent because they change rarely, while the recently-viewed list needs strong consistency because users see it on every page
+    why: |
+      NFRs should differ per data type according to the cost of being wrong. A wrong balance is a serious failure, while a stale recently-viewed list is harmless. Applying the strictest guarantee everywhere wastes latency and money.
+  - c: non-functional-requirements
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A team wants RPO = 0 for orders (no acknowledged order may be lost even if the primary database dies). Which replication approach is required?
+    a: Synchronous replication: an order is acknowledged only after at least one replica has persisted it
+    x:
+      - Asynchronous replication to a replica in another region, so that the order data survives even if the entire primary region is lost
+      - Nightly full backups plus hourly incremental backups
+      - A read replica used only for reporting queries
+    why: |
+      With async replication or backups, the newest acknowledged writes may exist only on the failed primary, so the RPO is greater than zero. Synchronous replication makes every acknowledged write exist on two nodes, at the cost of extra write latency.
+    also: [replication]
+  - c: non-functional-requirements
+    d: 2
+    f: concept-check
+    q: |
+      Which statement about the cost of moving from 99.9% to 99.99% availability is most accurate?
+    a: It needs redundancy across failure domains and automated failover, which raises cost and complexity
+    x:
+      - It only requires buying servers with better hardware
+      - It is free once the system is on the cloud
+      - It mostly requires writing faster code and buying servers with better hardware, since downtime is usually caused by slow requests
+    why: |
+      Allowing only ~4 minutes of downtime a month means no single machine, rack or zone may take you down and recovery must be automatic. That takes multi-zone redundancy, failover and on-call tooling, not faster code or better hardware alone.
+  - c: non-functional-requirements
+    d: 3
+    f: failure-scenario
+    q: |
+      A service reports 99.99% uptime from its own health check, but customers complain of frequent errors. The health check only verifies that the process responds to `/ping`. What is the core problem?
+    a: The availability measurement does not reflect what users experience, such as real request success rate and dependency failures
+    x:
+      - The 99.99% target is unrealistic for this service and should be lowered to 99.9% so that the dashboard matches what customers report
+      - The health check runs too often and overloads the service
+      - Customers are probably using an old version of the client
+    why: |
+      Availability should be measured from the user's perspective, for example the fraction of real requests that succeed. A shallow ping can pass while the database or downstream calls fail. Lowering the target does not fix a measurement that is wrong.
+    also: [observability-slos]
+  - c: non-functional-requirements
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A checkout path calls inventory (99.9%) synchronously. Leadership wants checkout availability above 99.95%, but inventory cannot be improved. Which design change best meets the target?
+    a: Accept the order with a soft reservation and confirm inventory asynchronously, with a compensating cancellation if stock is gone
+    x:
+      - Retry the inventory call up to three times synchronously with backoff before failing the checkout, so brief inventory blips are hidden
+      - Move inventory to a bigger server
+      - Add a second synchronous call to a backup inventory service in series
+    why: |
+      Taking inventory off the synchronous path removes its 99.9% from the checkout availability product, and rare stock-outs are handled by compensation. Adding another dependency in series lowers availability further, and retries do not help when inventory is actually down.
+    also: [queues-vs-streams]
+  - c: non-functional-requirements
+    d: 3
+    f: tradeoff-choice
+    q: |
+      Logs for a debugging tool cost a lot to keep on three-way replicated SSD storage. They are needed for 7 days, losing a few minutes of logs during a rare failure is acceptable, and queries are rare. Which choice best balances the NFRs?
+    a: Write logs to cheaper object storage in batches, with lifecycle deletion after 7 days
+    x:
+      - Keep logs on three-way replicated SSD storage so they are as durable and as quick to query as the order data they help to debug
+      - Store logs in the primary OLTP database for easy joins
+      - Stop collecting logs to remove the cost
+    why: |
+      The NFRs (low durability need, rare queries, short retention) allow cheap batched object storage with automatic expiry. Treating logs like order data overpays for guarantees nobody asked for, and dropping logs removes a real capability.
+
+  # ── capacity-estimation ──
+  - c: capacity-estimation
+    d: 1
+    f: estimation
+    q: |
+      A service handles **100 million requests per day**, evenly spread. What is the approximate average requests per second?
+    a: About 1,200 per second
+    x:
+      - About 120 per second
+      - About 12,000 per second
+      - About 100,000 per second
+    why: |
+      100,000,000 ÷ 86,400 ≈ 1,157, so about 1,200/s (or 10⁸ ÷ 10⁵ = 1,000 as a quick estimate). The other choices are off by 10× or more.
+  - c: capacity-estimation
+    d: 1
+    f: concept-check
+    q: |
+      Which ordering of typical latencies (fastest to slowest) is correct?
+    a: Main memory read < SSD random read < same-datacenter round trip < cross-continent round trip
+    x:
+      - SSD random read < main memory read < cross-continent round trip < same-datacenter round trip
+      - Same-datacenter round trip < main memory read < SSD random read < cross-continent round trip time
+      - Main memory read < same-datacenter round trip < cross-continent round trip < SSD random read
+    why: |
+      Typical orders: memory ~100 ns, SSD ~100 µs, intra-datacenter round trip ~0.5 ms, cross-continent ~50-150 ms. Every step in that chain is a factor of several or more.
+  - c: capacity-estimation
+    d: 1
+    f: concept-check
+    q: |
+      When estimating server capacity, why do you multiply the average QPS by a **peak factor**?
+    a: Traffic is uneven over the day, and the system must handle the busiest periods, not the daily average
+    x:
+      - To account for replication of data across three nodes
+      - Because the average always under-counts requests by about a factor of two, since retries and health checks are not included in it
+      - To convert from bits to bytes
+    why: |
+      Load clusters into busy hours and events, so a system sized for the average fails at peak. A factor of 2-10× is typical, depending on how bursty the product is. Replication affects storage, not request rate.
+  - c: capacity-estimation
+    d: 1
+    f: estimation
+    q: |
+      A network link is rated at **10 Gbit/s**. Roughly how many gigabytes per second can it carry?
+    a: About 1.25 GB/s
+    x:
+      - About 10 GB/s
+      - About 80 GB/s
+      - About 0.125 GB/s
+    why: |
+      There are 8 bits per byte, so 10 Gbit/s ÷ 8 = 1.25 GB/s. Confusing bits and bytes is one of the most common estimation errors.
+  - c: capacity-estimation
+    d: 2
+    f: estimation
+    q: |
+      A messaging app has 50M daily active users, each sending 40 messages a day. Messages average 200 bytes including metadata, and are kept for 1 year with 3 replicas. Approximately how much storage is needed?
+    a: About 400 TB
+    x:
+      - About 40 TB
+      - About 4 PB
+      - About 4 TB
+    why: |
+      50M × 40 = 2 × 10⁹ messages/day × 200 B = 400 GB/day. × 365 ≈ 146 TB/year, × 3 replicas ≈ 440 TB, so about 400 TB. 40 TB forgets replication and rounds down too far, and 4 PB is 10× too high.
+  - c: capacity-estimation
+    d: 2
+    f: estimation
+    q: |
+      An API serves 20,000 requests/s at peak, and each response is 50 KB. What egress bandwidth is needed at peak?
+    a: About 8 Gbit/s
+    x:
+      - About 1 Gbit/s
+      - About 80 Gbit/s
+      - About 100 Mbit/s
+    why: |
+      20,000 × 50 KB = 1,000,000 KB/s = 1 GB/s, and 1 GB/s × 8 = 8 Gbit/s. 1 Gbit/s comes from forgetting the bits-to-bytes conversion, and 80 Gbit/s is off by 10×.
+  - c: capacity-estimation
+    d: 2
+    f: tradeoff-choice
+    q: |
+      An internal tool has 2,000 users making about 500 requests each per day, and stores 50 GB of data. What does the estimate suggest?
+    a: A single application server and one database (with a replica for failover) are enough; no sharding or caching tier is needed
+    x:
+      - Shard the database from day one to prepare for growth
+      - Add a distributed cache cluster in front of the database so that latency stays low as more internal teams start using the tool
+      - Use a multi-region active-active deployment
+    why: |
+      2,000 × 500 = 10⁶ requests/day ≈ 12/s, and 50 GB fits easily on one machine, so the simple design is correct. Sharding, a cache tier or multi-region add cost and complexity that no number here requires.
+    also: [scaling-architecture]
+  - c: capacity-estimation
+    d: 2
+    f: estimation
+    q: |
+      A cache should hold the hot 20% of 500 million user profiles, each 1 KB. Roughly how much memory is needed (ignoring overhead)?
+    a: About 100 GB
+    x:
+      - About 10 GB
+      - About 1 TB
+      - About 500 GB
+    why: |
+      20% × 500M = 100M profiles × 1 KB = 100 GB. That is several large cache nodes, or one very large one. 500 GB is the whole dataset, not the hot fifth.
+    also: [caching-layers]
+  - c: capacity-estimation
+    d: 2
+    f: estimation
+    q: |
+      A service reads one 1 KB record per request from a remote database in the same datacenter. If each request must make **5 sequential** database round trips, what is the minimum network latency contribution?
+    a: About 2.5 ms
+    x:
+      - About 0.5 µs
+      - About 250 ms
+      - About 25 µs
+    why: |
+      A same-datacenter round trip is about 0.5 ms, and 5 sequential trips ≈ 2.5 ms before any query work. That is why chatty sequential calls hurt latency, and batching or parallelising them helps. 250 ms would be cross-continent round trips.
+  - c: capacity-estimation
+    d: 3
+    f: estimation
+    q: |
+      A video platform has 5M daily uploads averaging 100 MB each, transcoded into renditions that together add **another 1.5×** the original size. Everything is stored with 3 replicas. Roughly how much new raw storage is needed **per day**?
+    a: About 3.75 PB
+    x:
+      - About 1.5 PB
+      - About 375 TB
+      - About 37.5 PB
+    why: |
+      Originals: 5M × 100 MB = 500 TB/day. Renditions add 1.5×, so the total is 500 TB × 2.5 = 1.25 PB, and × 3 replicas = 3.75 PB per day. 1.5 PB forgets either the renditions or the replication, and 375 TB is off by 10×. At this scale erasure coding instead of 3× replication becomes attractive.
+  - c: capacity-estimation
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A key-value workload has 30,000 reads/s and 300 writes/s at peak, with 200 GB of data and a 90% cache hit rate achievable. One database node handles about 10,000 reads/s. What is the most economical design?
+    a: Put a cache in front of the database; about 3,000 reads/s reach the database, which one primary plus a replica handles
+    x:
+      - Shard the database across at least 4 nodes so that each node stays below its 10,000 reads/s limit at the 30,000 reads/s peak
+      - Use 3 read replicas and no cache
+      - Shard across 30 nodes so each handles 1,000 reads/s
+    why: |
+      With 90% hits only 10% of 30,000 = 3,000 reads/s reach the database, within one node's capacity, and the writes are tiny. Sharding for read load ignores that reads are cacheable. Replicas without a cache would work but cost more nodes and still need failover planning.
+    also: [caching-layers]
+  - c: capacity-estimation
+    d: 3
+    f: estimation
+    q: |
+      A metrics system ingests 2 million data points per second. Each point is 16 bytes after compression, and points are kept for 30 days without replication. Approximately how much storage is needed?
+    a: About 80 TB
+    x:
+      - About 8 TB
+      - About 800 TB
+      - About 2.7 TB
+    why: |
+      2 × 10⁶ × 16 B = 32 MB/s. A day is 86,400 s, so 32 MB × 86,400 ≈ 2.76 TB/day, and × 30 ≈ 83 TB, so about 80 TB. 2.7 TB is a single day, and 8 TB and 800 TB are off by 10×.
+
+  # ── scaling-architecture ──
+  - c: scaling-architecture
+    d: 1
+    f: concept-check
+    q: |
+      What must be true of application servers before you can scale them horizontally behind a load balancer?
+    a: They must be stateless, so any server can handle any request because sessions and files are stored elsewhere
+    x:
+      - They must all run on identical hardware from the same vendor
+      - They must each have their own copy of the database
+      - They must use sticky sessions so that each user is always routed back to the same server that holds their login session
+    why: |
+      Horizontal scaling assumes requests can go to any instance, which requires keeping session state, uploads and caches outside the process. Sticky sessions are a workaround that weakens load balancing and loses sessions when a server dies.
+  - c: scaling-architecture
+    d: 1
+    f: concept-check
+    q: |
+      Which is a key limitation of **vertical scaling**?
+    a: It has a hardware ceiling and the single machine remains a single point of failure
+    x:
+      - It requires rewriting the application to be stateless
+      - It requires rewriting the application to be stateless first, and it always costs more than horizontal scaling at every size
+      - It cannot be used for databases
+    why: |
+      A bigger machine needs no code changes but tops out at the largest available hardware and still fails as one unit. Statelessness is a requirement of horizontal scaling. At small sizes, vertical scaling is often the cheaper option.
+  - c: scaling-architecture
+    d: 1
+    f: concept-check
+    q: |
+      Which situation most justifies splitting a monolith into microservices?
+    a: Many independent teams are blocked by a shared deploy pipeline, and parts of the system have very different scaling needs
+    x:
+      - The application has fewer than 1,000 daily users and one team
+      - The team wants to adopt the architecture style used by large tech companies, so that the codebase is ready for future hiring
+      - The database is slow because of a missing index
+    why: |
+      Microservices pay off for organisational independence and very different scaling profiles, and they cost network calls, partial failures and operations work. A small team, fashion or a missing index are not reasons to take on those costs.
+  - c: scaling-architecture
+    d: 1
+    f: concept-check
+    q: |
+      An I/O-bound API spends most of each request waiting on database and network calls. Which technique lets one server handle many more concurrent requests?
+    a: Asynchronous, non-blocking I/O (an event loop or async framework) so threads are not idle while waiting
+    x:
+      - Upgrading to a CPU with a higher clock speed
+      - Running each request in its own separate operating-system process with no shared memory, so that a slow request cannot block the others
+      - Disabling HTTP keep-alive connections
+    why: |
+      When requests mostly wait, concurrency (interleaving many waiting requests) raises throughput, and async I/O does that cheaply. A faster CPU helps CPU-bound work, not waiting. One process per request is heavy, and disabling keep-alive adds connection setup cost.
+  - c: scaling-architecture
+    d: 2
+    f: failure-scenario
+    q: |
+      A team scales its web tier from 1 to 4 servers behind a round-robin load balancer. Users now get logged out randomly. What is the most likely cause?
+    a: Sessions are stored in each server's memory, so requests landing on another server have no session
+    x:
+      - The load balancer is dropping cookies
+      - Four servers open too many connections to the database, which then evicts the session rows to free memory
+      - Round robin is too slow for login requests
+    why: |
+      In-memory sessions tie a user to one process, so round robin sends their next request to a server that does not know them. Moving sessions to a shared store (or using signed stateless tokens) fixes it.
+  - c: scaling-architecture
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A startup expects about 300 requests/s and 100 GB of data for the next year, with one team of 5 engineers. Which architecture fits best?
+    a: A modular monolith with stateless app servers behind a load balancer and one relational database with a replica
+    x:
+      - Twelve microservices, each with its own database, connected through Kafka
+      - A serverless function per endpoint, each with its own NoSQL table, so every endpoint scales independently from the first day
+      - A multi-region active-active cluster with a globally distributed database
+    why: |
+      The numbers fit one database comfortably, and one small team gains nothing from independent deployables. A modular monolith keeps development and debugging simple while allowing a later split. The other options add distributed-systems cost without a requirement that needs it.
+  - c: scaling-architecture
+    d: 2
+    f: failure-scenario
+    q: |
+      Two microservices, Orders and Billing, read and write the same database tables. A schema change for Billing breaks Orders in production. What design flaw does this show?
+    a: The services share a database, so they are coupled through the schema and cannot change or deploy independently
+    x:
+      - The services should have used gRPC with versioned protobuf contracts instead of REST, because JSON schemas break silently
+      - The database needs more replicas
+      - Billing should have been deployed before Orders
+    why: |
+      A shared database couples services through the schema, which defeats independent deployment. Each service should own its data and expose it through an API or events. The protocol, replica count and deploy order do not remove that coupling.
+  - c: scaling-architecture
+    d: 2
+    f: tradeoff-choice
+    q: |
+      A web app's p99 latency rises under load. Profiling shows the app servers at 25% CPU while the single database is at 95% CPU. What should be scaled first?
+    a: The database tier: add indexes or a cache, and offload reads to replicas
+    x:
+      - Add more application servers, since spreading requests over more processes reduces queueing in front of the database
+      - Upgrade the load balancer
+      - Split the application into microservices
+    why: |
+      Scale the bottleneck. The database is saturated while the app tier is idle, so more app servers only send more load to the database. Query fixes, caching and read replicas reduce database load directly.
+    also: [relational-scaling]
+  - c: scaling-architecture
+    d: 2
+    f: concept-check
+    q: |
+      Which is a cost that microservices introduce compared with a monolith?
+    a: Calls that used to be in-process become network calls that can fail, time out or partially succeed
+    x:
+      - Every service must be written in the same programming language and share one build pipeline, which slows teams down
+      - Code can no longer be organised into modules
+      - Database transactions become faster and harder to avoid
+    why: |
+      Distributing a system turns function calls into remote calls with latency and partial failure, and cross-service consistency needs sagas or events instead of one transaction. Services may use different languages, and modular code is possible in either style.
+  - c: scaling-architecture
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A team proposes adding Kafka between their API and their single PostgreSQL database "to make the system scale". Current peak is 400 writes/s, the database is at 15% CPU, and writes must be visible to the user immediately after the API responds. What is the best response?
+    a: Do not add Kafka now; the database has headroom, and an async queue would break read-after-write without solving a real bottleneck
+    x:
+      - Add Kafka, because queues always improve scalability
+      - Replace PostgreSQL with Kafka as the primary store
+      - Add Kafka in front of the database and have the client poll the API until its write appears, which keeps writes fast while hiding the lag
+    why: |
+      The numbers show no write bottleneck, and the requirement of immediate visibility conflicts with asynchronous buffering. New infrastructure adds operational cost and new failure modes, so it should wait for a measured need.
+    also: [queues-vs-streams]
+  - c: scaling-architecture
+    d: 3
+    f: failure-scenario
+    q: |
+      A team splits a monolith into 8 services. One page now makes a chain of 6 synchronous service calls, and latency and error rates jump. Which change addresses the root cause rather than the symptom?
+    a: Redraw service boundaries (merge chatty services or precompute page data) so a request needs no long synchronous chain
+    x:
+      - Increase all timeouts so slow calls have time to finish
+      - Add retries with exponential backoff at every hop in the chain, so that a transient failure at one service does not fail the whole page
+      - Give every service more replicas
+    why: |
+      The root cause is boundaries that force deep synchronous chains, where latencies add and failure probabilities multiply. Longer timeouts and retries at every hop can amplify load during incidents, and more replicas do not shorten the chain.
+    also: [overload-control]
+  - c: scaling-architecture
+    d: 3
+    f: tradeoff-choice
+    q: |
+      A reporting feature runs heavy aggregate queries that slow down the OLTP database during business hours. Reports may be up to 15 minutes stale. Which is the simplest effective change?
+    a: Point reports at a read replica (or a periodically refreshed copy) so analytics no longer competes with transactional traffic
+    x:
+      - Shard the OLTP database by customer so that each report only scans one shard and the load is spread across several machines
+      - Rewrite the whole application as microservices
+      - Move all data to a document database
+    why: |
+      Reports tolerate staleness, so a replica or a periodic copy isolates the heavy reads with minimal change. Sharding, a microservices rewrite or a new database type is a much larger change aimed at a problem that isolation alone solves.
+    also: [relational-scaling]

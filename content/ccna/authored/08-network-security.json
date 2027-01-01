@@ -1,0 +1,2006 @@
+{
+ "lessons": [
+  {
+   "concept": "acl-standard",
+   "body_md": "## Key ideas\n\nCCNA v2.0 topic 4.6 asks you to configure IPv4 **access control lists**: standard, extended, numbered and named. This Lesson covers how every ACL is processed, wildcard masks, and **standard** ACLs; the next covers extended and named ACLs in depth.\n\n### How an ACL is processed\n\nAn ACL is an ordered list of **access control entries (ACEs)**, each `permit` or `deny` with match conditions.\n\n1. Entries are checked **top-down**.\n2. The **first match** decides; later entries are ignored for that packet.\n3. If nothing matches, the **implicit `deny any`** at the end drops the packet. You never see it in the config, but it is always there.\n\nConsequences: order matters (put specific entries before general ones); an ACL with only `deny` entries blocks everything; every ACL needs at least one `permit` unless you mean to block all traffic.\n\nAn ACL does nothing until it is **applied**: to an interface (`ip access-group NAME in|out`), to VTY lines (`access-class`), or referenced by another feature (NAT, route maps, QoS). **One ACL per interface, per direction, per protocol** (IPv4 in, IPv4 out, IPv6 in, IPv6 out).\n\n- **Inbound**: checked as packets arrive, before routing (saves the router work on traffic it will drop anyway).\n- **Outbound**: checked after routing, as packets leave. Outbound ACLs do **not** filter packets the router itself originates.\n\n### Wildcard masks\n\nA wildcard mask tells the router which address bits must match: **0 = must match, 1 = ignore**. It is often the inverse of a subnet mask: subtract each octet from 255.\n\n| To match | Address | Wildcard |\n|---|---|---|\n| one host 10.1.1.5 | 10.1.1.5 | 0.0.0.0 (keyword `host 10.1.1.5`) |\n| the /24 10.1.1.0 | 10.1.1.0 | 0.0.0.255 |\n| the /26 10.1.1.64 | 10.1.1.64 | 0.0.0.63 |\n| the /20 172.16.16.0 | 172.16.16.0 | 0.0.15.255 |\n| everything | 0.0.0.0 | 255.255.255.255 (keyword `any`) |\n\nCompute it: wildcard = 255.255.255.255 − subnet mask. /27 → mask 255.255.255.224 → wildcard 0.0.0.31. To check a match, compare only the bits where the wildcard has 0s.\n\nWildcards can do tricks subnet masks cannot, such as matching only even subnets (10.1.0.0 0.0.254.255), but the exam focuses on the contiguous kind.\n\n### Standard ACLs\n\nStandard ACLs match **only the source IPv4 address**.\n\n| Kind | Numbers / syntax |\n|---|---|\n| Numbered standard | **1–99** and **1300–1999** |\n| Named standard | `ip access-list standard NAME` |\n\n```text\nR1(config)#access-list 10 remark Allow HR LAN, block one PC, allow Sales\nR1(config)#access-list 10 deny   host 192.168.10.66\nR1(config)#access-list 10 permit 192.168.10.0 0.0.0.255\nR1(config)#access-list 10 permit 192.168.20.0 0.0.0.255\nR1(config)#interface g0/0/2\nR1(config-if)#ip access-group 10 out\n```\n\nNamed equivalent (with explicit sequence numbers):\n\n```text\nR1(config)#ip access-list standard TO-SERVERS\nR1(config-std-nacl)#10 deny   host 192.168.10.66\nR1(config-std-nacl)#20 permit 192.168.10.0 0.0.0.255\nR1(config-std-nacl)#30 permit 192.168.20.0 0.0.0.255\n```\n\n### Placement rule\n\n- **Standard ACLs: as close to the destination as possible.** Because they match only the source, placing one near the source would block that source from *everything* beyond, not just the intended destination.\n- **Extended ACLs: as close to the source as possible** (next Lesson): they can match the destination precisely, so drop unwanted traffic early.\n\n### Securing VTY lines with a standard ACL\n\n`access-class` filters who may open SSH/Telnet sessions **to the device**, independent of which interface they arrive on:\n\n```text\nR1(config)#ip access-list standard MGMT\nR1(config-std-nacl)#permit 10.99.0.0 0.0.0.255\nR1(config-std-nacl)#exit\nR1(config)#line vty 0 15\nR1(config-line)#access-class MGMT in\n```\n\n(Use `ip access-group` on interfaces, `access-class` on lines. Mixing them up is a classic exam distractor.)\n\n### Verification\n\n```text\nR1#show access-lists\nStandard IP access list 10\n    10 deny   192.168.10.66 (12 matches)\n    20 permit 192.168.10.0, wildcard bits 0.0.0.255 (1043 matches)\n    30 permit 192.168.20.0, wildcard bits 0.0.0.255 (318 matches)\nR1#show ip interface g0/0/2 | include access list\n  Outgoing Common access list is not set\n  Outgoing access list is 10\n  Inbound Common access list is not set\n  Inbound access list is not set\n```\n\nMatches count up as entries are hit (`clear access-list counters` resets them). Note the implicit deny has no counter; add an explicit `deny any log` at the end if you want to see what is being dropped.\n\n## Example\n\nRequirement: only the IT LAN 10.10.50.0/24 may reach the server LAN 10.10.100.0/24 (on R2 G0/0/1); everything else should still reach everywhere else. R1 connects the user LANs, R2 the servers.\n\n1. Standard ACL (source only) → place it close to the destination: **R2 G0/0/1 outbound**.\n2. ```text\n   R2(config)#access-list 20 permit 10.10.50.0 0.0.0.255\n   R2(config)#interface g0/0/1\n   R2(config-if)#ip access-group 20 out\n   ```\n3. Result: IT reaches the servers; other users are denied by the implicit deny, **only** toward the server LAN.\n\nHad the same ACL been applied inbound on R1's user-facing interfaces, non-IT users would also lose the Internet and every other destination: the wrong placement for a standard ACL.\n\nWildcard check: does `permit 10.10.48.0 0.0.3.255` match 10.10.50.7? The wildcard's third octet is 3 (00000011), so only the low two bits of the third octet are ignored: 48–51 match. 50 is in range → yes, it matches (it is 10.10.48.0/22).\n\n## IOS commands\n\n| Command | Purpose |\n|---|---|\n| `access-list 10 permit\\|deny SRC WILDCARD` | Numbered standard ACE |\n| `access-list 10 remark TEXT` | Document the ACL |\n| `ip access-list standard NAME` + `[seq] permit\\|deny ...` | Named standard ACL |\n| `ip access-group 10 in\\|out` (interface) | Apply to an interface |\n| `access-class NAME in` (line vty) | Restrict management access |\n| `show access-lists [name]` | Entries, sequence numbers, match counters |\n| `show ip interface INT` | Which ACLs are applied, and in which direction |\n| `clear access-list counters` | Reset counters |\n\n## Lab (Packet Tracer)\n\n### Topology\n\n```text\n    IT-PC   (10.10.50.10) ── SW1 ── G0/0/0 [R1] G0/0/1 ══ 10.0.12.0/30 ══ G0/0/0 [R2] G0/0/1 ── SW3 ── SRV1 (10.10.100.10, HTTP)\n    USER-PC (10.10.60.10) ── SW2 ── G0/0/2                                    G0/0/2 ── SW4 ── WEB-PUB (172.16.0.80, \"Internet\")\n```\n\nDevices: 2 × ISR4331, 4 × 2960-24TT, 2 × PC-PT, 2 × Server-PT.\n\n### Addressing\n\n| Device | Interface | Address |\n|---|---|---|\n| R1 | G0/0/0 / G0/0/2 / G0/0/1 | 10.10.50.1/24 / 10.10.60.1/24 / 10.0.12.1/30 |\n| R2 | G0/0/0 / G0/0/1 / G0/0/2 | 10.0.12.2/30 / 10.10.100.1/24 / 172.16.0.1/24 |\n| IT-PC / USER-PC | NIC | .10 in their LAN, gw .1 |\n| SRV1 / WEB-PUB | NIC | 10.10.100.10 / 172.16.0.80, gw .1 |\n\n### Tasks\n\n1. Address everything. Routing: R1 `ip route 0.0.0.0 0.0.0.0 10.0.12.2`; R2 `ip route 10.10.0.0 255.255.0.0 10.0.12.1`. Check everyone can reach everything.\n2. Standard ACL at the destination:\n\n```text\nR2(config)#ip access-list standard SERVERS-IN\nR2(config-std-nacl)#permit 10.10.50.0 0.0.0.255\nR2(config-std-nacl)#exit\nR2(config)#interface g0/0/1\nR2(config-if)#ip access-group SERVERS-IN out\n```\n\n3. Test: IT-PC → SRV1 works; USER-PC → SRV1 fails; USER-PC → WEB-PUB still works. `show access-lists` on R2 and watch the counter.\n4. Wrong placement experiment: remove it from R2, apply the same ACL **inbound on R1 G0/0/2** (USER-PC's LAN). Now USER-PC cannot reach WEB-PUB either. Remove it and restore the correct placement.\n5. VTY protection: give R2 SSH (or Telnet for this lab: `line vty 0 4`, `password cisco`, `login`, `transport input telnet`). Then:\n\n```text\nR2(config)#access-list 5 permit host 10.10.50.10\nR2(config)#line vty 0 4\nR2(config-line)#access-class 5 in\n```\n\n`telnet 10.0.12.2` works from IT-PC, fails from USER-PC.\n\n### Verify\n\n```text\nR2#show access-lists\nStandard IP access list SERVERS-IN\n    10 permit 10.10.50.0, wildcard bits 0.0.0.255 (8 matches)\nStandard IP access list 5\n    10 permit 10.10.50.10 (2 matches)\nR2#show ip interface g0/0/1 | include access list\n  Outgoing access list is SERVERS-IN\n  Inbound access list is not set\n```\n\n### Break it and fix it\n\n1. Add `deny 10.10.0.0 0.0.255.255` as sequence 5 in SERVERS-IN. Test IT-PC → SRV1.\n2. Replace the ACL contents with only `deny host 10.10.60.10` (intending to block just USER-PC). Test IT-PC → SRV1.\n\n### Fix\n\n1. Sequence 5 matches IT-PC (10.10.50.10 is inside 10.10.0.0/16) before the permit at 10: first match wins, so IT is blocked. Remove it or move specific permits above general denies.\n2. An ACL with only a deny blocks everything via the implicit deny. Add `permit any` after the deny.\n\n## Common mistakes\n\n- Forgetting the implicit `deny any` (an ACL of only denies blocks all).\n- Putting a general entry above a specific one (first match wins).\n- Using a subnet mask instead of a wildcard (255.255.255.0 instead of 0.0.0.255).\n- Placing standard ACLs near the source.\n- Using `ip access-group` on VTY lines (use `access-class`).\n- Expecting an outbound ACL to filter traffic generated by the router itself.\n\n## Exam tips\n\n- Top-down, first match, implicit deny.\n- Standard: source only, 1–99 / 1300–1999, near the destination.\n- Wildcard = 255.255.255.255 − mask; `host` = 0.0.0.0, `any` = 255.255.255.255.\n- One ACL per interface per direction per protocol. `show access-lists` counters prove matches.\n"
+  },
+  {
+   "concept": "acl-extended",
+   "body_md": "## Key ideas\n\nExtended ACLs (CCNA v2.0 topic 4.6) match **protocol, source, destination and ports**, so they can enforce precise policy: \"Sales may browse the web server on HTTPS but not SSH to it\". Named ACLs with sequence numbers make them editable.\n\n### Numbering and naming\n\n| Kind | Numbers / syntax |\n|---|---|\n| Numbered extended | **100–199** and **2000–2699** |\n| Named extended | `ip access-list extended NAME` |\n\n### Syntax\n\n```text\naccess-list 110 {permit|deny} <protocol> <source> <src-wildcard> [<operator> <port>]\n                               <destination> <dst-wildcard> [<operator> <port>] [established] [log]\n```\n\n- **protocol**: `ip` (any IP packet), `tcp`, `udp`, `icmp`, `ospf`, `esp`, `gre`, or a protocol number.\n- **source / destination**: address + wildcard, `host A.B.C.D`, or `any`.\n- **Port operators**: `eq`, `neq`, `lt`, `gt`, `range 1000 2000`. Ports can be numbers or keywords (`www` = 80, `443`, `22`, `domain` = 53, `smtp` = 25, `ftp` = 21, `telnet` = 23, `bootps` = 67).\n- **Position matters**: a port written **after the source** is a **source port**; after the destination it is a **destination port**. Server services are almost always the **destination** port on the way in.\n- `established` (TCP only) matches packets with ACK or RST set, i.e. return traffic of connections started from the other side. A crude stateful substitute.\n- ICMP can be matched by type: `echo`, `echo-reply`, `unreachable`, `time-exceeded`.\n\n### Common ports to know\n\n| Service | Protocol / port |\n|---|---|\n| HTTP / HTTPS | TCP 80 / 443 |\n| SSH / Telnet | TCP 22 / 23 |\n| DNS | UDP 53 (TCP 53 for transfers) |\n| DHCP | UDP 67 (server) / 68 (client) |\n| TFTP | UDP 69 |\n| FTP | TCP 20, 21 |\n| SMTP / POP3 / IMAP | TCP 25 / 110 / 143 |\n| SNMP / traps | UDP 161 / 162 |\n| Syslog | UDP 514 |\n| NTP | UDP 123 |\n| TACACS+ / RADIUS | TCP 49 / UDP 1812, 1813 |\n| OSPF | IP protocol 89 |\n| ESP / AH / GRE | IP protocols 50 / 51 / 47 |\n\n### Placement\n\n**As close to the source as possible**: unwanted traffic is dropped before it crosses the network, and the precise destination match means nothing else is affected.\n\n### A worked policy\n\nSales (192.168.20.0/24) on R1 G0/0/1 may: reach web server 10.1.1.80 on HTTP/HTTPS, use DNS at 10.1.1.53, ping anything; nothing else to the server LAN 10.1.1.0/24; everything else (Internet) allowed.\n\n```text\nR1(config)#ip access-list extended SALES-IN\nR1(config-ext-nacl)#10 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 80\nR1(config-ext-nacl)#20 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 443\nR1(config-ext-nacl)#30 permit udp 192.168.20.0 0.0.0.255 host 10.1.1.53 eq 53\nR1(config-ext-nacl)#40 permit icmp 192.168.20.0 0.0.0.255 any echo\nR1(config-ext-nacl)#50 deny   ip 192.168.20.0 0.0.0.255 10.1.1.0 0.0.0.255\nR1(config-ext-nacl)#60 permit ip 192.168.20.0 0.0.0.255 any\nR1(config-ext-nacl)#exit\nR1(config)#interface g0/0/1\nR1(config-if)#ip access-group SALES-IN in\n```\n\nRead it top-down: specific permits to the servers, then a deny for the rest of the server LAN, then a permit for everything else (otherwise the implicit deny would kill Internet access). Note the DHCP and other broadcasts from Sales do not cross R1 anyway, but if R1 itself is the DHCP relay for Sales, an inbound ACL on that interface must permit `udp any any eq bootps` (DHCP Discovers are sourced from 0.0.0.0, which the 192.168.20.0 entries do not match).\n\n### Editing named (and numbered) ACLs\n\nEvery entry has a sequence number (default 10, 20, 30...). You can insert and delete individual entries:\n\n```text\nR1(config)#ip access-list extended SALES-IN\nR1(config-ext-nacl)#15 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 8443\nR1(config-ext-nacl)#no 40\nR1(config-ext-nacl)#exit\nR1(config)#ip access-list resequence SALES-IN 10 10\n```\n\nModern IOS also lets you edit numbered ACLs this way (`ip access-list extended 110`). In old IOS, `no access-list 110 deny ...` deleted the **whole** numbered ACL; this is why named ACLs became the norm.\n\n### Return traffic\n\nACLs are **stateless**: they do not remember connections. If you filter inbound on the Internet-facing interface, you must allow the replies to inside users' connections. Options: `permit tcp any 192.168.0.0 0.0.255.255 established` (TCP only), or a stateful firewall (zone-based firewall, NGFW). DNS replies (UDP) need their own entry (`permit udp any eq 53 any`).\n\n### Reading counters to troubleshoot\n\n```text\nR1#show access-lists SALES-IN\nExtended IP access list SALES-IN\n    10 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq www (230 matches)\n    20 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 443\n    30 permit udp 192.168.20.0 0.0.0.255 host 10.1.1.53 eq domain (88 matches)\n    40 permit icmp 192.168.20.0 0.0.0.255 any echo (12 matches)\n    50 deny ip 192.168.20.0 0.0.0.255 10.1.1.0 0.0.0.255 (41 matches)\n    60 permit ip 192.168.20.0 0.0.0.255 any (5120 matches)\n```\n\nEntry 20 has no matches: nobody uses HTTPS (or the server listens on another port). Entry 50 matching 41 packets shows Sales trying to reach other servers. If a user says \"HTTPS doesn't work\", generate the traffic and watch which counter increments: that tells you which entry decided.\n\n## Example\n\nRequirement: block Telnet and SSH from LAN 10.2.2.0/24 to router R3's addresses and to the server 10.9.9.9, allow everything else. A junior wrote, applied inbound on the LAN interface:\n\n```text\nip access-list extended NO-MGMT\n 10 permit ip any any\n 20 deny tcp 10.2.2.0 0.0.0.255 any eq 22\n 30 deny tcp 10.2.2.0 0.0.0.255 any eq 23\n```\n\nEntry 10 matches every packet first, so 20 and 30 never match (their counters stay at 0). The port placement is right (`eq 22` follows the destination `any`); only the order is wrong. Fixed:\n\n```text\nip access-list extended NO-MGMT\n 10 deny   tcp 10.2.2.0 0.0.0.255 any eq 22\n 20 deny   tcp 10.2.2.0 0.0.0.255 any eq 23\n 30 permit ip any any\n```\n\nA subtler bug: `deny tcp 10.2.2.0 0.0.0.255 eq 22 any` denies packets whose **source** port is 22, which client traffic never has (clients use random high source ports), so SSH would still pass.\n\n## IOS commands\n\n| Command | Purpose |\n|---|---|\n| `access-list 110 permit tcp SRC WC DST WC eq 443` | Numbered extended ACE |\n| `ip access-list extended NAME` | Named extended ACL |\n| `[seq] permit\\|deny proto SRC [ports] DST [ports] [established] [log]` | ACE inside a named ACL |\n| `no <seq>` (in ACL mode) | Delete one entry |\n| `ip access-list resequence NAME 10 10` | Renumber |\n| `ip access-group NAME in\\|out` | Apply to an interface |\n| `show access-lists`, `show ip access-lists NAME` | Entries and counters |\n| `show ip interface INT` | Applied ACLs |\n\n## Lab (Packet Tracer)\n\n### Topology\n\n```text\n    SALES-PC (192.168.20.10) ── SW1 ── G0/0/1 [R1] G0/0/0 ── SW2 ──┬── WEB (10.1.1.80: HTTP, HTTPS)\n    IT-PC    (192.168.30.10) ── SW3 ── G0/0/2                      ├── DNS (10.1.1.53)\n                                                                   └── FILES (10.1.1.21: FTP)\n```\n\nDevices: ISR4331, 3 × 2960-24TT, 2 × PC-PT, 3 × Server-PT.\n\n### Addressing\n\n| Device | Interface | Address |\n|---|---|---|\n| R1 | G0/0/0 / G0/0/1 / G0/0/2 | 10.1.1.1/24 / 192.168.20.1/24 / 192.168.30.1/24 |\n| Servers | NIC | as shown, gw 10.1.1.1 |\n| PCs | NIC | as shown, gw .1, DNS 10.1.1.53 |\n\n### Tasks\n\n1. Address everything; enable HTTP/HTTPS on WEB, DNS on DNS (A record `web.lab.local` → 10.1.1.80), FTP on FILES. Check SALES-PC can browse `http://web.lab.local` and `ftp 10.1.1.21`.\n2. Configure SALES-IN exactly as in the \"worked policy\" above (adapting addresses) and apply it **inbound on G0/0/1**.\n3. From SALES-PC: browse http and https to web.lab.local (works), ping 10.1.1.21 (works: echo permitted), `ftp 10.1.1.21` (fails: entry 50). From IT-PC: everything works (no ACL on G0/0/2).\n4. Watch `show access-lists SALES-IN` counters after each test.\n5. Edit in place: allow Sales to FTP to FILES by inserting `45 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.21 eq 21` (and `eq 20` for active FTP data). Retest.\n6. Protect R1 itself: create `ip access-list extended VTY-ONLY-IT` with `permit tcp 192.168.30.0 0.0.0.255 any eq 22` and apply it to the VTY lines with `access-class VTY-ONLY-IT in`.\n\n### Verify\n\n```text\nR1#show ip access-lists SALES-IN\nExtended IP access list SALES-IN\n    10 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq www (14 matches)\n    20 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 443 (9 matches)\n    30 permit udp 192.168.20.0 0.0.0.255 host 10.1.1.53 eq domain (4 matches)\n    40 permit icmp 192.168.20.0 0.0.0.255 any echo (4 matches)\n    45 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.21 eq ftp (3 matches)\n    50 deny ip 192.168.20.0 0.0.0.255 10.1.1.0 0.0.0.255 (6 matches)\n    60 permit ip 192.168.20.0 0.0.0.255 any\n```\n\n### Break it and fix it\n\n1. Move the DNS entry below the deny (delete 30, add `55 permit udp ... eq 53`). Browse to web.lab.local from SALES-PC, then to http://10.1.1.80.\n2. Change entry 10 to `permit tcp 192.168.20.0 0.0.0.255 eq 80 host 10.1.1.80`.\n3. Apply SALES-IN **outbound** on G0/0/1 instead of inbound.\n\n### Fix\n\n1. The deny at 50 now catches DNS queries to 10.1.1.53 first: names fail while the IP works. Put the permit above the deny.\n2. `eq 80` now applies to the **source** port; browser traffic uses random source ports, so HTTP is denied (by entry 50). Ports go after the address they belong to: destination port after the destination.\n3. Outbound on G0/0/1 sees traffic going **to** Sales (sources 10.1.1.x), which none of the entries match except the implicit deny: Sales loses everything. Direction matters; for \"from Sales\" use `in` on the Sales interface.\n\n## Common mistakes\n\n- Putting the port after the source when it should be the destination port.\n- A `permit ip any any` above the specific denies.\n- Forgetting a final permit, so the implicit deny blocks everything else.\n- Applying the ACL in the wrong direction or on the wrong interface.\n- Blocking DNS or DHCP accidentally and blaming the application.\n- Forgetting ACLs are stateless (return traffic needs permitting on inbound filters at the edge).\n\n## Exam tips\n\n- Extended: protocol, source, destination, ports; 100–199 / 2000–2699; near the source.\n- `eq/gt/lt/neq/range`; port after the address it belongs to.\n- Named ACLs edit by sequence number (`no 20`, insert `15`).\n- Know the well-known ports for HTTP(S), SSH, Telnet, DNS, DHCP, TFTP, FTP, SMTP, SNMP, syslog, NTP.\n"
+  },
+  {
+   "concept": "port-security-storm-control",
+   "body_md": "## Key ideas\n\nCCNA v2.0 topic 4.7 asks you to configure Layer 2 security features, including **port security** (4.7.e) and **storm control** (4.7.c). Both protect access ports: port security controls *which* MAC addresses may use a port; storm control limits *how much* broadcast, multicast or unknown unicast traffic a port may send.\n\n### Port security\n\nPort security limits the number of MAC addresses on an interface and optionally which ones. It defeats MAC flooding attacks, stops users from adding unauthorised switches/hubs, and pins devices to their ports.\n\n**Requirements**: the port must be a **static access** (or static trunk) port. On a dynamic (DTP) port, `switchport port-security` is rejected: \"Command rejected: Fa0/1 is a dynamic port.\" Set `switchport mode access` first.\n\n```text\nSW1(config)#interface fa0/5\nSW1(config-if)#switchport mode access\nSW1(config-if)#switchport access vlan 10\nSW1(config-if)#switchport port-security\nSW1(config-if)#switchport port-security maximum 2\nSW1(config-if)#switchport port-security mac-address sticky\nSW1(config-if)#switchport port-security violation restrict\n```\n\n`switchport port-security` alone enables the feature with the **defaults: maximum 1 MAC, violation mode shutdown, no aging, dynamic learning**.\n\n**How secure MACs are learned**:\n\n| Method | Command | Survives reload? |\n|---|---|---|\n| Static | `switchport port-security mac-address 0050.7966.6801` | yes (in config) |\n| Dynamic | (default) | no |\n| **Sticky** | `switchport port-security mac-address sticky` | learned addresses are written into the **running-config** as `... mac-address sticky 0050.7966.6801`; they survive a reload only if you **save** |\n\n**Violation modes** (what happens when a MAC beyond the maximum, or a non-allowed MAC, appears):\n\n| Mode | Drops offending traffic | Log/SNMP trap | Violation counter | Port |\n|---|---|---|---|---|\n| **protect** | yes | no | no | stays up |\n| **restrict** | yes | **yes** | **increments** | stays up |\n| **shutdown** (default) | yes | yes | increments (to 1) | **err-disabled** |\n\nMemory aid: protect is silent, restrict reports, shutdown shuts.\n\n**Recovery** from shutdown mode: remove the offending device, then `shutdown` / `no shutdown` on the interface, or `errdisable recovery cause psecure-violation` with an interval.\n\n**Aging** (optional): `switchport port-security aging time 10` (minutes) and `aging type absolute|inactivity` let dynamic secure addresses expire, useful for hot-desking ports.\n\n**Also**: a secure MAC learned on one port appearing on another port of the same VLAN is also a violation (on the second port).\n\n### Verifying port security\n\n```text\nSW1#show port-security interface fa0/5\nPort Security              : Enabled\nPort Status                : Secure-up\nViolation Mode             : Restrict\nAging Time                 : 0 mins\nAging Type                 : Absolute\nSecureStatic Address Aging : Disabled\nMaximum MAC Addresses      : 2\nTotal MAC Addresses        : 2\nConfigured MAC Addresses   : 0\nSticky MAC Addresses       : 2\nLast Source Address:Vlan   : 0050.7966.6803:10\nSecurity Violation Count   : 7\n```\n\nPort Status values: **Secure-up** (fine), **Secure-shutdown** (err-disabled by a violation), Secure-down (link down). `show port-security` gives a per-port summary (MaxSecureAddr, CurrentAddr, SecurityViolation, Action); `show port-security address` lists the secure MACs.\n\n### Storm control\n\nA broadcast storm (from a loop, a faulty NIC or an attack) can saturate links and switch CPUs. **Storm control** measures incoming broadcast, multicast or unicast traffic on a port over 1-second intervals and acts when it exceeds a threshold.\n\n```text\nSW1(config)#interface range fa0/1 - 24\nSW1(config-if-range)#storm-control broadcast level 20.00 10.00\nSW1(config-if-range)#storm-control multicast level pps 2k 1k\nSW1(config-if-range)#storm-control action trap\n```\n\n- `level <rising> [<falling>]` as a **percentage of bandwidth**, or `level bps` / `level pps` as absolute rates (k/m/g suffixes). When traffic exceeds the rising threshold, the switch acts; it resumes forwarding when traffic falls below the falling threshold.\n- **Default action**: **drop** (filter) the excess traffic of that type until it falls below the falling level; the port stays up.\n- `storm-control action shutdown`: err-disable the port (cause `storm-control`).\n- `storm-control action trap`: send an SNMP trap (and log) in addition to filtering.\n- Unicast storm control counts **unknown unicast** flooding on many platforms; broadcast is the usual target on access ports.\n\n`show storm-control [interface] [broadcast]` shows the thresholds, the current level and the filter state (Forwarding / Blocking).\n\nStorm control complements, but does not replace, spanning tree: STP prevents loops; storm control limits the damage when something floods anyway (for example a user's misconfigured device, or a loop STP cannot see).\n\n## Example\n\n```text\nSW1#show port-security\nSecure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action\n                (Count)       (Count)          (Count)\n---------------------------------------------------------------------------\n      Fa0/5              2            2                  7         Restrict\n      Fa0/6              1            1                  1         Shutdown\n      Fa0/7              1            1                  0          Protect\n```\n\n- Fa0/5: 2 MACs allowed and learned; 7 violations so far, frames from extra MACs are dropped and logged, the port is still up (restrict).\n- Fa0/6: one violation in **shutdown** mode, so the port is now err-disabled (`show interfaces fa0/6 status` → err-disabled). Users on it are offline.\n- Fa0/7: protect mode never increments the counter, so 0 does **not** prove there was no extra device. Use restrict if you need visibility.\n\n## IOS commands\n\n| Command | Purpose |\n|---|---|\n| `switchport mode access` | Required before port security |\n| `switchport port-security` | Enable (max 1, shutdown, dynamic learning) |\n| `switchport port-security maximum N` | Allowed MAC count |\n| `switchport port-security mac-address MAC` / `sticky` | Static / sticky learning |\n| `switchport port-security violation protect\\|restrict\\|shutdown` | Violation mode |\n| `switchport port-security aging time M` | Age out dynamic secure MACs |\n| `errdisable recovery cause psecure-violation` | Auto-recover |\n| `show port-security [interface X \\| address]` | Status, counters, secure MACs |\n| `storm-control broadcast\\|multicast\\|unicast level ...` | Thresholds |\n| `storm-control action shutdown\\|trap` | Action beyond filtering |\n| `show storm-control [int]` | Levels and state |\n\n## Lab (Packet Tracer)\n\n### Topology\n\n```text\n    PC1 ── Fa0/1 [SW1 2960-24TT] Fa0/24 ── PC-ADMIN\n    PC2 ── Fa0/2\n    (later) Hub-PT on Fa0/3 with PC3, PC4 (\"rogue\" hub)\n    (later) LAPTOP-X on Fa0/1 replacing PC1\n```\n\nDevices: 2960-24TT, 5 × PC-PT/Laptop-PT, 1 × Hub-PT. All in VLAN 1, 10.0.0.0/24.\n\n### Addressing\n\n| Device | Address |\n|---|---|\n| PC1, PC2, PC3, PC4, LAPTOP-X, PC-ADMIN | 10.0.0.11, .12, .13, .14, .99, .100 /24 |\n\n### Tasks\n\n1. Ping from each PC to PC-ADMIN so the switch learns their MACs.\n2. Sticky, max 1, shutdown on Fa0/1–3:\n\n```text\nSW1(config)#interface range fa0/1 - 3\nSW1(config-if-range)#switchport mode access\nSW1(config-if-range)#switchport port-security\nSW1(config-if-range)#switchport port-security mac-address sticky\n```\n\nPing again, then `show running-config interface fa0/1`: the sticky MAC appears in the config. Save it.\n3. Violation (shutdown): replace PC1 with LAPTOP-X on Fa0/1, ping PC-ADMIN. Check `show port-security interface fa0/1` (Secure-shutdown) and `show interfaces status err-disabled`.\n4. Recover: reconnect PC1, then `shutdown`/`no shutdown` on Fa0/1.\n5. Restrict with max 2 on Fa0/3: connect the hub with PC3 and PC4, then add a third PC to the hub.\n\n```text\nSW1(config)#interface fa0/3\nSW1(config-if)#switchport port-security maximum 2\nSW1(config-if)#switchport port-security violation restrict\n```\n\nThe third PC's pings fail, the port stays up, and the violation counter rises each time.\n6. Protect mode on Fa0/2: repeat the hub test and notice the counter stays at 0.\n7. Storm control (if your PT version accepts it): `storm-control broadcast level 20` on Fa0/1–3 and `show storm-control`.\n\n### Verify\n\n```text\nSW1#show port-security\nSecure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action\n      Fa0/1              1            1                  0         Shutdown\n      Fa0/2              1            1                  0          Protect\n      Fa0/3              2            2                  4         Restrict\nSW1#show port-security address\n          Secure Mac Address Table\nVlan    Mac Address       Type                     Ports\n   1    0001.c7a1.0011    SecureSticky             Fa0/1\n```\n\n> **Packet Tracer note:** Port security is fully supported. Storm control commands are missing or ignored on many PT versions, and PT cannot generate a real storm. Learn the syntax and actions from this Lesson and confirm on a real Catalyst or in CML (IOSvL2).\n\n### Break it and fix it\n\n1. On a fresh port Fa0/10 (default dynamic auto), type `switchport port-security`.\n2. Configure sticky learning on Fa0/1, reload SW1 without saving, then plug LAPTOP-X in.\n\n### Fix\n\n1. Rejected: port security needs a static mode. `switchport mode access` first.\n2. Sticky MACs lived only in the running config; without `copy run start` they are gone after the reload, so the first device to connect (LAPTOP-X) becomes the new sticky address. Always save after sticky learning.\n\n## Common mistakes\n\n- Forgetting `switchport mode access` before enabling port security.\n- Assuming protect mode logs violations (it does not).\n- Forgetting to save sticky addresses.\n- Setting maximum 1 on a port with an IP phone and a PC behind it (needs 2, or 3 on some designs).\n- Re-enabling an err-disabled port without removing the offending device.\n- Confusing storm control's default action (drop excess) with shutdown.\n\n## Exam tips\n\n- Defaults: max 1, violation shutdown, dynamic learning.\n- protect = drop silently; restrict = drop + log + counter; shutdown = err-disabled.\n- Sticky MACs go into the running-config (save them).\n- Storm control: `level` % or bps/pps, rising/falling thresholds; default drop, optional shutdown or trap.\n"
+  },
+  {
+   "concept": "dhcp-snooping-dai",
+   "body_md": "## Key ideas\n\nCCNA v2.0 topic 4.7 lists **DHCP snooping** (4.7.a), **Dynamic ARP Inspection** (4.7.b) and **RA guard** (4.7.d). Together they are \"first-hop security\": they stop a device on an access port from pretending to be a DHCP server, the default gateway, or an IPv6 router.\n\n### The attacks\n\n| Attack | How | Effect |\n|---|---|---|\n| Rogue DHCP server | attacker (or a home router) answers DHCP Discovers | clients get the attacker as gateway/DNS → man in the middle, or no connectivity |\n| DHCP starvation | flood of Discovers with spoofed MACs | pool exhausted → denial of service (then a rogue server takes over) |\n| ARP spoofing / poisoning | gratuitous ARP \"10.1.1.1 is at attacker's MAC\" | victims send gateway traffic to the attacker |\n| Rogue IPv6 RA | attacker sends Router Advertisements | hosts use the attacker as IPv6 gateway (and get wrong prefixes) |\n\n### DHCP snooping\n\nThe switch classifies ports:\n\n- **Trusted**: uplinks toward the real DHCP server (and other switches/routers). All DHCP messages are allowed.\n- **Untrusted** (default for all ports once snooping is on): host ports. **DHCP server messages (OFFER, ACK, NAK)** arriving here are **dropped**. Client messages (Discover, Request) are checked (for example, source MAC must match the client hardware address field) and may be rate-limited.\n\nWhile watching DHCP exchanges, the switch builds a **binding table**: client MAC, leased IP, lease time, VLAN, interface. DAI and IP Source Guard use this table.\n\n```text\nSW1(config)#ip dhcp snooping\nSW1(config)#ip dhcp snooping vlan 10,20\nSW1(config)#interface g0/1\nSW1(config-if)#ip dhcp snooping trust\nSW1(config-if)#interface range fa0/1 - 24\nSW1(config-if-range)#ip dhcp snooping limit rate 10\n```\n\n- Both `ip dhcp snooping` (global) and `ip dhcp snooping vlan X` are required.\n- `limit rate` (packets per second) on untrusted ports defeats starvation: exceeding it **err-disables** the port.\n\n**The option 82 trap**: by default a Catalyst switch running snooping **inserts DHCP option 82** (relay agent information) into client requests with a giaddr of 0. A Cisco IOS DHCP server (or relay) receiving such a packet on an untrusted interface **drops** it, and clients get no address. Fix one of two ways: on the switch `no ip dhcp snooping information option`, or on the router `ip dhcp relay information trust-all` (or per interface `ip dhcp relay information trusted`).\n\n**Common failure**: forgetting to trust the uplink. Then the real server's Offers are dropped too, and *every* client fails.\n\n```text\nSW1#show ip dhcp snooping\nSwitch DHCP snooping is enabled\nDHCP snooping is configured on following VLANs: 10,20\nInsertion of option 82 is enabled\nInterface                  Trusted    Allow option    Rate limit (pps)\n-----------------------    -------    ------------    ----------------\nGigabitEthernet0/1         yes        yes             unlimited\nFastEthernet0/1            no         no              10\nSW1#show ip dhcp snooping binding\nMacAddress          IpAddress     Lease(sec)  Type           VLAN  Interface\n------------------  ------------  ----------  -------------  ----  ----------------\n00:50:79:66:68:01   10.1.10.21    86210       dhcp-snooping  10    FastEthernet0/1\n```\n\n### Dynamic ARP Inspection (DAI)\n\nDAI intercepts **ARP requests and replies on untrusted ports** in the enabled VLANs and checks the sender's IP-to-MAC mapping against the **DHCP snooping binding table** (or static ARP ACLs). Mismatches are dropped and logged; legitimate ARP passes.\n\n```text\nSW1(config)#ip arp inspection vlan 10,20\nSW1(config)#interface g0/1\nSW1(config-if)#ip arp inspection trust\nSW1(config-if)#exit\nSW1(config)#ip arp inspection validate src-mac dst-mac ip\n```\n\n- Requires DHCP snooping (for the bindings) on the same VLANs.\n- **Trust** uplinks and router/switch links; host ports stay untrusted.\n- **Hosts with static IPs** have no DHCP binding, so their ARP is dropped. Allow them with an ARP ACL: `arp access-list STATIC` → `permit ip host 10.1.10.5 mac host 0050.7966.6805`, then `ip arp inspection filter STATIC vlan 10`.\n- Untrusted ports are rate-limited to **15 ARP packets per second** by default; exceeding it err-disables the port (`ip arp inspection limit rate 100` to raise it).\n- `validate` adds checks: src-mac (Ethernet source = ARP sender MAC), dst-mac, ip (no invalid addresses such as 0.0.0.0 or broadcast).\n\nLog: `%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Res) on Fa0/3, vlan 10.([0050.7966.6809/10.1.10.1/...` shows a host claiming the gateway's IP.\n\n`show ip arp inspection` shows per-VLAN statistics (forwarded, dropped, DHCP drops, ACL drops); `show ip arp inspection interfaces` shows trust state and rate limits.\n\n### IPv6 RA guard\n\nIPv6 hosts learn their default gateway and prefixes from Router Advertisements, so a rogue RA is the IPv6 equivalent of a rogue DHCP server plus ARP spoofing. **RA guard** blocks RAs (and redirects) arriving on ports where no router should be.\n\n```text\nSW1(config)#ipv6 nd raguard policy HOSTS\nSW1(config-nd-raguard)#device-role host\nSW1(config-nd-raguard)#exit\nSW1(config)#interface range fa0/1 - 24\nSW1(config-if-range)#ipv6 nd raguard attach-policy HOSTS\nSW1(config)#ipv6 nd raguard policy ROUTER\nSW1(config-nd-raguard)#device-role router\nSW1(config-nd-raguard)#interface g0/1\nSW1(config-if)#ipv6 nd raguard attach-policy ROUTER\n```\n\nA port with `device-role host` drops all RAs it receives. (Older syntax: `ipv6 nd raguard` on the interface.) The IPv6 counterparts of snooping and DAI are DHCPv6 guard and IPv6 source guard / ND inspection.\n\n### Putting it together\n\n| Port | DHCP snooping | DAI | RA guard |\n|---|---|---|---|\n| Uplink to distribution/router/DHCP server | trusted | trusted | device-role router |\n| Host access port | untrusted + rate limit | untrusted (15 pps) | device-role host |\n\n## Example\n\nAfter enabling DHCP snooping and DAI on SW1, nobody in VLAN 10 gets an address. Config excerpt:\n\n```text\nip dhcp snooping\nip dhcp snooping vlan 10\nip arp inspection vlan 10\ninterface GigabitEthernet0/1\n description Uplink to R1 (DHCP server)\n```\n\n1. `show ip dhcp snooping` lists Gi0/1 as **Trusted: no**. The real server's OFFERs arrive on an untrusted port and are dropped. Add `ip dhcp snooping trust` and `ip arp inspection trust` on Gi0/1.\n2. Clients still fail. R1 is an IOS DHCP server; the switch is inserting option 82 with giaddr 0, and R1 discards those requests (`show ip dhcp server statistics` shows no Discovers handled, or `debug ip dhcp server packet` reports \"inconsistent relay information\"). Add `no ip dhcp snooping information option` on SW1.\n3. Clients now get addresses and the binding table fills. The printer at static 10.1.10.5 cannot be reached: DAI drops its ARP (no binding). Add an ARP ACL for it, or move it to DHCP with a reservation.\n\n## IOS commands\n\n| Command | Purpose |\n|---|---|\n| `ip dhcp snooping` + `ip dhcp snooping vlan X` | Enable DHCP snooping |\n| `ip dhcp snooping trust` (int) | Trusted port |\n| `ip dhcp snooping limit rate N` (int) | Rate limit untrusted ports |\n| `no ip dhcp snooping information option` | Stop option 82 insertion |\n| `show ip dhcp snooping [binding]` | State and binding table |\n| `ip arp inspection vlan X` | Enable DAI |\n| `ip arp inspection trust` (int) | Trusted port |\n| `ip arp inspection validate src-mac dst-mac ip` | Extra checks |\n| `arp access-list NAME` + `ip arp inspection filter NAME vlan X` | Allow static hosts |\n| `show ip arp inspection [interfaces \\| statistics]` | DAI state and counters |\n| `ipv6 nd raguard policy NAME` + `device-role host\\|router` | RA guard policy |\n| `ipv6 nd raguard attach-policy NAME` (int) | Apply RA guard |\n\n## Lab (Packet Tracer)\n\n### Topology\n\n```text\n    [R1 ISR4331: DHCP server for VLAN 1, 10.1.10.1] G0/0/0 ── Gi0/1 [SW1 2960-24TT]\n                                 Fa0/1 ── PC1 (DHCP)\n                                 Fa0/2 ── PC2 (DHCP)\n                                 Fa0/3 ── ROGUE (Server-PT running a DHCP service)\n```\n\n### Addressing\n\n| Device | Address |\n|---|---|\n| R1 G0/0/0 | 10.1.10.1/24, pool 10.1.10.0/24 (exclude .1–.10), default-router 10.1.10.1 |\n| ROGUE | 10.1.10.250/24, DHCP service on: pool 10.1.10.0, gateway 10.1.10.250 |\n| PC1, PC2 | DHCP |\n\n### Tasks\n\n1. Configure R1's pool. Turn on ROGUE's DHCP service. Renew PC1 and PC2 several times: some leases may come from ROGUE (gateway .250). That is the attack.\n2. DHCP snooping:\n\n```text\nSW1(config)#ip dhcp snooping\nSW1(config)#ip dhcp snooping vlan 1\nSW1(config)#no ip dhcp snooping information option\nSW1(config)#interface g0/1\nSW1(config-if)#ip dhcp snooping trust\nSW1(config-if)#interface range fa0/1 - 3\nSW1(config-if-range)#ip dhcp snooping limit rate 10\n```\n\n3. Renew PC1 and PC2: now every lease comes from R1 (gateway 10.1.10.1). `show ip dhcp snooping binding` lists both.\n4. Remove `ip dhcp snooping trust` from Gi0/1 and renew: PCs get APIPA addresses. Restore it.\n5. DAI (if supported by your PT version): `ip arp inspection vlan 1`, `ip arp inspection trust` on Gi0/1. Give ROGUE the static address 10.1.10.1 (the gateway's) and ping from it, then check `show ip arp inspection statistics`.\n6. RA guard (write it on paper / try in CML): policies HOSTS on Fa0/1–3 and ROUTER on Gi0/1.\n\n### Verify\n\n```text\nSW1#show ip dhcp snooping binding\nMacAddress          IpAddress    Lease(sec)  Type           VLAN  Interface\n00:01:C7:A1:00:11   10.1.10.11   86400       dhcp-snooping  1     FastEthernet0/1\n00:0A:41:3B:22:12   10.1.10.12   86400       dhcp-snooping  1     FastEthernet0/2\nTotal number of bindings: 2\n```\n\n> **Packet Tracer note:** DHCP snooping works on the 2960 in current PT versions. DAI support varies by version (try `ip arp inspection vlan 1`), and **RA guard is not supported**. Practise DAI and RA guard in Cisco CML (IOSvL2) or on a real Catalyst; their exam scope is configuration and purpose.\n\n### Break it and fix it\n\n1. Re-enable option 82 insertion (`ip dhcp snooping information option`) and renew PC1.\n2. Forget `ip dhcp snooping vlan 1` (keep the global command).\n\n### Fix\n\n1. If PCs stop getting addresses, R1 is dropping option-82 requests with giaddr 0. Disable insertion on the switch or trust relay info on R1 (`ip dhcp relay information trust-all`).\n2. Snooping is globally on but active on no VLAN, so nothing is filtered and ROGUE can serve again. Both commands are needed.\n\n## Common mistakes\n\n- Not trusting the uplink to the real DHCP server.\n- Enabling snooping globally but not for the VLAN.\n- Leaving option 82 insertion on with an IOS DHCP server.\n- Enabling DAI without DHCP snooping, or forgetting ARP ACLs for static hosts.\n- Trusting host ports \"to make it work\".\n- Forgetting IPv6: RA guard is needed even on \"IPv4 only\" networks if hosts have IPv6 enabled.\n\n## Exam tips\n\n- DHCP snooping: untrusted ports drop server messages (OFFER/ACK/NAK); builds the binding table; rate limit → err-disable.\n- DAI: validates ARP on untrusted ports against the snooping bindings; 15 pps default limit; trust uplinks.\n- RA guard: drops Router Advertisements on host ports (`device-role host`).\n- Trusted = toward the infrastructure, untrusted = toward users.\n"
+  },
+  {
+   "concept": "ipsec-vpns",
+   "body_md": "## Key ideas\n\nCCNA v2.0 topic 4.5 asks you to **describe IPsec remote-access and site-to-site VPNs (protocols and transport modes)**. You will not configure crypto maps on the exam, but you must know what each protocol provides, the IKE phases, tunnel vs. transport mode, and which VPN type fits a scenario.\n\n### What a VPN provides\n\nA VPN carries private traffic across an untrusted network (usually the Internet) as if over a private link.\n\n| Service | Meaning | IPsec mechanism |\n|---|---|---|\n| **Confidentiality** | nobody can read it | encryption: **AES** (128/256), older 3DES/DES (avoid) |\n| **Integrity** | nobody can change it undetected | HMAC: **SHA-256/384**, older MD5/SHA-1 |\n| **Authentication** | the peers are who they claim | **pre-shared keys** or **digital certificates** (RSA/ECDSA signatures) |\n| **Anti-replay** | captured packets cannot be resent | sequence numbers |\n| Key exchange | agree on keys over an insecure network | **Diffie-Hellman** groups (14+ recommended) |\n\n### The IPsec protocols\n\n| Protocol | IP protocol / port | Provides | Notes |\n|---|---|---|---|\n| **ESP** (Encapsulating Security Payload) | **IP 50** | confidentiality + integrity + authentication + anti-replay | used almost everywhere |\n| **AH** (Authentication Header) | **IP 51** | integrity + authentication, **no encryption** | authenticates the outer IP header too, so it **breaks with NAT**; rarely used |\n| **IKE** (Internet Key Exchange) | **UDP 500** | negotiates the security associations and keys | IKEv1 or IKEv2 |\n| **NAT-T** | **UDP 4500** | ESP encapsulated in UDP to cross NAT devices | automatic when NAT is detected |\n\nFirewalls in the path must permit UDP 500, UDP 4500 and IP protocol 50.\n\n### IKE phases (how the tunnel comes up)\n\n**IKEv1:**\n\n1. **Phase 1** (main mode, 6 messages, or aggressive mode, 3): the peers authenticate each other, run Diffie-Hellman and build a secure management channel, the **IKE (ISAKMP) SA**. Parameters that must match: encryption, hash, authentication method, DH group, lifetime.\n2. **Phase 2** (quick mode): over that channel, negotiate the **IPsec SAs** that protect user data: ESP/AH, encryption and integrity algorithms (the *transform set*), and which traffic is protected (the *proxy IDs*/interesting traffic, often defined by an ACL). IPsec SAs are **unidirectional**, so each tunnel has one inbound and one outbound SA per peer.\n\n**IKEv2** does the same in fewer messages (IKE_SA_INIT, IKE_AUTH: 4 messages to the first child SA), is more reliable, supports EAP authentication for remote users, and has built-in NAT-T and dead-peer detection. Prefer IKEv2.\n\nA tunnel that is \"down until traffic arrives\" is normal: interesting traffic triggers negotiation.\n\n### Tunnel mode vs. transport mode\n\n```text\nOriginal packet:             [ IP hdr | TCP | data ]\nTransport mode (ESP):        [ IP hdr | ESP hdr | TCP | data | ESP trailer | ESP auth ]   (original header kept)\nTunnel mode (ESP):  [ NEW IP hdr | ESP hdr | IP hdr | TCP | data | ESP trailer | ESP auth ]   (whole packet encrypted)\n```\n\n| | Transport mode | Tunnel mode |\n|---|---|---|\n| Protects | the payload; original IP header stays visible | the **entire original packet**, inside a new IP header |\n| New header | no | yes (gateway to gateway addresses) |\n| Use | host to host; protecting a **GRE** tunnel between two routers (GRE over IPsec) | **site-to-site** gateways; remote access |\n\n### Site-to-site VPNs\n\nConnect whole networks (HQ ↔ branch) through VPN gateways (routers, firewalls). End hosts know nothing: they send normal packets to their gateway, which encrypts and forwards them through the tunnel.\n\n- Classic **policy-based** (crypto map): an ACL selects the interesting traffic. Cannot carry multicast, so no routing protocols across it.\n- **Route-based** (virtual tunnel interface, VTI; or **GRE over IPsec**): a tunnel interface that routing protocols (OSPF) can run over. GRE (IP protocol 47) adds multicast and multi-protocol support but **no encryption**, hence \"GRE over IPsec\".\n- **DMVPN** (Cisco): hub-and-spoke with dynamic spoke-to-spoke tunnels (mGRE + NHRP + IPsec), for many branches. Recognise the name.\n- The VPN interacts with **NAT**: traffic between the sites must be **exempted from NAT** (a deny in the NAT ACL), otherwise it is translated before it can match the VPN policy.\n\n### Remote-access VPNs\n\nConnect an individual user (laptop, phone) to the corporate network.\n\n| Type | How | Notes |\n|---|---|---|\n| **Client-based** | VPN client software (e.g. **Cisco Secure Client**, formerly AnyConnect) builds a tunnel to a headend (Cisco firewall/router) using **TLS/DTLS (SSL VPN)** or **IKEv2/IPsec** | full network access; posture checks; split tunnelling vs. full tunnel |\n| **Clientless** (SSL VPN) | a browser connects over HTTPS to a portal | access only to web apps/portal-published resources |\n\nUsers authenticate with username/password, MFA and/or certificates, typically checked by a RADIUS/AAA server (ISE). **Split tunnelling** sends only corporate prefixes through the tunnel and Internet traffic directly; **full tunnel** sends everything through the company (more control, more load).\n\n### Choosing\n\n| Scenario | VPN |\n|---|---|\n| Branch office LAN to HQ over the Internet, always on | site-to-site IPsec (VTI or GRE over IPsec) |\n| Dozens of branches needing direct branch-to-branch | DMVPN / SD-WAN |\n| Employees working from home with company laptops | client-based remote access (Secure Client, TLS or IKEv2) |\n| Contractors needing one web app from unmanaged devices | clientless SSL VPN |\n| Routing protocol must run across the VPN | GRE over IPsec or VTI (not a plain crypto map) |\n\n## Example\n\nBranch R2 (public 198.51.100.2, LAN 10.2.0.0/16) builds a site-to-site tunnel to HQ R1 (public 203.0.113.1, LAN 10.1.0.0/16). A user at the branch reports the tunnel never comes up. Facts gathered:\n\n- `show crypto isakmp sa` on R2 shows state **MM_NO_STATE**, repeatedly.\n- An ACL on HQ's edge permits only TCP 443 and ESP from the Internet.\n\nPhase 1 never completes because **UDP 500** (IKE) is blocked at HQ: the first main mode exchange gets no reply. Permit UDP 500 (and UDP 4500 for NAT-T) as well as ESP. After that, `show crypto isakmp sa` shows **QM_IDLE** (phase 1 up) and `show crypto ipsec sa` shows packets encrypted and decrypted increasing.\n\nA second branch user then says the tunnel is up but HQ servers do not answer: R2's NAT ACL translates 10.2.0.0/16 to its public IP **before** the VPN policy sees the traffic, so it no longer matches 10.2.0.0 → 10.1.0.0. Fix: deny 10.2.0.0/16 → 10.1.0.0/16 at the top of the NAT ACL (NAT exemption).\n\n## IOS commands\n\nVerification commands (configuration is beyond CCNA v2.0 scope):\n\n| Command | Purpose |\n|---|---|\n| `show crypto isakmp sa` | IKEv1 phase 1 SAs (QM_IDLE = up; MM_NO_STATE = stuck) |\n| `show crypto ikev2 sa` | IKEv2 SAs (READY = up) |\n| `show crypto ipsec sa` | Phase 2 SAs, encrypt/decrypt packet counters, peer, proxy IDs |\n| `show crypto session` | Summary: UP-ACTIVE / DOWN |\n| `show interfaces tunnel 0` | GRE/VTI tunnel state |\n| `show crypto map` | Policy-based configuration summary |\n\n## Lab (Packet Tracer)\n\n### Topology\n\n```text\n    HQ-PC ── SW1 ── G0/0/0 [R1 HQ] G0/0/1 ── 203.0.113.0/30 ── [ISP] ── 198.51.100.0/30 ── G0/0/1 [R2 BR] G0/0/0 ── SW2 ── BR-PC\n      10.1.1.0/24                                                                          10.2.2.0/24\n    Tunnel0: 172.16.12.1/30 (R1) ↔ 172.16.12.2/30 (R2), GRE over the Internet, OSPF across the tunnel\n```\n\nDevices: 3 × ISR4331 (R1 and R2 need the **securityk9** license for crypto: `license boot module c4300 technology-package securityk9`, save, reload; or use **1941/2911** routers), 2 × 2960, 2 × PC-PT.\n\n### Addressing\n\n| Device | Interface | Address |\n|---|---|---|\n| R1 | G0/0/0 / G0/0/1 / Tunnel0 | 10.1.1.1/24 / 203.0.113.2/30 / 172.16.12.1/30 |\n| ISP | G0/0/0 / G0/0/1 | 203.0.113.1/30 / 198.51.100.1/30 |\n| R2 | G0/0/0 / G0/0/1 / Tunnel0 | 10.2.2.1/24 / 198.51.100.2/30 / 172.16.12.2/30 |\n\n### Tasks\n\n1. Address everything. R1 and R2: default routes to the ISP. The ISP knows only the public /30s (it cannot route 10.x).\n2. **GRE tunnel** (route-based VPN without encryption first):\n\n```text\nR1(config)#interface tunnel 0\nR1(config-if)#ip address 172.16.12.1 255.255.255.252\nR1(config-if)#tunnel source g0/0/1\nR1(config-if)#tunnel destination 198.51.100.2\nR1(config-if)#exit\nR1(config)#router ospf 1\nR1(config-router)#network 10.1.1.0 0.0.0.255 area 0\nR1(config-router)#network 172.16.12.0 0.0.0.3 area 0\n```\n\nMirror it on R2. `show ip ospf neighbor` shows the neighbour **over Tunnel0**; HQ-PC can ping BR-PC.\n3. In Simulation mode, open a packet on the ISP link: the outer header is 203.0.113.2 → 198.51.100.2 (protocol 47, GRE) and the inner header 10.1.1.x → 10.2.2.x, **in clear text**.\n4. **Add IPsec** (on routers with the security license). On R1:\n\n```text\nR1(config)#crypto isakmp policy 10\nR1(config-isakmp)#encryption aes 256\nR1(config-isakmp)#hash sha\nR1(config-isakmp)#authentication pre-share\nR1(config-isakmp)#group 14\nR1(config-isakmp)#exit\nR1(config)#crypto isakmp key VPNkey-2027 address 198.51.100.2\nR1(config)#crypto ipsec transform-set TS esp-aes 256 esp-sha-hmac\nR1(cfg-crypto-trans)#mode transport\nR1(cfg-crypto-trans)#exit\nR1(config)#crypto ipsec profile GRE-PROT\nR1(ipsec-profile)#set transform-set TS\nR1(ipsec-profile)#exit\nR1(config)#interface tunnel 0\nR1(config-if)#tunnel protection ipsec profile GRE-PROT\n```\n\nMirror on R2 (peer address 203.0.113.2). Ping again and check `show crypto isakmp sa` and `show crypto ipsec sa`. In Simulation mode the ISP now sees **ESP** (protocol 50) between the public addresses, payload unreadable. (Transport mode is used because GRE already adds the outer header.)\n\n### Verify\n\n```text\nR1#show crypto isakmp sa\nIPv4 Crypto ISAKMP SA\ndst             src             state          conn-id status\n198.51.100.2    203.0.113.2     QM_IDLE           1001 ACTIVE\nR1#show crypto ipsec sa | include encaps|decaps|peer\n    current_peer 198.51.100.2 port 500\n    #pkts encaps: 12, #pkts encrypt: 12, #pkts digest: 12\n    #pkts decaps: 12, #pkts decrypt: 12, #pkts verify: 12\n```\n\n> **Packet Tracer note:** PT supports GRE tunnels and IKEv1 IPsec (crypto maps and tunnel protection on routers with the security license, e.g. ISR4331 with securityk9 or 1941/2911). Some versions accept only `group 5` or `group 2`; use the highest your version allows (real networks: 14 or higher). IKEv2 and remote-access VPNs are not simulated: explore Cisco Secure Client on a real ASA/FTD or in CML.\n\n### Break it and fix it\n\n1. Change the pre-shared key on R2 to `WrongKey`, clear the SAs (`clear crypto isakmp`), and ping.\n2. Change R2's transform set to `esp-3des esp-md5-hmac` (keep R1 on AES/SHA).\n\n### Fix\n\n1. Phase 1 authentication fails (keys must match): no ISAKMP SA, traffic does not pass (and `show crypto isakmp sa` never reaches QM_IDLE). Fix the key.\n2. Phase 1 succeeds but phase 2 fails: no matching transform set, so no IPsec SA. Both peers need a common transform set.\n\n## Common mistakes\n\n- Saying AH encrypts (it does not; ESP does).\n- Forgetting AH breaks through NAT, while ESP uses NAT-T (UDP 4500).\n- Mixing up phase 1 (IKE SA, management) with phase 2 (IPsec SAs, data).\n- Expecting routing protocols to run over a plain crypto-map VPN (use GRE over IPsec or a VTI).\n- Forgetting NAT exemption for site-to-site traffic.\n- Using clientless SSL VPN where full network access is needed.\n\n## Exam tips\n\n- ESP = IP 50, encryption + integrity + authentication. AH = IP 51, no encryption. IKE = UDP 500; NAT-T = UDP 4500.\n- IKEv1 phase 1 builds the IKE SA (DH, authentication); phase 2 builds the IPsec SAs (transform set).\n- Tunnel mode = new IP header, whole packet protected (site-to-site). Transport mode = original header kept (host-to-host, GRE over IPsec).\n- Site-to-site = gateways, transparent to hosts. Remote access = client software (TLS or IKEv2) or clientless browser.\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "What does a router do with a packet that matches no entry in an applied ACL?",
+   "explanation_md": "Answer: A. Every ACL ends with an invisible `deny any`, so unmatched traffic is discarded. That is why an ACL needs at least one permit unless you intend to block everything.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It drops the packet because of the implicit deny",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It permits the packet because nothing denied it",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It sends the packet to the CPU for inspection",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It forwards the packet out the default route",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which field does a standard IPv4 ACL match?",
+   "explanation_md": "Answer: D. Standard ACLs filter only by source IPv4 address. Matching destinations, protocols and ports needs an extended ACL.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The destination IP address only",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The source MAC address",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Source and destination addresses plus ports",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The source IP address only",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which wildcard mask matches every address in 172.16.32.0/20?",
+   "explanation_md": "Answer: C. A /20 mask is 255.255.240.0; subtracting it from 255.255.255.255 gives 0.0.15.255. 255.255.240.0 is the subnet mask itself, and 0.0.31.255 would cover a /19.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "255.255.240.0",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "0.0.16.255",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "0.0.15.255",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "0.0.31.255",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 1,
+   "format": "calculation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where should a standard ACL normally be placed?",
+   "explanation_md": "Answer: A. A standard ACL can only match the source, so placing it near the source would block that source from every destination behind it. Near the destination it affects only the intended traffic.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "As close to the destination as possible",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "As close to the source as possible",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "On the router's management interface only",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "On every interface in both directions",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Only hosts in 10.99.0.0/24 may open SSH sessions to router R1. Standard ACL 5 permits that subnet. How is it applied?",
+   "explanation_md": "Answer: A. `access-class` filters connections to the VTY lines regardless of the arrival interface. `ip access-group` is the interface command and is not valid under the lines.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "access-class 5 in under line vty 0 15",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ip access-group 5 in under line vty 0 15",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "access-class 5 out on the management interface",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ip access-group 5 in on every interface",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An admin wants to block only host 10.1.1.50 from reaching the server LAN and applies this ACL outbound toward the servers: `access-list 10 deny host 10.1.1.50`. Afterwards, no one can reach the servers. Why?",
+   "explanation_md": "Answer: C. With only one deny entry, every other packet falls through to the implicit `deny any`. Add `access-list 10 permit any` after the deny.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Standard ACLs cannot use the host keyword",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Outbound ACLs block all traffic by design",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The implicit deny blocks everything else, since there is no permit",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The host keyword matches the whole 10.1.1.0/24 subnet, not one address",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\nR2#show access-lists\nStandard IP access list 10\n    10 deny   10.10.0.0, wildcard bits 0.0.255.255 (523 matches)\n    20 permit 10.10.50.0, wildcard bits 0.0.0.255\n    30 permit any (2201 matches)\n```\nHosts in 10.10.50.0/24 should be allowed but are blocked. What is the problem?",
+   "explanation_md": "Answer: B. 10.10.50.x falls inside 10.10.0.0/16, so the deny at sequence 10 matches first and the permit never sees the traffic (0 matches). Place the specific permit before the general deny.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The ACL is missing the implicit deny at the end",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Entry 10 matches them first, so entry 20 is never reached",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Entry 20 uses the wrong wildcard mask for a /24",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Entry 30 overrides entry 20 because it matches more packets",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 2,
+   "format": "output-reading",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Does the ACL entry `permit 192.168.16.0 0.0.3.255` match 192.168.19.200?",
+   "explanation_md": "Answer: C. A third-octet wildcard of 3 ignores its two low bits, so 16, 17, 18 and 19 all match, making the range 192.168.16.0/22. 19.200 is inside it, while 192.168.20.x would not be.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Yes, because any address starting with 192.168 matches",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "No, because only 192.168.16.0 to 192.168.16.255 match",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Yes, because it covers 192.168.16.0 to 192.168.19.255",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "No, because the wildcard requires the third octet to be exactly 16",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 2,
+   "format": "calculation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You need to insert a new entry above sequence 20 in the named standard ACL BRANCH without rewriting it. Which method works?",
+   "explanation_md": "Answer: B. In named-ACL mode you can add an entry with any unused sequence number, and it is placed in numeric order. Without a sequence number, a new entry goes to the end.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Type access-list BRANCH insert 15 deny host 10.5.5.5",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Enter ip access-list standard BRANCH, then type 15 deny host 10.5.5.5",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Type ip access-list standard BRANCH, then deny host 10.5.5.5 first",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Remove the ACL from the interface; new entries are always added first",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "To stop users in 10.20.0.0/24 from reaching the HR server LAN, a standard ACL `deny 10.20.0.0 0.0.0.255` / `permit any` is applied inbound on the router interface facing 10.20.0.0/24. Users now report they also lost Internet access. What is the right fix?",
+   "explanation_md": "Answer: B. A standard ACL matches only the source, so inbound at the source it blocks those users from everything. Placed near the destination, on the HR LAN interface outbound, it blocks only traffic to HR.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Apply the ACL outbound on the users' interface instead",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Apply the ACL outbound on the interface facing the HR server LAN",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Change the ACL to an extended ACL with the same entries",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Add a permit for the Internet above the deny on the same interface",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "R1 has `ip access-group 10 out` on G0/0/1, and ACL 10 contains only `deny any`. An admin on R1 pings a host beyond G0/0/1 from R1 itself. Does the ping leave the router?",
+   "explanation_md": "Answer: D. IOS outbound interface ACLs filter transit traffic, not packets generated by the router itself, so the echo leaves. The reply arriving inbound would be subject to any inbound ACL.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "No, because the implicit deny is applied to router-generated traffic first",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "No, because the deny any matches all packets leaving G0/0/1",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Yes, but only if the ping is sourced from a loopback interface",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Yes, because outbound ACLs do not filter traffic the router originates",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An ACL must permit only hosts 10.0.0.64 to 10.0.0.95. Which single entry does that?",
+   "explanation_md": "Answer: D. 64-95 is a block of 32 addresses aligned on 64, which is 10.0.0.64/27, with wildcard 0.0.0.31. 0.0.0.63 would cover 64-127, 0.0.0.15 only 64-79, and 255.255.255.224 is a subnet mask, not a wildcard.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "permit 10.0.0.64 255.255.255.224",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "permit 10.0.0.64 0.0.0.63",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "permit 10.0.0.64 0.0.0.15",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "permit 10.0.0.64 0.0.0.31",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "acl-standard"
+   ],
+   "primary_concept": "acl-standard",
+   "difficulty": 3,
+   "format": "calculation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which ranges identify numbered extended IPv4 ACLs?",
+   "explanation_md": "Answer: B. Extended ACLs use 100-199 and the expanded range 2000-2699. Standard ACLs use 1-99 and 1300-1999.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "100-199 only",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "100-199 and 2000-2699",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "200-299 and 3000-3699",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "1-99 and 1300-1999",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where should an extended ACL normally be placed?",
+   "explanation_md": "Answer: B. An extended ACL can match the destination precisely, so placing it near the source drops unwanted traffic before it uses network bandwidth without affecting other flows.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Only on the Internet-facing interface",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "As close to the source as possible",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Only on VTY lines",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "As close to the destination as possible",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which protocol and port does an ACL entry need to match HTTPS traffic to a web server?",
+   "explanation_md": "Answer: C. HTTPS servers listen on TCP 443, so client traffic carries 443 as its destination port. TCP 80 is plain HTTP, and the source port of client traffic is random.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "UDP destination port 443",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "TCP destination port 80",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "TCP destination port 443",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "TCP source port 443",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does the `established` keyword match in an extended ACL entry?",
+   "explanation_md": "Answer: D. `established` matches TCP packets carrying ACK or RST, which are replies within connections opened from the other side. It does not track UDP and is not truly stateful.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Any UDP packet that is part of an existing flow",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "TCP segments with only the SYN bit set",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Packets from addresses in the router's ARP table",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "TCP segments with the ACK or RST bit set",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which entry permits hosts in 192.168.20.0/24 to reach web server 10.1.1.80 on HTTP?",
+   "explanation_md": "Answer: D. The port belongs after the destination because the server listens on 80. Placing `eq 80` after the source matches source port 80, UDP is the wrong protocol, and the last option reverses source and destination.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "permit tcp 192.168.20.0 0.0.0.255 eq 80 host 10.1.1.80",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "permit tcp host 10.1.1.80 192.168.20.0 0.0.0.255 eq 80",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "permit udp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 80",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 80",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "This ACL is applied inbound on the Sales LAN interface: `10 permit ip any any`, `20 deny tcp 192.168.20.0 0.0.0.255 any eq 22`. Sales users can still SSH everywhere. Why?",
+   "explanation_md": "Answer: A. ACLs stop at the first match, and `permit ip any any` matches everything. Put the deny above the permit.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Entry 10 matches all traffic first, so entry 20 is never used",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "SSH uses UDP 22, so the TCP entry does not match",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Deny entries in extended ACLs need the log keyword to work",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The ACL must be applied outbound to block SSH",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\nR1#show access-lists SALES-IN\nExtended IP access list SALES-IN\n    10 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq www (230 matches)\n    20 permit tcp 192.168.20.0 0.0.0.255 host 10.1.1.80 eq 443\n    30 deny ip 192.168.20.0 0.0.0.255 10.1.1.0 0.0.0.255 (41 matches)\n    40 permit ip 192.168.20.0 0.0.0.255 any (5120 matches)\n```\nA Sales user reports that https://10.1.1.80 fails. After the user retries, entry 30's counter rises and entry 20's does not. What is the most likely cause?",
+   "explanation_md": "Answer: C. Entry 20 comes before entry 30, so if the traffic were TCP 443 to 10.1.1.80 it would match 20; since 30 counts it instead, it must be going to another port, such as 8443. Counters show which entry decided.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Entry 40 is permitting the traffic instead",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The implicit deny at the end is blocking the HTTPS traffic",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The web server's HTTPS service is on a different port than 443",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Entry 20 is below entry 30, so it is never reached",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 2,
+   "format": "output-reading",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In named ACL SALES-IN, you must delete only the entry with sequence number 40. Which method works?",
+   "explanation_md": "Answer: B. Inside the named ACL's configuration mode, `no <seq>` removes that single entry. Removing the ACL by name in global configuration deletes the whole list.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Remove the ACL from the interface, then type no 40 in interface mode",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "In ip access-list extended SALES-IN mode, type no 40",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "In global configuration, type no ip access-list extended SALES-IN 40",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "In global configuration, type no access-list SALES-IN",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An inbound ACL on a LAN interface permits TCP to the web server and denies everything else to the server LAN, then permits all other traffic. Users can browse by IP but not by name; the DNS server is 10.1.1.53 on the server LAN. What is missing?",
+   "explanation_md": "Answer: A. DNS queries use UDP 53 to 10.1.1.53, which the deny for the server LAN now blocks. Add a permit for it above the deny; ICMP and HTTP entries do not help name resolution.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A permit for UDP 53 to 10.1.1.53 above the deny",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "An established keyword on the web server entry",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A permit for TCP 80 from the DNS server back to the users",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A permit for ICMP echo to the DNS server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An extended ACL meant to filter traffic from the Sales LAN (192.168.20.0/24) is applied with `ip access-group SALES-IN out` on the Sales LAN interface. Its entries all use 192.168.20.0 0.0.0.255 as the source and end with `permit ip 192.168.20.0 0.0.0.255 any`. What happens?",
+   "explanation_md": "Answer: D. Outbound on the Sales interface, the ACL sees packets heading to Sales, whose sources are other networks, so none of the entries match and the implicit deny drops them. To filter traffic from Sales, apply the ACL inbound on that interface.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The ACL works as intended, because direction does not matter",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Only traffic from Sales is affected, as intended",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The router rejects the command because out is not allowed on LAN interfaces",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Sales hosts receive nothing, because traffic going to them matches no entry",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "R1 is the DHCP relay for VLAN 30 (interface G0/0/1, subnet 10.30.0.0/24). An inbound ACL on G0/0/1 must allow DHCP while denying everything else from the VLAN except web traffic. Which entry lets the DHCP Discovers through?",
+   "explanation_md": "Answer: A. Discovers come from 0.0.0.0, which a 10.30.0.0/24 source does not match, and they go to UDP 67 (bootps) on the server side. DHCP does not use TCP, and bootpc (68) is the client port.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "permit udp any any eq bootps",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "permit tcp any any eq 67",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "permit udp any any eq bootpc",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "permit udp 10.30.0.0 0.0.0.255 any eq bootps",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 3,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An edge router has an inbound ACL on its Internet interface permitting only `tcp any 203.0.113.0 0.0.0.255 established` and denying everything else. Inside users can browse websites but name resolution fails. Why?",
+   "explanation_md": "Answer: C. `established` matches only TCP segments with ACK or RST; UDP DNS responses fall through to the deny. Add a permit for UDP from source port 53, or use a stateful firewall.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ACLs on Internet interfaces always block UDP",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "DNS replies are sourced from port 443 and are denied",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "DNS replies are UDP, so established does not match them",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The established keyword blocks all DNS over TCP",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "acl-extended"
+   ],
+   "primary_concept": "acl-extended",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What are the default port security settings once `switchport port-security` is entered?",
+   "explanation_md": "Answer: B. With no other options, port security allows one secure MAC and err-disables the port on a violation.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Maximum 1 MAC address and violation mode restrict",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Maximum 1 MAC address and violation mode shutdown",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Unlimited MAC addresses and violation mode shutdown",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Maximum 3 MAC addresses and violation mode protect",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which port security violation mode drops offending frames, logs the event and increments the violation counter, but keeps the port up?",
+   "explanation_md": "Answer: C. Restrict drops and reports. Protect drops silently with no log or counter, shutdown err-disables the port, and sticky is a learning method, not a violation mode.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Protect",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Sticky",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Restrict",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Shutdown",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does `switchport port-security mac-address sticky` do?",
+   "explanation_md": "Answer: C. Sticky learning writes each learned MAC into the running-config; they survive a reload only if the configuration is saved. It does not change the violation behaviour.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It permanently saves learned addresses to NVRAM automatically, without write",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It prevents the port from ever going err-disabled",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It adds learned MAC addresses to the running-config as secure addresses",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It allows any MAC address that has appeared on the port before",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is storm control designed to limit on a switch port?",
+   "explanation_md": "Answer: A. Storm control measures traffic levels of a given type against a threshold and filters or shuts down when exceeded. MAC limits are port security, and the other two are DHCP snooping and DAI.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Excessive broadcast, multicast or unknown unicast traffic",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The number of DHCP offers accepted from untrusted ports",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ARP replies that do not match the DHCP binding table",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The number of MAC addresses learned on the port",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "On a new 2960 port, `switchport port-security` returns \"Command rejected: Fa0/9 is a dynamic port.\" What is the fix?",
+   "explanation_md": "Answer: A. Port security requires a statically configured mode, and the default dynamic auto mode is rejected. `switchport mode access` fixes it; PortFast and VLAN choice are unrelated.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Configure switchport mode access first",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Configure switchport nonegotiate first",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Assign the port to a VLAN other than 1",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Enable spanning-tree portfast first",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\nSW1#show port-security interface fa0/6\nPort Security              : Enabled\nPort Status                : Secure-shutdown\nViolation Mode             : Shutdown\nMaximum MAC Addresses      : 1\nTotal MAC Addresses        : 0\nLast Source Address:Vlan   : 0050.7966.68aa:10\nSecurity Violation Count   : 1\n```\nWhat happened, and what must be done?",
+   "explanation_md": "Answer: C. Secure-shutdown with one violation in shutdown mode means the port was err-disabled. After removing the unauthorised device, bounce the port or configure errdisable recovery.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The port is dropping frames from 0050.7966.68aa but is still up and forwarding others",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The secure MAC has aged out; nothing needs to be done",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Another device caused a violation and the port is err-disabled; remove it, then shut/no shut",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The port is waiting for a MAC to learn; plug a device into it",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 2,
+   "format": "output-reading",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A port connects an IP phone with a PC behind it. Port security must allow both devices and report any extra device without disabling the port. Which settings fit?",
+   "explanation_md": "Answer: D. The phone and PC need two secure addresses, and restrict keeps the port up while logging violations. Shutdown would disable the port, and protect would not report anything.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "maximum 2 with violation shutdown",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "maximum 1 with violation restrict",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "maximum 2 with violation protect",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "maximum 2 with violation restrict",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Port security with sticky learning was configured on all access ports, and the switch was reloaded the next morning after a power cut. Now some ports accept unexpected devices. Why?",
+   "explanation_md": "Answer: A. Sticky MACs live in the running-config; without `copy running-config startup-config` they are lost on reload, and the first device seen on each port becomes the new secure MAC.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The sticky addresses were not saved, so ports relearned new devices after the reload",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Sticky addresses expire after 24 hours by default",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The reload changed every port's violation mode from shutdown to protect mode",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Port security is disabled after any unexpected reload",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Access ports should start dropping broadcast traffic when it exceeds 20% of the port bandwidth, and resume forwarding when it falls below 10%. Which command does that?",
+   "explanation_md": "Answer: B. The level command takes the rising threshold first, then the falling threshold, and the default action filters the excess. Reversing the numbers sets the wrong thresholds, and port security does not measure broadcasts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "storm-control broadcast level 10.00 20.00",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "storm-control broadcast level 20.00 10.00",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "switchport port-security broadcast 20",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "storm-control action shutdown 20 10",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\nSW1#show port-security\nSecure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action\n      Fa0/5              1            1                  0          Protect\n      Fa0/6              1            1                  9         Restrict\n```\nA security audit asks whether anyone tried to connect an extra device on Fa0/5. What can you conclude?",
+   "explanation_md": "Answer: B. Protect drops offending frames silently and never increments the counter, so 0 proves nothing. Use restrict if visibility is required.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Someone did, because Fa0/6 shows 9 violations",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Nothing; protect mode does not count violations",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Someone did, because CurrentAddr equals MaxSecureAddr",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "No one did, because the violation count is 0",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 3,
+   "format": "output-reading",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A switch port is configured with `storm-control broadcast level 5.00` and `storm-control action shutdown`. A user's PC with a faulty NIC floods broadcasts. What happens to the port, and how is it recovered?",
+   "explanation_md": "Answer: D. With action shutdown, exceeding the threshold err-disables the port (cause storm-control), which needs manual or timed recovery. The default action, without shutdown, would only filter the excess while keeping the port up.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It filters broadcasts above 5% but stays up and recovers by itself afterwards",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It moves to the parking VLAN until the traffic stops",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It is blocked by spanning tree until BPDUs return",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It goes err-disabled; fix the PC, then shut and no shut or use errdisable recovery",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "PC-A's MAC is a secure MAC learned on Fa0/1 (port security, restrict). The user unplugs PC-A and plugs it into Fa0/2, which also has port security in the same VLAN. PC-A cannot communicate on Fa0/2. Why?",
+   "explanation_md": "Answer: D. While PC-A's address is secured on Fa0/1, seeing it on Fa0/2 counts as a violation there. Clear the secure address (`clear port-security sticky` or remove the sticky entry) or configure aging.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Port security only allows MAC addresses with a sticky prefix",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Fa0/2 is err-disabled because restrict mode shuts down ports",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The MAC address table aging time has not yet expired for PC-A's entry on Fa0/1",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A secure MAC learned on one port triggers a violation on another port in that VLAN",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "port-security-storm-control"
+   ],
+   "primary_concept": "port-security-storm-control",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "With DHCP snooping enabled, what happens to a DHCP OFFER arriving on an untrusted port?",
+   "explanation_md": "Answer: A. Untrusted ports may carry client messages only; server messages such as OFFER, ACK and NAK are discarded, which stops rogue DHCP servers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It is dropped",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It is added to the binding table as a trusted server",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It is rate-limited to 15 packets per second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It is forwarded only to the requesting client",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does Dynamic ARP Inspection use to decide whether an ARP packet on an untrusted port is valid?",
+   "explanation_md": "Answer: D. DAI checks the sender IP-to-MAC pair against bindings learned by DHCP snooping, or against static ARP ACLs for statically addressed hosts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The router's routing table",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The port security sticky addresses",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The switch's MAC address table for that VLAN",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The DHCP snooping binding table, or ARP ACLs",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which attack does IPv6 RA guard prevent?",
+   "explanation_md": "Answer: A. RA guard drops Router Advertisements arriving on ports configured for hosts, so only real routers can announce prefixes and default gateways. ARP spoofing is an IPv4 problem handled by DAI.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A rogue device sending Router Advertisements to become hosts' gateway",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A switch claiming to be the spanning-tree root",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "An attacker spoofing ARP replies for the gateway",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A host flooding DHCPv6 requests to exhaust the server's address pool",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which two global commands enable DHCP snooping for VLAN 10?",
+   "explanation_md": "Answer: A. Snooping must be enabled globally and for each VLAN. `trust` is an interface command, and ARP inspection is a separate feature.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ip dhcp snooping and ip dhcp snooping vlan 10",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "service dhcp and ip dhcp snooping",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ip dhcp snooping and ip dhcp snooping trust",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ip dhcp snooping vlan 10 and ip arp inspection vlan 10",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 1,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After DHCP snooping is enabled on an access switch, no client in VLAN 20 gets an address. The real DHCP server is reached through uplink Gi0/1. What is the most likely cause?",
+   "explanation_md": "Answer: B. All ports are untrusted by default, so the real server's OFFERs arriving on the uplink are dropped. Trust the uplink only; trusting client ports would let rogue servers back in.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The DHCP pool must be moved onto the switch",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Gi0/1 was not configured with ip dhcp snooping trust",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The client access ports were not configured as trusted",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DAI must be enabled before DHCP snooping works",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "DHCP snooping is enabled and the uplink is trusted, but clients still get no address. The DHCP server is an IOS router, and `debug ip dhcp server packet` shows \"inconsistent relay information\". What is the fix?",
+   "explanation_md": "Answer: C. The switch inserts option 82 with a zero giaddr, which IOS DHCP servers reject by default. Disable insertion on the switch, or trust relay information on the router.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ip helper-address on the switch's uplink interface",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ip dhcp snooping trust on every access port",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "no ip dhcp snooping information option on the switch",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Lower the DHCP snooping rate limit",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "DAI is enabled for VLAN 10. All DHCP clients work, but a printer with a static IP address can no longer be reached. Why?",
+   "explanation_md": "Answer: D. DAI validates ARP against the snooping binding table; a statically addressed host never appears there. Permit it with an ARP ACL applied through `ip arp inspection filter`, or give it a DHCP reservation.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Static IP addresses are always blocked by DHCP snooping",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The printer's port must be in port security protect mode",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "DAI allows only one ARP packet per minute",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The printer has no DHCP binding, so DAI drops its ARP packets",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\n%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Res) on Fa0/7, vlan 10.\n  ([0050.7966.6809/10.1.10.1/0001.c7a1.0011/10.1.10.21/...])\n```\n10.1.10.1 is the default gateway, a router interface on the trusted uplink. What does this log show?",
+   "explanation_md": "Answer: D. An ARP reply from MAC 0050.7966.6809 on access port Fa0/7 claims 10.1.10.1, which conflicts with the bindings: classic ARP spoofing, blocked by DAI. A rate-limit event would log an err-disable message.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The gateway's ARP reply was dropped because the uplink port is untrusted for DAI",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A DHCP server on Fa0/7 offered the address 10.1.10.1",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Fa0/7 exceeded the ARP rate limit and was err-disabled",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The host on Fa0/7 sent an ARP reply claiming the gateway's IP, and DAI dropped it",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 2,
+   "format": "output-reading",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which interface configuration stops a laptop on access port Fa0/3 from sending IPv6 Router Advertisements?",
+   "explanation_md": "Answer: C. A policy with `device-role host` drops RAs received on that port. The router role is for uplinks toward real routers, and DHCP snooping or DAI settings do not affect RAs.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ip dhcp snooping trust on Fa0/3",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ip arp inspection limit rate 0 on Fa0/3",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ipv6 nd raguard attach-policy HOSTS, with device-role host in the policy",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ipv6 nd raguard attach-policy ROUTER, with device-role router in the policy",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 2,
+   "format": "command-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An attacker floods DHCP Discovers with random MAC addresses from Fa0/12, trying to exhaust the pool. DHCP snooping is enabled with `ip dhcp snooping limit rate 10` on access ports. What happens?",
+   "explanation_md": "Answer: C. Untrusted ports may send client messages, so Discovers are not dropped by trust alone; the rate limit catches the flood and err-disables the port. DAI inspects ARP, not DHCP.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "DAI blocks the Discovers because their MACs are not in the binding table",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The Discovers are dropped because Fa0/12 is untrusted",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Fa0/12 is err-disabled when it exceeds 10 DHCP packets per second",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The binding table fills up and snooping disables itself",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why must DHCP snooping be configured on the same VLANs before Dynamic ARP Inspection is useful for DHCP clients?",
+   "explanation_md": "Answer: B. Without snooping there is no binding table, so DAI would drop every ARP from DHCP clients on untrusted ports, except those matched by ARP ACLs. Trust settings are configured separately for each feature.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "DHCP snooping forwards every ARP packet to DAI for logging purposes only",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "DAI validates ARP against the bindings that DHCP snooping builds",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "DAI uses DHCP snooping's trusted ports as its rate limit",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DAI needs DHCP snooping to learn the gateway's MAC address",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A switch has DHCP snooping and DAI on VLAN 10 with Gi0/1 (uplink) trusted for both. A user's port Fa0/4 goes err-disabled every few minutes, with logs showing more than 15 ARP packets per second, while the user runs a network discovery tool. What is the best fix, if the tool is approved?",
+   "explanation_md": "Answer: B. DAI rate-limits untrusted ports to 15 ARP pps by default and err-disables them when exceeded; raising the limit for an approved scanner keeps the protection. Trusting the port or disabling snooping removes protection, and port security does not affect ARP rate.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add the user's MAC to port security as sticky",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Raise the ARP rate limit on Fa0/4 with ip arp inspection limit rate",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Trust Fa0/4 for DHCP snooping and for dynamic ARP inspection",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Disable DHCP snooping on VLAN 10",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "dhcp-snooping-dai"
+   ],
+   "primary_concept": "dhcp-snooping-dai",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which IPsec protocol provides encryption?",
+   "explanation_md": "Answer: A. ESP (IP protocol 50) provides confidentiality, integrity and authentication. AH authenticates but does not encrypt, IKE negotiates keys, and GRE is an unencrypted tunnel.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ESP",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "GRE",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "AH",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "IKE",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which port does IKE use to negotiate IPsec security associations?",
+   "explanation_md": "Answer: A. IKE runs on UDP 500, switching to UDP 4500 when NAT traversal is needed. IP protocol 51 is AH, and TCP 443 is used by TLS-based remote-access VPNs.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "UDP 500",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "IP protocol 51",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "TCP 443",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "UDP 4500 only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which statement describes IPsec tunnel mode?",
+   "explanation_md": "Answer: D. Tunnel mode wraps the entire original packet inside ESP with a new outer IP header between the gateways, hiding the inner addresses. Keeping the original header is transport mode.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Only the IP header is authenticated and the payload is left in clear",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Only the payload is protected and the original header is kept",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The packet is encapsulated in GRE without encryption",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The whole original packet is encrypted and given a new IP header",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which VPN type connects an entire branch office network to headquarters through VPN gateways, transparently to end hosts?",
+   "explanation_md": "Answer: C. Site-to-site VPNs run between gateways, so hosts simply use their normal default gateway. Remote-access VPNs connect individual users, with or without client software.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Clientless SSL VPN",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Client-based remote-access VPN",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Site-to-site VPN",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Split-tunnel remote-access VPN",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is established during IKEv1 phase 1?",
+   "explanation_md": "Answer: C. Phase 1 authenticates the peers, runs Diffie-Hellman and builds the IKE (ISAKMP) SA, a secure management channel. Phase 2 uses it to negotiate the IPsec SAs that protect data.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The ACL that selects interesting traffic",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The GRE tunnel between the two peers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "An authenticated, encrypted IKE SA used to negotiate phase 2",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The IPsec SAs that encrypt and authenticate the user data traffic",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is AH rarely used when a VPN must cross a NAT device?",
+   "explanation_md": "Answer: B. AH's integrity check covers the outer IP addresses, so NAT's rewrite makes the check fail. ESP does not protect the outer header and can be wrapped in UDP 4500 (NAT-T).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "AH encrypts the IP header, so NAT can no longer read it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "AH authenticates the outer IP header, which NAT changes",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "AH uses UDP 4500, which NAT devices block",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "AH requires TCP, which NAT cannot translate",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A site-to-site VPN will not come up. `show crypto isakmp sa` shows `MM_NO_STATE` repeatedly, and the remote site's edge ACL permits only ESP and TCP 443 from the Internet. What is the most likely cause?",
+   "explanation_md": "Answer: D. MM_NO_STATE means the first main mode exchange got no reply, typically because IKE (UDP 500, and UDP 4500 for NAT-T) is filtered. A transform-set mismatch happens after phase 1 succeeds.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ESP must be replaced by AH to pass the ACL",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "TCP 443 must be blocked for IPsec to work",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The transform sets do not match, so phase 2 cannot complete",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "UDP 500 for IKE is blocked, so phase 1 cannot complete",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 2,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Employees working from home with company laptops need full access to internal resources. Which solution fits best?",
+   "explanation_md": "Answer: B. Client software builds a full tunnel (TLS/DTLS or IKEv2) from each laptop to the headend, giving network-level access. Clientless SSL VPN reaches only portal-published web applications, and plain GRE is unencrypted.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A site-to-site IPsec VPN from each employee's home router",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A client-based remote-access VPN, such as Cisco Secure Client",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A clientless SSL VPN portal in the browser",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A GRE tunnel without encryption from each laptop",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Two routers must run OSPF across an encrypted tunnel over the Internet. Which design supports that?",
+   "explanation_md": "Answer: B. Routing protocols need a tunnel interface that carries multicast; GRE over IPsec or a VTI provides one, with IPsec adding encryption. A plain crypto map does not carry multicast routing traffic.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A policy-based crypto map with an ACL that matches OSPF",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "GRE over IPsec, or a virtual tunnel interface with IPsec",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "AH in tunnel mode without GRE",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A clientless SSL VPN between the routers",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A site-to-site tunnel between branch 10.2.0.0/16 and HQ 10.1.0.0/16 shows phase 1 and phase 2 up, but branch hosts cannot reach HQ servers, and `show crypto ipsec sa` shows encaps of 0 on the branch router. The branch router also does PAT to the Internet for 10.2.0.0/16. What is the most likely cause?",
+   "explanation_md": "Answer: A. With encaps at 0 and tunnels up, traffic never matches the crypto policy; PAT rewrites the 10.2.x source first, so it no longer matches 10.2.0.0 → 10.1.0.0. Exempt site-to-site traffic from NAT. A wrong key or transform set would stop phase 1 or phase 2 from coming up.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "NAT translates the branch traffic before it can match the VPN policy",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The transform sets differ between the two peers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ESP is blocked by the ISP between the sites",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The HQ router has the wrong pre-shared key configured for the branch",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 3,
+   "format": "troubleshooting",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Two routers protect a GRE tunnel with IPsec. Why is transport mode commonly chosen for this design?",
+   "explanation_md": "Answer: D. The GRE packet already carries the public tunnel endpoints in its outer header, so transport mode encrypts the GRE payload without adding another IP header. Both modes encrypt, and transport mode leaves the outer addresses visible.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Tunnel mode cannot be used between two routers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Transport mode is the only IPsec mode that supports ESP encryption",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Transport mode hides the GRE endpoints' public addresses",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "GRE already adds an outer header, so tunnel mode would add a redundant one",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\nR1#show crypto isakmp sa\ndst             src             state          conn-id status\n198.51.100.2    203.0.113.2     QM_IDLE           1001 ACTIVE\nR1#show crypto ipsec sa | include encaps|current_peer\n    current_peer 198.51.100.2 port 500\n    #pkts encaps: 0, #pkts encrypt: 0, #pkts digest: 0\n```\nNo IPsec SAs form. R1's transform set is `esp-aes 256 esp-sha-hmac`; the peer's is `esp-3des esp-md5-hmac`. What is wrong?",
+   "explanation_md": "Answer: C. QM_IDLE shows phase 1 succeeded, which rules out the key, DH group and UDP 500. Phase 2 needs a common transform set, and AES/SHA vs 3DES/MD5 have nothing in common.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The pre-shared keys do not match",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The Diffie-Hellman groups in phase 1 do not match",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The phase 2 transform sets do not match",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "UDP 500 is blocked between the peers",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "ipsec-vpns"
+   ],
+   "primary_concept": "ipsec-vpns",
+   "difficulty": 3,
+   "format": "output-reading",
+   "source": "ai_generated"
+  }
+ ]
+}

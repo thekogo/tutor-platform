@@ -1,0 +1,26 @@
+type: calculator
+title: "ลองเร่งเครื่อง: ทำไมใช้งาน 95% แล้วคิวพุ่ง"
+description: >-
+  เวลารอเฉลี่ยในคิวของจุดบริการหนึ่งจุดที่ใช้เวลารายละ 6 นาทีและลูกค้ามาแบบสุ่ม ปรับ utilization และเวลาให้บริการ
+config:
+  inputs:
+    - {id: u, kind: range, label: utilization, min: 10, max: 98, step: 1, default: 80, unit: "%"}
+    - {id: s, kind: range, label: เวลาให้บริการต่อราย, min: 2, max: 12, step: 1, default: 6, unit: " นาที"}
+  values:
+    - {id: wait, label: รอในคิวเฉลี่ย, formula: u / (100 - u) * s, unit: " นาที"}
+    - {id: total, label: รวมเวลาทั้งหมด, formula: wait + s, unit: " นาที"}
+    - {id: idle, label: เวลาว่างของพนักงาน, formula: 100 - u, unit: "%"}
+  chart:
+    kind: line
+    x: {label: utilization, unit: "%", min: 10, max: 98}
+    y: {label: รอในคิวเฉลี่ย, unit: " นาที", min: 0, max: 200}
+    series: [{label: รอในคิวเฉลี่ย, formula: x / (100 - x) * s}]
+    marks: [{x: u, y: wait, label: ตอนนี้}]
+  messages:
+    - {when: u >= 90, tone: error, text: "พนักงานว่างแค่ {{idle}} ลูกค้ารอเฉลี่ย {{wait}} เพิ่ม utilization อีกไม่กี่จุดเวลารอจะพุ่งเป็นเท่าตัว"}
+    - {when: u >= 70, tone: info, text: "รอ {{wait}} ลองลดเวลาให้บริการโดยคง utilization ไว้ เวลารอจะลดตามสัดส่วน"}
+    - {tone: ok, text: "มีเวลาว่างไว้รับช่วงคนแน่น ลูกค้ารอแค่ {{wait}} เวลาว่างจึงไม่ใช่ความสูญเปล่าทั้งหมด"}
+cases:
+  - {values: {wait: 24}, tone: info}
+  - {with: {u: 50}, values: {wait: 6}, tone: ok}
+  - {with: {u: 95}, values: {wait: 114}, tone: error}

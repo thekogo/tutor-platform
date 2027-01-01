@@ -1,0 +1,1211 @@
+{
+ "lessons": [
+  {
+   "concept": "caching-layers",
+   "body_md": "# Caching layers and patterns (cache-aside, write-through, write-back)\n\nA cache keeps a copy of data closer to where it is used, so most reads skip the slow path. Caching is the most effective scaling tool for read-heavy systems, and the most common source of stale-data bugs.\n\n## Key ideas\n\n**Where caches live** (from the user inwards):\n- *Browser / client cache*: controlled by HTTP headers (`Cache-Control: max-age`, `ETag`). Zero server cost.\n- *CDN / edge cache*: static assets and cacheable API responses near users.\n- *Application in-process cache*: a map in the server's memory. Nanosecond access, but each server has its own copy, so data is duplicated and invalidation is per server.\n- *Distributed cache*: Redis or Memcached shared by all app servers. Sub-millisecond over the network, one copy.\n- *Database buffer cache*: hot pages in the database's memory.\n\n**Read patterns.**\n- *Cache-aside (lazy loading)*: the app reads the cache; on a miss it reads the database, then writes the value to the cache. Simple and the most common. Only requested data is cached. The first request after a miss is slow.\n- *Read-through*: the cache itself loads from the database on a miss (a library or the cache product does it). The same idea, with the logic moved into the cache layer.\n\n**Write patterns.**\n- *Write-through*: write to the cache and the database synchronously. The cache is always fresh for written keys, at the cost of write latency.\n- *Write-back (write-behind)*: write to the cache, acknowledge, and flush to the database later. Very fast writes and coalescing of repeated updates, but data is lost if the cache dies before flushing. Use it only when that risk is acceptable or the cache is durable.\n- *Write-around*: write only to the database and let reads populate the cache. Avoids caching data that is never read.\n\n**Invalidation.** On an update, either *delete* the cache key (the next read reloads it) or *update* it. Deleting is safer: concurrent updates that set values can leave the cache with the older value. Every cached entry should also have a TTL as a safety net, so mistakes heal on their own.\n\n**How stale is acceptable?** That is a requirement, not an implementation detail. Product prices on a listing page may be 60 s stale. Your account balance after a transfer should not be.\n\n**Hit ratio.** Effective latency = hit ratio × cache latency + miss ratio × backend latency. Going from a 90% to a 99% hit ratio cuts backend load 10×.\n\n## Example\n\nProduct pages: 20,000 reads/s, 50 writes/s.\n- Cache-aside in Redis with key `product:{id}`, TTL 10 minutes.\n- On a product update: write to the database, then `DEL product:{id}`.\n- With a 98% hit ratio the database sees 400 reads/s instead of 20,000.\n- Static images go to the CDN with long `max-age` and versioned URLs.\n\n## Tradeoffs\n\nCaches add a second copy that can be wrong, a component to run, and failure modes such as stampedes and cold starts. They pay off when reads dominate and some staleness is acceptable. They are a poor fit for write-heavy data that is rarely re-read, or data that must always be exactly current.\n\n## Common mistakes\n\n- No TTL, so a missed invalidation means stale data forever.\n- Updating the cache *before* the database commit, so a rollback leaves the cache wrong.\n- Caching per-user data under a shared key (one user sees another's data).\n- Using write-back for data you cannot afford to lose.\n- Adding a cache to hide a missing database index.\n\n## In an interview\n\nSay where the cache sits, which pattern you use, how it is invalidated, and the TTL: \"cache-aside in Redis, delete on write, 5-minute TTL, about 95% hit ratio, so the database sees 5% of reads.\" One-liner: *cache what is read often and changes rarely, delete on write, always set a TTL, and know how stale is acceptable.*\n"
+  },
+  {
+   "concept": "cache-eviction-ttl",
+   "body_md": "# Eviction policies and TTL expiration\n\nA cache has finite memory. When it is full, something has to go (eviction). Entries can also become too old to trust (expiration). The two are separate mechanisms that work together.\n\n## Key ideas\n\n**Eviction policies** decide what to remove when memory is full:\n- *LRU (least recently used)*: evict the entry untouched for the longest time. A great default when recent access predicts future access. Implemented with a hash map plus a doubly linked list (O(1) get and put). Weakness: one large scan of rarely used keys can flush the whole hot set.\n- *LFU (least frequently used)*: evict the entry with the fewest accesses. It keeps long-term popular items through scans. Weakness: old popular items linger after they stop being popular, unless counts decay.\n- *FIFO*: evict the oldest inserted. Simple, ignores usage.\n- *Random*: surprisingly decent and very cheap.\n- Modern hybrids (W-TinyLFU in Caffeine, Redis's approximated LRU/LFU by sampling) combine recency and frequency, and use admission filters to keep one-hit wonders out.\n\nRedis exposes eviction through `maxmemory-policy`, for example `allkeys-lru`, `allkeys-lfu`, `volatile-ttl` or `noeviction` (which returns errors when memory is full).\n\n**TTL expiration** puts an upper bound on staleness and clears data nobody asks for anymore. Implementations combine:\n- *Lazy expiry*: check the expiry time on access and treat an expired entry as a miss. Cheap, but expired entries that are never read stay in memory.\n- *Active expiry (a reaper)*: a background task samples or scans keys and removes expired ones, reclaiming memory. Redis samples random keys with TTLs many times per second and repeats if many were expired.\n\n**TTL jitter.** If many keys are written at the same moment with the same TTL (say, after a deploy or a cache warm-up), they all expire together and cause a burst of misses. Add randomness: TTL = 600 s ± 10%.\n\n**Sizing the cache.** Find the working set: the data accessed within a period. Popularity usually follows a long-tail (Zipf-like) distribution, so a cache holding a small fraction of the items can serve a large fraction of requests. Measure the hit ratio against cache size (a hit-ratio curve) and stop adding memory where the curve flattens.\n\n## Example\n\nAn LRU cache holds 3 items, capacity full with [A, B, C] (A least recent).\n- `get B` → order becomes [A, C, B].\n- `put D` → evict A (least recent) → [C, B, D].\n- A nightly batch job reads 10,000 cold keys once each. Under pure LRU, they push out every hot key, and the hit ratio crashes the next morning. LFU, or an admission filter that only admits keys seen twice, protects the hot set.\n\n## Tradeoffs\n\nLRU is simple and adapts quickly. LFU resists scans but adapts slowly. Short TTLs mean fresher data and more misses. Long TTLs mean higher hit ratios and more staleness, unless updates invalidate explicitly. Active expiry costs CPU, lazy expiry costs memory.\n\n## Common mistakes\n\n- Identical TTLs for keys loaded together, so they all expire at once.\n- Relying on TTL alone for data that must change immediately (use explicit invalidation).\n- `noeviction` on a cache that can fill up, so writes start failing.\n- Assuming a bigger cache always helps. Past the working set, the extra memory mostly holds data nobody reads.\n\n## In an interview\n\nName the policy and why (\"LRU, access is recency-driven\"), the TTL with jitter, and how memory is reclaimed. If asked to implement LRU, describe the hash map plus doubly linked list. One-liner: *eviction is about space, expiry is about freshness; LRU by default, LFU for scan resistance, TTLs with jitter.*\n"
+  },
+  {
+   "concept": "distributed-cache",
+   "body_md": "# Distributed cache design: stampedes, hot keys and database fallback\n\nOnce one cache node is not enough, or its failure would hurt, you run a cache cluster. Distributing a cache brings its own failure modes, and the biggest risk is that the cache's failure turns into the database's failure.\n\n## Key ideas\n\n**Partitioning.** Keys are spread over nodes with consistent hashing (client-side as in Memcached clients, or by slot as in Redis Cluster, with 16,384 hash slots assigned to nodes). Adding a node moves only a fraction of the keys.\n\n**Replication.** Redis can replicate each shard to replicas, for failover and read scaling. Memcached has no replication: a dead node's keys are just misses. Replication adds availability but does not make the cache a source of truth: async replication can lose recent writes on failover.\n\n**Cache stampede (thundering herd / dogpile).** A hot key expires, and 1,000 concurrent requests all miss and hit the database with the same expensive query. Defences:\n- *Request coalescing / single flight*: only one request per key recomputes; the others wait for its result.\n- *A lock or lease* in the cache (`SET key:lock NX PX 5000`): the winner recomputes, and losers serve stale data or wait briefly.\n- *Probabilistic early refresh*: each read near expiry has a small, growing chance of refreshing early, so one request refreshes before the mass expiry.\n- *Serve stale while revalidating*: keep the old value past its soft TTL while one request refreshes in the background.\n\n**Hot keys.** One key (a celebrity profile, a flash-sale item) can exceed a single node's network or CPU capacity. Mitigations: a small in-process cache in each app server for the hottest keys (a few seconds of TTL), replicating the key under several names (`item:42#1..#8`) and reading a random copy, or read replicas.\n\n**Cache penetration.** Requests for keys that do not exist (often from bugs or attackers) always miss and always reach the database. Cache negative results (\"not found\") with a short TTL, or put a Bloom filter of valid keys in front.\n\n**When the cache fails.** If a database is sized assuming a 95% hit ratio, losing the cache means 20× the load on the database, which then falls over too. Plans:\n- Size the database to survive at least a partial cache loss, or warm caches before sending traffic.\n- *Rate-limit / shed* traffic that falls through to the database, and protect it with a circuit breaker.\n- *Degrade*: serve stale data from a local cache, or disable expensive features.\n- Replicated cache nodes with fast failover.\n\n**Consistency with the database.** Typical race with cache-aside: reader A misses and reads the old value from the database; writer B updates the database and deletes the key; reader A then writes the old value into the cache. Stale data sits there until its TTL. Mitigations: short TTLs, delayed double delete, versioned values, or invalidation driven by the database's change stream (CDC).\n\n## Example\n\nA homepage query takes 800 ms on the database, and the result is cached with a 60 s TTL. At 5,000 requests/s, an expiry means about 4,000 requests miss during the 800 ms rebuild. With single-flight coalescing per app server (50 servers), only 50 queries reach the database. With a distributed lock, only one does, while others serve the stale value.\n\n## Tradeoffs\n\nCoalescing and locks add complexity and a little latency for waiters. Serving stale data trades freshness for availability. Local caches for hot keys reduce load but add another layer to invalidate.\n\n## Common mistakes\n\n- Designing as if the cache never fails.\n- No stampede protection on expensive keys.\n- Treating Redis as durable storage without configuring persistence and accepting its limits.\n- Ignoring hot keys until one node saturates its network card.\n\n## In an interview\n\nAfter placing a cache, add: \"coalesce misses on hot keys, jitter TTLs, cache negative lookups, and if the cache dies we shed load and serve stale rather than let the database collapse.\" One-liner: *partition with consistent hashing, protect the database from stampedes and cache loss, and handle hot keys explicitly.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "In the **cache-aside** pattern, what happens on a cache miss?",
+   "explanation_md": "Answer: C. In cache-aside the application owns the logic: check the cache, on a miss load from the database and populate the cache. When the cache loads from the database itself, that is read-through.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The request fails, and the app retries until the value appears in the cache",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The app writes a placeholder to the database",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The app reads the database, returns the value, and writes it into the cache",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The cache itself fetches the value from the database without the application knowing",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the main risk of a **write-back** (write-behind) cache?",
+   "explanation_md": "Answer: D. Write-back acknowledges after writing to the cache and flushes later, so a crash before the flush loses data. Slower writes are the cost of write-through, not write-back.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Every write becomes slower, because it must reach the database before the client gets an acknowledgement",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It cannot store more than one value per key",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Reads always miss",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Writes acknowledged but not yet flushed are lost if the cache node fails",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should most cache entries have a TTL even when the app invalidates keys on every update?",
+   "explanation_md": "Answer: A. Invalidation can fail through bugs, crashes between steps or races. A TTL bounds how long a wrong value can live. It is not required by cache products and has nothing to do with lookup speed.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "As a safety net, so a missed invalidation heals itself after the TTL",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "TTLs are required for keys to be stored",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Without a TTL the database cannot be updated",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "TTLs make the cache use less CPU per lookup, because expired entries are skipped faster",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service gets 10,000 reads/s. With a 99% cache hit ratio, how many reads/s reach the database?",
+   "explanation_md": "Answer: D. 1% of 10,000 = 100 reads/s miss and go to the database. At a 90% hit ratio it would be 1,000, which is why each extra nine of hit ratio cuts backend load 10×.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "1,000",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "9,900",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "10",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "100",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 1,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "On a product update, the code first sets the new price in the cache, then updates the database in a transaction. Sometimes the transaction rolls back, and users see a price that was never saved. What is the fix?",
+   "explanation_md": "Answer: C. The database is the source of truth, so the cache must only reflect committed data. Deleting the key after commit makes the next read load the committed value. Writing to the cache before commit can publish values that are later rolled back.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Move prices to the browser cache",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Use a longer TTL for prices",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Commit to the database first, then invalidate (delete) the cache key",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Update the cache twice, before and after the transaction, so that one of the two writes is always correct",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "When updating cached data, why is **deleting** the key usually safer than **setting** the new value?",
+   "explanation_md": "Answer: A. Two writers can update the database in one order and set the cache in the other order, leaving a stale value with nothing to fix it. Deleting makes the next reader fetch the current committed value. Speed and TTL behaviour are not the reason.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Concurrent updates that set values can leave the older value in cache; a delete just forces a reload",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Deletes are faster than sets in every cache product, so they reduce write latency for every update",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Setting a value removes its TTL",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A cache cannot overwrite an existing key",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After adding a shared cache for `GET /me/settings`, users occasionally see another user's settings. What is the most likely bug?",
+   "explanation_md": "Answer: B. Per-user responses must be keyed by user, for example settings:{user_id}. A shared key leaks one user's data to everyone. TTL and eviction policy affect freshness and hit ratio, not whose data is returned.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The cache is in a different datacenter from the app servers, so responses get mixed up in transit",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The cache key omits the user ID, so all users share one entry",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The cache uses LRU instead of LFU eviction",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The TTL is too short",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A news site's article pages are identical for all anonymous visitors and are edited a few times a day; a 60-second delay in showing edits is acceptable. Which caching layer gives the biggest win?",
+   "explanation_md": "Answer: C. Identical, rarely changing responses for many users are what CDNs are for: they serve them near the user with no origin load. In-process caches still need every request to reach a server, and write-back addresses write load, which is not the problem here.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "No caching, since articles are edited every day and cached copies would usually be out of date",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Write-back caching in front of the article database",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A CDN caching the rendered page with a short max-age, purged on edit",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "An in-process cache in each app server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers",
+    "media-upload-cdn"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which data is the **worst** candidate for caching?",
+   "explanation_md": "Answer: B. Caching pays off when data is read much more often than it changes. Write-heavy data that is rarely re-read churns the cache and never gets hits. The other three are classic read-mostly cache candidates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A product description read 5,000 times/s and changed weekly",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A sensor stream written 1,000 times/s per device and rarely read",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A country list read on every signup",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A user's profile shown on every page they visit and edited a few times a year",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Cache latency is 1 ms and database latency is 20 ms. What is the average read latency at a 90% hit ratio, and at a 99% hit ratio?",
+   "explanation_md": "Answer: B. 0.9 × 1 + 0.1 × 20 = 2.9 ms, and 0.99 × 1 + 0.01 × 20 = 1.19 ms. The miss path dominates the average, so higher hit ratios matter even when hits are already common. (This assumes a miss costs only the database read; adding the cache check makes misses slightly worse.)",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 18 ms at 90%, and about 19.8 ms at 99%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 2.9 ms at 90%, and about 1.2 ms at 99%",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 10 ms at 90%, and about 5 ms at 99%",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 1 ms at both ratios",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A game stores player scores that update 50 times per second per active player, and leaderboards are read constantly. Losing the last second of score updates in a rare crash is acceptable. Which write pattern fits?",
+   "explanation_md": "Answer: A. High-frequency updates to the same keys coalesce in a write-back cache, and the stated tolerance for losing about a second of updates makes the durability risk acceptable. Write-through would push every update to the database. Write-around and no cache leave reads on the slow path.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Write-back with periodic batched flushes to the database",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Write-around, writing scores to the database only",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Write-through, writing every update to the database synchronously before acknowledging the client",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "No cache, querying the database for every leaderboard read with an ORDER BY on the score column",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "caching-layers"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "With cache-aside, reader A misses and loads price = 10 from the database. Meanwhile writer B updates the price to 12 and deletes the cache key. Then A writes price = 10 into the cache. What is the result, and what limits the damage?",
+   "explanation_md": "Answer: D. A's stale write lands after B's delete, so the cache holds the old value with no invalidation left to fix it. TTLs cap how long that lasts. Delayed second deletes, versioned values or database-change-driven invalidation shrink the window. Ordinary caches do not detect this race.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The cache serves 12, because deletes always win over later writes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The cache detects the conflict and refuses A's write automatically, because it can see the delete",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The database rolls back to 10 to match the cache",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The cache serves stale 10 until expiry; short TTLs or CDC invalidation bound it",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "caching-layers",
+    "distributed-cache"
+   ],
+   "primary_concept": "caching-layers",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which entry does an **LRU** cache evict when it is full?",
+   "explanation_md": "Answer: D. LRU evicts by recency of access. Insertion order is FIFO, and access count is LFU.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The largest entry",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The entry with the fewest total accesses",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The entry that was inserted first, regardless of how often it has been read since then",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The entry that has gone the longest without being accessed",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the difference between **eviction** and **expiration**?",
+   "explanation_md": "Answer: D. Eviction is about capacity and happens even to fresh entries. Expiration is about freshness and happens even when there is plenty of memory.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Expiration happens only when memory is full",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Eviction removes stale entries, and expiration removes entries that were accessed too often recently",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "They are two names for the same mechanism",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Eviction frees space when memory is full; expiration removes entries past their TTL",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which data structures give an LRU cache O(1) get and put?",
+   "explanation_md": "Answer: B. The hash map finds a node in O(1). The doubly linked list moves it to the front and removes the tail in O(1). Sorted arrays and trees need O(log n) or worse per operation.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A binary search tree keyed by insertion time, rebalanced after every access",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A hash map pointing to nodes of a doubly linked list ordered by recency",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A sorted array of access timestamps",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A single queue",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do caches add **jitter** to TTLs?",
+   "explanation_md": "Answer: C. Keys loaded together with the same TTL expire in the same instant, causing a burst of misses on the backend. Randomising the TTL by about ±10% spreads those expiries out.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To reduce memory usage per key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To make lazy expiry faster",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "So keys written together do not all expire together",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "To make each key's lifetime unpredictable to attackers, so cached data cannot be scraped on a schedule",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A cache serves a steady set of popular items, but a nightly batch job reads millions of cold keys once each and destroys the hit ratio until morning. Which policy change helps most?",
+   "explanation_md": "Answer: C. Scan-resistant policies weigh frequency, so keys read once cannot displace frequently used ones. LRU and FIFO both let a large scan flush the hot set. TTLs are unrelated to scan pollution.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Disable TTLs entirely, so that popular keys never expire and stay in the cache through the batch job",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Use pure LRU with a larger TTL",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use LFU (or an admission filter such as TinyLFU), so one-time keys do not push out popular ones",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Use FIFO eviction",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Redis cache is configured with `maxmemory-policy noeviction`. When memory fills up, the application starts failing. Why?",
+   "explanation_md": "Answer: B. noeviction suits Redis used as a primary store, where losing keys is unacceptable. For a cache, a policy like allkeys-lru keeps writes working by discarding cold keys.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The policy disables TTLs, so expired keys are returned",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "noeviction makes Redis reject writes once memory is full",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Redis deletes all keys when memory is full, emptying the cache in one step",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Redis switches to disk storage and becomes too slow",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "If a cache uses **only lazy expiry** (checking the TTL when a key is read), what is the downside?",
+   "explanation_md": "Answer: A. Lazy expiry correctly treats expired keys as misses when they are read, but keys nobody reads keep using memory. A background reaper reclaims them.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Expired keys that are never read again stay in memory until evicted",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Keys expire too early",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Every read becomes slower, because the cache must scan all of its keys to check their expiry times",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Expired values are returned to clients",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Prices change a few times a day and must show the new value within 5 seconds of an update. Reads are very frequent. What TTL and invalidation strategy fits?",
+   "explanation_md": "Answer: A. Explicit invalidation delivers updates immediately and lets keys stay cached for a long time between updates, which keeps the hit ratio high. A 5-second TTL works but reloads every key every 5 seconds for nothing. A 24-hour TTL violates the 5-second freshness requirement.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Delete the key on each update, plus a 10-minute TTL as a safety net",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "No caching",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A 5-second TTL and no explicit invalidation",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A 24-hour TTL and no explicit invalidation, since prices change only a few times a day",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Popularity is very skewed: about 80% of requests go to the top 5% of 200 million items. Each cached item is 2 KB. How much memory is needed to cache the top 5%?",
+   "explanation_md": "Answer: D. 5% of 200M = 10M items × 2 KB = 20 GB, which serves about 80% of requests. Caching everything would take 400 GB for the last 20% of hits. Skew is why small caches are effective.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 2 GB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 200 GB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 400 GB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 20 GB",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Every night at 02:00 a job warms the cache by loading 5 million keys, all with a TTL of exactly 1 hour. Every night at 03:00 the database CPU spikes to 100% for several minutes. What is the cause and fix?",
+   "explanation_md": "Answer: B. Identical TTLs from a bulk load create a synchronized expiry, and the misses arrive together. Jittered TTLs spread expiries over time, and early refresh of hot keys avoids misses entirely. Moving the job just moves the spike.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The warm-up job runs too late; move it to 01:00",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "All keys expire together at 03:00; add jitter to the TTLs",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The database runs its backups at 03:00; move the backups to a different time",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The cache evicts keys at 03:00 because of LRU; switch to FIFO",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl",
+    "distributed-cache"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team doubles cache memory from 64 GB to 128 GB, but the hit ratio only rises from 94% to 94.5%. What does this suggest?",
+   "explanation_md": "Answer: C. Hit-ratio curves flatten once the working set fits. The remaining misses are cold or first-time reads (and expiries), which more memory cannot fix. Reducing those needs prefetching, longer TTLs or fewer invalidations.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The cache needs a third doubling before the effect appears",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The eviction policy is broken and should be replaced",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The working set already fits; extra memory holds rarely read data",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The TTLs are too long, so the cache is filling up with stale entries that are never returned",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A cache for trending topics must reflect what is popular **now**. Under plain LFU, topics that were huge last month still occupy the cache, although nobody requests them. What is the fix?",
+   "explanation_md": "Answer: A. Plain LFU never forgets old frequency, so stale favourites stay. Decaying counters (as in Redis's LFU or windowed TinyLFU) weight recent accesses more. FIFO ignores popularity altogether, and long TTLs keep stale entries even longer.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use LFU with decaying counts (or windowed frequency), so old popularity fades",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Increase the cache size until everything fits",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use FIFO, which evicts by popularity",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Set every TTL to 30 days so that topics expire monthly, together with their accumulated counts",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "cache-eviction-ttl",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **cache stampede** (thundering herd)?",
+   "explanation_md": "Answer: B. When a popular entry expires or is evicted, every concurrent request misses and recomputes the same expensive value, multiplying database load. Coalescing, locks and early refresh prevent it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Too many cache nodes joining the cluster at the same time",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Many requests miss on the same hot key at once and all hit the database together",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Clients sending requests in alphabetical order",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The cache evicting keys faster than they are written, so that the cache stays permanently empty under load",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **request coalescing** (single flight) do on a cache miss?",
+   "explanation_md": "Answer: C. Single flight collapses concurrent misses for the same key into one backend call, turning N identical queries into one. The other requests wait briefly and reuse the result.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The miss is returned as an error to all callers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Every request recomputes the value, and the fastest result wins",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Only one request recomputes the value; concurrent requests wait for and share its result",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Requests are merged into one batch query that is executed on the database the next day",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is **cache penetration**?",
+   "explanation_md": "Answer: A. Lookups for missing keys are never cached by default, so they always fall through to the database, and a bug or attacker can exploit that. Caching \"not found\" with a short TTL, or a Bloom filter of valid keys, fixes it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Repeated lookups for keys that don't exist, which always miss and hit the database",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Data being written straight to the database and bypassing the cache, so that the cache is never filled",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "An attacker reading another user's cached data",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The cache running out of memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does Redis Cluster decide which node stores a key?",
+   "explanation_md": "Answer: B. Redis Cluster uses CRC16(key) mod 16,384 to choose a slot, and slots are assigned to masters. Moving slots between nodes is how the cluster rebalances.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Keys are assigned to nodes alphabetically by their first letter, which keeps related keys together",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It hashes the key into one of 16,384 slots, and each node owns a set of slots",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It stores every key on every node",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The client picks a random node for each write",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A database is sized for 2,000 queries/s and normally sees 1,500 thanks to a 95% cache hit ratio. The cache cluster restarts and comes back empty. What happens, and what should the design include?",
+   "explanation_md": "Answer: B. Total traffic is about 1,500 / 0.05 = 30,000 reads/s. With no hits, all of it reaches a database sized for 2,000. Designs must survive cache loss: warm the cache gradually, rate-limit or shed fall-through traffic, serve stale data, or replicate the cache.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Load drops, because an empty cache uses less memory and frees up CPU on the database host",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 30,000 queries/s hit the database and it collapses; plan cache warming and shed load",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Only writes are affected, because reads always go to the database anyway",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Nothing; caches refill instantly",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A celebrity profile key receives 200,000 reads/s, more than one Redis node's network can handle. Which mitigation fits best?",
+   "explanation_md": "Answer: A. A local cache of a few seconds on each app server absorbs the hot key's reads before they reach Redis. Keeping several copies of the key under different names also works. One key always lives in one slot, and a TTL does not reduce how often it is read.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A short-TTL in-process cache in each app server for the hottest keys",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Increase the key's TTL in Redis",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Move the key to the database, which has more network capacity than a single Redis node",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Shard the key across more slots",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An API is flooded with requests for random, non-existent product IDs, and each one misses the cache and queries the database. What should you add?",
+   "explanation_md": "Answer: D. Negative caching makes repeated misses cheap, and a Bloom filter rejects IDs that certainly do not exist without touching the database. A bigger cache or longer TTLs do nothing for keys that were never cached.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A larger cache, so that more of the non-existent IDs fit into memory at the same time",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A longer TTL on existing products",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Read replicas, so the database can answer the misses faster",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Cache \"not found\" results briefly, and/or put a Bloom filter of valid IDs in front",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "distributed-cache",
+    "bloom-filters"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is a Memcached-style cache node failure usually just a performance problem, not a data loss problem?",
+   "explanation_md": "Answer: D. As long as the cache is a cache, not the source of truth, losing a node only costs misses and extra backend load. Memcached has no replication or persistence.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Clients keep a copy of every key they have read",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Memcached writes all keys to disk, so that a restarted node reloads them from its local files",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Memcached replicates every key to three nodes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The cache holds copies; the database still has the data, so missing keys are reloaded",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An expensive dashboard query (3 s) is cached with a 60 s TTL. It is fine for users to see a value up to 90 s old, but nobody should wait 3 s. Which pattern fits?",
+   "explanation_md": "Answer: C. Stale-while-revalidate keeps responses instant and data within the 90 s limit, and only one background refresh runs. Short TTLs or deleting on every request make users wait for the 3-second query.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A 3-second TTL",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Run the query on every request and cache only for writes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Stale-while-revalidate: serve the old value, refresh in background",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Delete the key on every request, so that each user always gets a freshly computed value",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A key whose recomputation takes 500 ms receives 4,000 requests/s across 40 app servers. It expires. Without protection about 2,000 requests hit the database during the rebuild. Roughly how many database queries happen with **per-server** single-flight coalescing?",
+   "explanation_md": "Answer: D. Each server lets only one request per key recompute and the rest wait, so one query per server gives about 40. A distributed lock across all servers would bring it down to about 1. Without coalescing, 4,000/s × 0.5 s gives about 2,000.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 1",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 2,000",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 400",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 40",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team stores shopping carts **only** in Redis, with persistence disabled to keep things fast. A Redis failover happens, and some customers lose items they added seconds ago. Why, and what should change?",
+   "explanation_md": "Answer: A. Redis replication is asynchronous, so writes acknowledged by the old master but not yet replicated are lost on failover. Data that is not a copy of something else needs a durable store, or explicitly configured persistence (AOF, WAIT) with its trade-offs accepted.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Async replication lost recent writes; carts need a durable store",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Redis evicted the carts using LRU, because cart keys are rarely read compared with other keys",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The cache TTL was too short and the cart keys expired",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The load balancer sent requests to the wrong Redis node",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "The database must survive a full cache outage without collapsing, but cannot handle the full uncached read load. Which combination is most appropriate?",
+   "explanation_md": "Answer: C. Capping fall-through traffic protects the database, and stale or degraded responses keep the product usable until the cache recovers. Retries and more app servers just add load to the database or the dead cache.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Send all reads to the database and add more app servers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Retry every failed cache read until the cache comes back",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A circuit breaker and rate limit on fall-through reads, serving stale local copies or degraded responses",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Cache in the database itself by adding more indexes, so that it can absorb the full uncached read load",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-cache",
+    "overload-control"
+   ],
+   "primary_concept": "distributed-cache",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  }
+ ]
+}

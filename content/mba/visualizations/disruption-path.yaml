@@ -1,0 +1,31 @@
+type: calculator
+title: "ลองปรับ: ของด้อยกว่าไล่ทันความต้องการเมื่อไร"
+description: >-
+  จำนวนรายการตรวจที่เครื่องพกพาทำได้เทียบกับเครื่องเดิมและสิ่งที่โรงพยาบาลชุมชนต้องการ ปรับความเร็วในการพัฒนา
+  ตัวเลขความต้องการ 20 รายการและการเติบโตเป็นตัวเลขสมมติ
+config:
+  inputs:
+    - {id: g, kind: range, label: เครื่องพกพาเพิ่มปีละ, min: 0, max: 6, step: 0.5, default: 2.5, unit: " รายการ"}
+    - {id: gi, kind: range, label: เครื่องเดิมเพิ่มปีละ, min: 0, max: 5, step: 0.5, default: 2, unit: " รายการ"}
+    - {id: gd, kind: range, label: ความต้องการเพิ่มปีละ, min: 0, max: 2, step: 0.5, default: 0.5, unit: " รายการ"}
+  values:
+    - {id: t, label: เครื่องพกพาดีพอสำหรับตลาดหลัก, formula: "if(g > gd, 15 / (g - gd), 0 / 0)", digits: 1, unit: " ปี", none: ไม่มีวันถึง}
+    - {id: at, label: ตอนนั้นเครื่องเดิมทำได้, formula: 40 + gi * t, unit: " รายการ", none: "–"}
+    - {id: need, label: ตอนนั้นลูกค้าต้องการ, formula: 20 + gd * t, unit: " รายการ", none: "–"}
+  chart:
+    kind: line
+    x: {label: ปีที่, min: 0, max: 15}
+    y: {label: จำนวนรายการตรวจ, unit: " รายการ", digits: 1, min: 0, max: 80}
+    series:
+      - {label: เครื่องเดิม, formula: 40 + gi * x}
+      - {label: เครื่องพกพา, formula: 5 + g * x}
+      - {label: ตลาดหลักต้องการ, formula: 20 + gd * x}
+    marks: [{x: t, y: need, label: ดีพอแล้ว}]
+  messages:
+    - {when: g <= gd, tone: ok, text: "ของใหม่พัฒนาไม่เร็วกว่าความต้องการ จึงอยู่แต่ในตลาดเล็กของตัวเอง ไม่ใช่ภัยต่อตลาดหลัก"}
+    - {when: t <= 5, tone: error, text: "อีก {{t}} ของใหม่จะดีพอ ทั้งที่ยังด้อยกว่าเครื่องเดิม ({{at}}) ลูกค้าไม่ต้องการส่วนเกินนั้น ผู้นำตลาดมีเวลาไม่มาก"}
+    - {tone: info, text: "ของใหม่ไม่ต้องเก่งเท่าเครื่องเดิม แค่ถึงเส้นที่ลูกค้าต้องการใน {{t}} สิ่งที่ต้องจับตาคือความชัน ไม่ใช่ระดับวันนี้"}
+cases:
+  - {values: {t: 7.5, at: 55, need: 24}, tone: info}
+  - {with: {g: 5}, values: {t: 3.3}, tone: error}
+  - {with: {g: 0}, values: {t: none}, tone: ok}

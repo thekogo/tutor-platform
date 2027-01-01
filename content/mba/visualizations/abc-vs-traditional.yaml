@@ -1,0 +1,36 @@
+type: calculator
+title: "ลองปรับ: สินค้าซับซ้อนกินโสหุ้ยเท่าไรจริง"
+description: >-
+  โสหุ้ยต่อหน่วยของผลิตภัณฑ์ P และ Q ตามวิธีดั้งเดิมกับ ABC ปรับจำนวนครั้ง setup และใบสั่งวัสดุของ Q แล้วดูว่าสองวิธีห่างกันแค่ไหน
+  โสหุ้ยรวมคงที่ 400,000 บาท
+config:
+  inputs:
+    - {id: setq, kind: range, label: จำนวนครั้ง setup ของ Q (P ใช้ 10), min: 2, max: 100, step: 2, default: 70, unit: " ครั้ง"}
+    - {id: ordq, kind: range, label: ใบสั่งวัสดุของ Q (P ใช้ 30), min: 2, max: 60, step: 2, default: 10, unit: " ใบ"}
+    - {id: price, kind: range, label: ราคาขาย Q (ต้นทุนทางตรง 15), min: 30, max: 100, step: 5, default: 70, unit: " บาท"}
+  values:
+    - {id: qtot, formula: 240000 * setq / (10 + setq) + 160000 * ordq / (30 + ordq)}
+    - {id: q, label: โสหุ้ย Q ต่อหน่วย (ABC), formula: qtot / 5000, digits: 2, unit: " บาท"}
+    - {id: p, label: โสหุ้ย P ต่อหน่วย (ABC), formula: (400000 - qtot) / 40000, digits: 2, unit: " บาท"}
+    - {id: old, label: กำไร Q ตามวิธีเดิม, formula: price - 15 - 16, unit: " บาทต่อหน่วย"}
+    - {id: new, label: กำไร Q ตาม ABC, formula: price - 15 - q, digits: 2, unit: " บาทต่อหน่วย"}
+  chart:
+    kind: bar
+    label: โสหุ้ยต่อหน่วย
+    unit: " บาท"
+    digits: 2
+    highlight: วิธี ABC
+    max: 75
+    bars:
+      - {label: "P, วิธีดั้งเดิม", to: 8}
+      - {label: "P, วิธี ABC", to: p, highlight: 1}
+      - {label: "Q, วิธีดั้งเดิม", to: 16}
+      - {label: "Q, วิธี ABC", to: q, highlight: 1}
+  messages:
+    - {when: old > 0 and new < 0, tone: error, text: "วิธีเดิมบอกว่า Q กำไร {{old}} แต่ ABC บอกว่าขาดทุน {{new}} ยิ่งขาย Q มากยิ่งแย่"}
+    - {when: q > 16, tone: info, text: "Q ใช้กิจกรรมมากกว่าที่ชั่วโมงแรงงานบอก วิธีเดิมจึงให้ P จ่ายแทน กำไรจริงของ Q คือ {{new}} ไม่ใช่ {{old}}"}
+    - {when: q < 15.5, tone: info, text: "Q ใช้กิจกรรมน้อยกว่าสัดส่วนแรงงาน คราวนี้วิธีเดิมคิดต้นทุน Q สูงเกินไปแทน"}
+    - {tone: ok, text: "การใช้กิจกรรมใกล้เคียงสัดส่วนแรงงาน สองวิธีจึงให้ผลใกล้กัน ไม่คุ้มที่จะทำ ABC"}
+cases:
+  - {values: {q: 50, p: 3.75, old: 39, new: 5}, tone: info}
+  - {with: {price: 60}, values: {old: 29, new: -5}, tone: error}

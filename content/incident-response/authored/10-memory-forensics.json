@@ -1,0 +1,1230 @@
+{
+ "lessons": [
+  {
+   "concept": "memory-acquisition",
+   "body_md": "# Memory acquisition\n\n## แนวคิดหลัก\n\nหน่วยความจำหลัก (RAM) คือหลักฐานที่ระเหยเร็วที่สุดรองจาก CPU register และ cache ตามหลัก order of volatility (ลำดับความผันผวนของหลักฐาน) เมื่อเครื่องถูกปิดหรือรีบูต ข้อมูลส่วนใหญ่ใน RAM จะหายไปทันที สิ่งที่อยู่ใน RAM แต่มักไม่อยู่บนดิสก์ ได้แก่\n\n- process ที่กำลังรัน พร้อม command line, DLL ที่โหลด และ handle ที่เปิดอยู่\n- การเชื่อมต่อเครือข่ายที่ยังเปิดอยู่หรือเพิ่งปิด (socket ของแต่ละ process)\n- โค้ดที่ถูก inject หรือ payload แบบ fileless ที่ไม่เคยถูกเขียนลงดิสก์ เช่น PowerShell ที่ดาวน์โหลดสคริปต์มารันในหน่วยความจำ\n- ข้อมูลที่ถูกถอดรหัสแล้ว เช่น สคริปต์ที่ deobfuscate แล้ว หรือ key ของ full-disk encryption ขณะ volume ถูก unlock\n\nดังนั้นกฎทั่วไปคือ **เก็บ memory ก่อน แล้วค่อยทำอย่างอื่นที่เปลี่ยนสถานะเครื่อง** (ปิดเครื่อง, ตัดสาย, ติดตั้ง agent ใหม่, รัน antivirus scan)\n\n**เครื่องมือเก็บ RAM บน Windows** ที่พบบ่อย ได้แก่ WinPmem (โอเพนซอร์ส), Magnet DumpIt, Magnet RAM Capture, Belkasoft RAM Capturer และ FTK Imager (เมนู Capture Memory) บน Linux ใช้ AVML หรือ LiME ส่วน EDR และ Velociraptor หลายตัวสั่งเก็บ memory จากระยะไกลได้ หลักการเลือกคือ ใช้เครื่องมือที่ทดสอบกับ OS เวอร์ชันนั้นแล้ว รันจากสื่อภายนอกหรือ share ที่เชื่อถือได้ และ **เขียนไฟล์ผลลัพธ์ออกไปนอกดิสก์ของเครื่องที่ถูกสงสัย** เพื่อไม่ให้ทับพื้นที่ unallocated ที่อาจมีหลักฐานที่ถูกลบ จากนั้นคำนวณ hash ของไฟล์ dump และบันทึกใน chain of custody\n\n**Virtual machine** เก็บง่ายกว่า เพราะ hypervisor มองเห็น RAM ของ guest ได้ทั้งหมด บน VMware การ suspend หรือทำ snapshot พร้อม memory จะได้ไฟล์ `.vmem` (เนื้อ RAM) คู่กับ `.vmss` (suspend) หรือ `.vmsn` (snapshot) ที่เก็บ metadata ควรเก็บทั้งคู่ Hyper-V และแพลตฟอร์มคลาวด์มีกลไกเฉพาะของตัวเอง ข้อดีคือ guest ไม่รู้ตัวและไม่มีโค้ดของเรารันใน guest\n\n**แหล่ง memory ที่อยู่บนดิสก์** ใช้ได้เมื่อพลาดโอกาสเก็บ RAM สด\n- `C:\\hiberfil.sys`: สำเนา RAM แบบบีบอัดที่เขียนตอน hibernate (และบางส่วนตอน Fast Startup) ต้องแปลงหรือใช้เครื่องมือที่รองรับก่อนวิเคราะห์\n- `C:\\pagefile.sys` และ `C:\\swapfile.sys`: หน้า memory ที่ถูก page out ได้เป็นเศษข้อมูล ไม่ใช่ภาพ process ครบ ใช้ strings หรือ YARA ได้ แต่ถ้าเปิด policy ล้าง pagefile ตอน shutdown ข้อมูลจะหายไป\n- `C:\\Windows\\MEMORY.DMP`: crash dump หากระบบเคย bugcheck และตั้งค่าให้เขียน dump\n\n**Smear** (การเหลื่อมของภาพ memory) เกิดเพราะเครื่องมือ software อ่าน RAM ทีละหน้าในขณะที่ระบบยังทำงาน การเก็บ RAM ขนาดใหญ่บนเครื่องที่โหลดสูงอาจใช้เวลาหลายนาที โครงสร้างที่ชี้ถึงกัน (เช่น linked list ของ process) อาจถูกอ่านในเวลาต่างกัน ทำให้ dump มีความไม่สอดคล้องภายใน เช่น pointer ชี้ไปยังข้อมูลขยะ หรือ plugin บางตัวทำงานไม่จบ การ snapshot ของ VM ไม่มีปัญหานี้เพราะหยุด guest ไว้\n\n## ตัวอย่าง\n\nบริษัท สยามโลจิสติกส์ จำกัด ได้ alert ว่าเซิร์ฟเวอร์ไฟล์ `FS-02` (physical, Windows Server) มี `powershell.exe` เชื่อมต่อออกไปยัง `203.0.113.45:443` ผู้ดูแลระบบต้องการรีบูตทันที IR lead ตัดสินใจดังนี้\n\n```text\n14:02  ขอให้ชะลอการรีบูต แยกเครื่องด้วย EDR network containment (ยังเปิดช่อง management ไว้)\n14:10  เสียบ USB ฆ่าเชื้อแล้วของทีม รัน WinPmem เขียนผลลง E:\\IR\\FS-02.raw\n14:31  เสร็จ คำนวณ SHA-256 ของ FS-02.raw บันทึกลง chain of custody form\n14:40  เก็บ triage artifact ด้วย KAPE (event logs, registry, prefetch, pagefile.sys)\n15:30  ทำ disk image แล้วจึงส่งคืนให้ทีมระบบตามแผน\n```\n\nเหตุผลคือ ถ้ารีบูตก่อน หลักฐานว่า PowerShell รันอะไร ดึงสคริปต์อะไร และคุยกับใครจะหายไป และการ containment ทางเครือข่ายช่วยหยุดความเสียหายโดยไม่ทำลาย RAM\n\n## สมมติฐานและการตรวจสอบ\n\nMemory dump ช่วยทดสอบสมมติฐานที่ดิสก์ตอบไม่ได้ เช่น \"payload เป็น fileless และรันอยู่ใน process ของ PowerShell\" หรือ \"มี C2 session เปิดอยู่ ณ เวลาที่เก็บ\" หลักฐานที่ยืนยันได้คือ process, command line และ connection ใน dump ส่วนหลักฐานที่หักล้างได้ต้องมาจาก dump ที่เก็บ **ขณะที่พฤติกรรมยังเกิดอยู่**\n\nจุดบอดที่ต้องจำ\n- ถ้าเครื่องถูกรีบูตหลังเหตุการณ์ การไม่พบ process หรือ connection ใน dump **ไม่ได้พิสูจน์ว่าไม่เคยมี** มันพิสูจน์แค่ว่าไม่มี ณ เวลาที่เก็บ\n- Dump ที่มี smear อาจทำให้ plugin บางตัวให้ผลแปลก อย่าตีความความผิดปกติทุกอย่างว่าเป็น rootkit ให้เทียบหลาย plugin และเทียบกับ telemetry อื่นก่อน\n- pagefile เป็นเศษข้อมูล การเจอ string ของ C2 ใน pagefile บอกว่าเคยอยู่ใน memory แต่ไม่บอกเวลาหรือ process ที่เป็นเจ้าของ\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ปิดเครื่องหรือถอดปลั๊กทันที \"เพื่อรักษาดิสก์\" ทั้งที่หลักฐานสำคัญอยู่ใน RAM\n- เขียนไฟล์ dump ลงไดรฟ์ C: ของเครื่องที่ถูกสงสัย ซึ่งทับพื้นที่ unallocated\n- ไม่คำนวณ hash และไม่บันทึกเวลาเริ่มและจบการเก็บ ทำให้อธิบาย smear หรือพิสูจน์ความถูกต้องของหลักฐานไม่ได้\n- เก็บแค่ `.vmem` แล้วลืม `.vmss` หรือ `.vmsn` ที่คู่กัน\n- ปิดเครื่องที่ใช้ BitLocker ก่อนเก็บ RAM และไม่มี recovery key ทำให้อ่านดิสก์ไม่ได้\n\n## ในงานจริง\n\nทีมที่พร้อมจะมี USB หรือ network share ที่มีเครื่องมือเก็บ RAM ที่ทดสอบแล้ว มีขั้นตอนใน playbook ว่าเมื่อใดต้องเก็บ memory และใครอนุมัติ ในองค์กรขนาดใหญ่มักสั่งผ่าน EDR หรือ Velociraptor และสำหรับ VM จะใช้ snapshot ของ hypervisor ข้อคิดสรุป: **ถ้ายังไม่ได้เก็บ RAM อย่าทำอะไรที่ทำให้ RAM หายไป**\n"
+  },
+  {
+   "concept": "memory-analysis",
+   "body_md": "# Process analysis with Volatility\n\n## แนวคิดหลัก\n\nVolatility 3 อ่าน memory dump โดยใช้ symbol table ของ kernel เพื่อแปลงไบต์ดิบเป็นโครงสร้างของ Windows เช่น `_EPROCESS` (ตัวแทนของแต่ละ process) และ PEB (Process Environment Block) plugin หลักสำหรับวิเคราะห์ process ได้แก่\n\n| Plugin | ทำอะไร |\n|---|---|\n| `windows.pslist` | เดินตาม doubly linked list `ActiveProcessLinks` เหมือนที่ Task Manager เห็น |\n| `windows.psscan` | สแกน memory หา pool tag ของ `_EPROCESS` จึงพบ process ที่จบไปแล้วหรือถูก unlink |\n| `windows.pstree` | แสดงความสัมพันธ์ parent/child เป็นต้นไม้ พร้อมคอลัมน์ Cmd และ Path |\n| `windows.cmdline` | command line เต็มจาก PEB ของแต่ละ process |\n| `windows.netscan` | socket และ connection (Proto, LocalAddr, ForeignAddr, State, PID, Owner, Created) |\n| `windows.dlllist` | DLL ที่อยู่ใน loader list ของ PEB พร้อม Path และ LoadTime |\n| `windows.handles` | handle ที่ process เปิดอยู่ (File, Key, Process, Mutant ฯลฯ) พร้อม GrantedAccess |\n| `windows.getsids` | SID ของบัญชีที่ process รันอยู่ |\n| `windows.svcscan` | service ที่ลงทะเบียนกับ Service Control Manager |\n\nคอลัมน์ของ `windows.pslist` คือ PID, PPID, ImageFileName, Offset(V), Threads, Handles, SessionId, Wow64, CreateTime, ExitTime ImageFileName ถูกตัดที่ 14 ตัวอักษรและเป็นแค่ชื่อไฟล์ ไม่ใช่ path ดังนั้นต้องดู path จาก `windows.pstree` หรือ `windows.dlllist`\n\n**ความสัมพันธ์ process ปกติของ Windows** (สรุปจาก SANS \"Hunt Evil\" poster)\n- `System` (PID 4) เป็น parent ของ `smss.exe` ซึ่งมีตัวหลักเพียงหนึ่งตัว\n- `smss.exe` ตัวลูกที่สร้างแต่ละ session จะสร้าง `csrss.exe`, `wininit.exe` (session 0) หรือ `winlogon.exe` (session ผู้ใช้) แล้วจบไป ดังนั้น PPID ของสามตัวนี้ชี้ไปยัง process ที่ไม่มีอยู่แล้ว ซึ่งเป็นเรื่องปกติ\n- `wininit.exe` มีหนึ่งตัว เป็น parent ของ `services.exe` และ `lsass.exe`\n- `services.exe` มีหนึ่งตัว เป็น parent ของ `svchost.exe` ทุกตัว (svchost ปกติมี `-k <group>` และอยู่ใน `C:\\Windows\\System32`)\n- `lsass.exe` มีหนึ่งตัวเท่านั้น parent คือ `wininit.exe` path `C:\\Windows\\System32\\lsass.exe`\n- `explorer.exe` ถูกสร้างโดย `userinit.exe` ซึ่งจบไปแล้ว จึงมักไม่มี parent ที่มีชีวิต และอยู่ที่ `C:\\Windows\\explorer.exe`\n\nความผิดปกติที่ควรสงสัยคือ ชื่อถูกแต่ path ผิด, parent ผิด, จำนวน instance ผิด, สะกดชื่อเพี้ยน (เช่น `scvhost.exe`, `lsasss.exe`), บัญชีผู้ใช้ผิด หรือเวลาเริ่มที่ไม่สอดคล้องกับเวลา boot\n\n## ตัวอย่าง\n\ndump จากเครื่อง `WS-ACC-07` ส่วนหนึ่งของ `windows.pslist` (ตัดบางคอลัมน์)\n\n```text\nPID   PPID  ImageFileName  SessionId  CreateTime\n652   540   wininit.exe    0          2026-11-03 01:12:44.000000 UTC\n780   652   services.exe   0          2026-11-03 01:12:45.000000 UTC\n800   652   lsass.exe      0          2026-11-03 01:12:45.000000 UTC\n5012  4968  explorer.exe   1          2026-11-03 01:14:02.000000 UTC\n7344  5012  lsass.exe      1          2026-11-03 09:41:19.000000 UTC\n```\n\n`lsass.exe` ตัวที่สอง (PID 7344) ผิดทุกข้อ: มีมากกว่าหนึ่งตัว, parent เป็น `explorer.exe`, อยู่ใน session 1 และเริ่มหลัง boot หลายชั่วโมง ขั้นต่อไปคือดู path และ argument\n\n```text\n$ vol -f WS-ACC-07.raw windows.cmdline --pid 7344\nPID   Process    Args\n7344  lsass.exe  \"C:\\Users\\somchai\\AppData\\Local\\Temp\\lsass.exe\"\n```\n\nแล้วจึงดู `windows.netscan` ว่า PID 7344 มี connection หรือไม่ และ `windows.getsids` ว่ารันด้วยบัญชีใด\n\n## สมมติฐานและการตรวจสอบ\n\nProcess analysis ใช้ทดสอบสมมติฐานแบบ \"ถ้า X จริง memory จะต้องแสดง Y\" เช่น\n- \"การเข้าถึงครั้งแรกมาจากเอกสาร Office ที่มี macro\" ถ้าจริง จะเห็น `WINWORD.EXE` เป็น parent ของ `cmd.exe` หรือ `powershell.exe` และ `windows.handles` ของ WINWORD อาจมี handle ชนิด File ไปยังเอกสารนั้น\n- \"มีการ dump credential จาก LSASS\" ถ้าการ dump ยังทำอยู่หรือ process ผู้ dump ยังไม่จบ อาจเห็น handle ชนิด Process ไปยัง `lsass.exe` ใน process ที่ไม่ควรมี และ command line ที่เกี่ยวข้อง\n\nจุดบอด: memory เป็นภาพ ณ เวลาเดียว process ที่จบไปแล้วอาจยังอยู่ใน `windows.psscan` (มี ExitTime) แต่ command line และ handle มักหายไปแล้ว `windows.netscan` อาจเห็น connection ที่ปิดแล้วบางส่วน แต่ไม่เห็นเนื้อหาข้อมูลที่ส่ง และ parent ที่ \"ปกติ\" ไม่ได้แปลว่า process ปลอดภัย เพราะ service ที่ attacker ติดตั้งก็มี parent เป็น `services.exe`\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เชื่อ ImageFileName ใน pslist โดยไม่ตรวจ path จริง\n- ตกใจกับ `csrss.exe` หรือ `wininit.exe` ที่ PPID ชี้ไปยัง process ที่ไม่มีอยู่ ซึ่งเป็นพฤติกรรมปกติ\n- สรุปว่าทุก process ที่พบใน psscan แต่ไม่อยู่ใน pslist คือ rootkit โดยไม่ดูคอลัมน์ ExitTime\n- ใช้ netscan แล้วสรุปว่ามีการขโมยข้อมูล ทั้งที่เห็นแค่ว่ามี connection\n- ไล่ดูทุก process แบบไม่มีลำดับ แทนที่จะเริ่มจาก process ที่มีทั้งความผิดปกติและ network activity\n\n## ในงานจริง\n\nลำดับที่ใช้บ่อย: `windows.info` ยืนยันว่า dump อ่านได้ → `windows.pslist`/`windows.psscan`/`windows.pstree` หาความผิดปกติของ parent/path/จำนวน → `windows.cmdline` และ `windows.netscan` → `windows.dlllist`/`windows.handles`/`windows.getsids` สำหรับ PID ที่สงสัย → dump ไฟล์ไปวิเคราะห์ต่อและนำ IOC ไป sweep เครื่องอื่น ข้อคิดสรุป: **รู้ว่าปกติหน้าตาเป็นอย่างไร แล้วสิ่งผิดปกติจะโดดออกมาเอง**\n"
+  },
+  {
+   "concept": "code-injection",
+   "body_md": "# Code injection, hollowing and rootkits\n\n## แนวคิดหลัก\n\nAttacker มักไม่อยากให้ malware ปรากฏเป็น process ชื่อแปลก จึงซ่อนโค้ดไว้ใน process ที่ดูปกติ หรือซ่อนตัวจากเครื่องมือที่ใช้ดูระบบ เทคนิคหลักที่ responder ต้องจำร่องรอยได้คือ\n\n- **Classic DLL injection** (MITRE ATT&CK T1055.001): process ต้นทางเปิด handle ไปยัง process เป้าหมาย เขียน path ของ DLL ลงไป แล้วสั่งให้ thread ในเป้าหมายเรียก `LoadLibrary` DLL นั้นจึงมีไฟล์บนดิสก์และปรากฏใน `windows.dlllist`\n- **Reflective DLL loading / shellcode injection**: เขียนโค้ดลงหน่วยความจำของเป้าหมายแล้วรันเองโดยไม่ผ่าน Windows loader ผลคือโค้ดอยู่ในหน่วยความจำแบบ private ที่ไม่มีไฟล์รองรับ ไม่อยู่ใน loader list ของ PEB และมักมี protection ที่ทั้งเขียนและรันได้\n- **Process hollowing** (T1055.012): สร้าง process ปกติ (เช่น `svchost.exe`) ในสถานะ suspended, unmap image เดิม, เขียน image ของ malware ลงไป, เปลี่ยนจุดเริ่มต้น แล้ว resume ภายนอกจึงเห็นชื่อ path และ parent ที่ดูถูกต้อง แต่โค้ดที่รันไม่ใช่ของไฟล์บนดิสก์\n- **DKOM (Direct Kernel Object Manipulation)**: rootkit ที่รันใน kernel แก้ pointer ของ `ActiveProcessLinks` เพื่อ unlink `_EPROCESS` ของตัวเองออกจาก list process ยังรันต่อได้เพราะ scheduler ใช้ thread ไม่ได้ใช้ list นี้\n- **Rootkit signs อื่น**: driver ที่ไม่อยู่ใน list ของ module ที่โหลด, hook ใน SSDT หรือ IRP table, kernel callback ที่ชี้ไปยัง module ที่ไม่รู้จัก\n\n**VAD (Virtual Address Descriptor)** คือโครงสร้างที่ kernel ใช้บรรยายแต่ละช่วงหน่วยความจำของ process ว่าเป็นแบบ private หรือ map จากไฟล์ และมี protection อะไร image ปกติที่ map จาก EXE/DLL มี protection เริ่มต้นเป็น `PAGE_EXECUTE_WRITECOPY` ส่วนช่วงที่ถูก inject มักเป็น private memory ที่มี `PAGE_EXECUTE_READWRITE`\n\nplugin ที่เกี่ยวข้องใน Volatility 3\n- `windows.malfind`: หา VAD ที่รันได้และไม่มีไฟล์รองรับ แสดง Protection, PrivateMemory, Notes (เช่น `MZ header`), Hexdump และ Disasm ใช้ `--dump` เพื่อเขียนช่วงนั้นออกมา\n- `windows.ldrmodules`: เทียบ DLL ที่ map ใน VAD กับสาม loader list ใน PEB (InLoad, InInit, InMem) DLL ที่ map อยู่แต่เป็น False ทั้งสาม list แสดงว่าถูก unlink เพื่อซ่อน\n- `windows.hollowprocesses`: ตรวจความไม่สอดคล้องของ image base และ protection ของ VAD ที่เป็น image หลัก\n- `windows.psscan` เทียบกับ `windows.pslist` และ `windows.psxview` สำหรับ process ที่ถูก unlink\n- `windows.modules` (เดิน list) เทียบกับ `windows.modscan` (สแกน pool) สำหรับ driver ที่ถูกซ่อน และ `windows.ssdt`, `windows.callbacks`, `windows.driverirp` สำหรับ hook\n\n## ตัวอย่าง\n\n```text\n$ vol -f HR-LT-12.raw windows.malfind --pid 3120\nPID   Process      Start VPN  End VPN    Tag   Protection              CommitCharge  PrivateMemory  File output  Notes\n3120  explorer.exe 0x2a40000  0x2a5ffff  VadS  PAGE_EXECUTE_READWRITE  32            1              Disabled     MZ header\n\n4d 5a 90 00 03 00 00 00 04 00 00 00 ff ff 00 00   MZ..............\nb8 00 00 00 00 00 00 00 40 00 00 00 00 00 00 00   ........@.......\n```\n\nการตีความ: `explorer.exe` มีช่วงหน่วยความจำ private (VadS, PrivateMemory 1) ที่เขียนและรันได้ และเริ่มต้นด้วย `MZ` ซึ่งเป็น header ของไฟล์ PE นี่คือรูปแบบของ PE ที่ถูกโหลดแบบ reflective ขั้นต่อไปคือ dump ช่วงนี้ด้วย `--dump` คำนวณ hash, สแกนด้วย YARA, ดู `windows.netscan` ของ PID 3120 และนำ indicator ไป sweep เครื่องอื่น\n\n## สมมติฐานและการตรวจสอบ\n\nผล malfind เป็น **ข้อบ่งชี้ ไม่ใช่ข้อพิสูจน์** โปรแกรมที่มี JIT compiler เช่น browser, .NET และ Java สร้างหน่วยความจำที่เขียนและรันได้เป็นปกติ จึงต้องตั้ง competing hypotheses: \"โค้ดถูก inject\" กับ \"เป็น JIT ปกติ\" แล้วหาหลักฐานที่แยกสองข้อออกจากกัน เช่น เนื้อหาเป็น PE หรือ shellcode ที่รู้จัก, ผล YARA, การมี network connection ที่ผิดปกติจาก PID เดียวกัน, และการเทียบกับเครื่อง baseline\n\nสำหรับ process hollowing ข้อสังเกตสำคัญคือ parent, path และ command line **สอดคล้องกับทั้งสองสมมติฐาน** จึงไม่ช่วยตัดสิน หลักฐานที่แยกได้คือ VAD ที่ image base ไม่ได้ map จากไฟล์ที่ควรเป็น หรือ protection ผิดจาก `PAGE_EXECUTE_WRITECOPY`\n\nสำหรับ process ที่อยู่ใน psscan แต่ไม่อยู่ใน pslist ให้แยกระหว่าง \"process จบไปแล้ว\" (มี ExitTime, ไม่มี thread) กับ \"ถูก unlink แต่ยังรัน\" (ไม่มี ExitTime, มี thread, อาจมี connection) จุดบอด: malfind ไม่เห็นโค้ดที่ถูกเขียนทับใน image ที่ map จากไฟล์ตามปกติ และ rootkit ที่ดีอาจแก้ไขสิ่งที่ plugin สแกนหาด้วย การไม่พบจึงไม่ใช่การพิสูจน์ว่าสะอาด\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- ถือว่าทุกผลของ malfind คือ malware โดยไม่แยก JIT ออก\n- ตัดสินว่า process ไม่ถูก hollow เพราะ parent และ path ถูกต้อง\n- ใช้เครื่องมือบนเครื่องที่มีสัญญาณ kernel rootkit เป็นหลักฐานว่าระบบสะอาด\n- \"ทำความสะอาด\" เครื่องที่ถูก kernel rootkit แทนการ rebuild จากแหล่งที่เชื่อถือได้\n- เจอ injection แล้ว reimage ทันทีโดยไม่ dump โค้ดออกมาหา indicator สำหรับ scope เครื่องอื่น\n\n## ในงานจริง\n\nResponder รัน malfind, ldrmodules และ hollowprocesses กับ PID ที่ผ่านการคัดกรองแล้ว ไม่ใช่ทุก process dump ช่วงที่น่าสงสัยไปวิเคราะห์ด้วย YARA หรือ sandbox แล้วนำ hash, mutex, C2 และ YARA rule ไป hunt ทั่วองค์กรผ่าน EDR หรือ Velociraptor สำหรับเครื่องที่มีสัญญาณ kernel rootkit แผน eradication คือ rebuild ข้อคิดสรุป: **ชื่อและ parent ปลอมได้ แต่ VAD และ protection ของหน่วยความจำโกหกได้ยากกว่า**\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "ข้อใดเป็นเหตุผลหลักที่ responder ควรเก็บ memory dump ก่อนปิดเครื่อง Windows ที่สงสัยว่าถูกบุกรุก",
+   "explanation_md": "Answer: A. RAM เก็บสถานะที่กำลังเกิดขึ้น เช่น process, command line, socket และโค้ดที่ถูก inject หรือรันแบบ fileless ซึ่งหายไปเมื่อปิดเครื่อง จึงต้องเก็บก่อนตามหลัก order of volatility ส่วนเรื่อง event log นั้นผิด เพราะ event log หลักอยู่ในไฟล์ .evtx บนดิสก์อยู่แล้ว และ memory ไม่ได้มีสำเนาครบทุกรายการ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "RAM มี process, connection และโค้ด fileless ที่จะหายไปเมื่อปิดเครื่อง",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ไฟล์ที่ถูกลบออกจาก NTFS จะกู้ได้จาก RAM เท่านั้น ไม่สามารถกู้จากดิสก์ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การเก็บ RAM ก่อนช่วยให้ disk image ที่ทำทีหลังมี hash ตรงกับต้นฉบับเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Memory dump มี event log ครบทุกรายการซึ่งไฟล์ .evtx บนดิสก์ไม่มี",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "order-of-volatility"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "คำว่า smear ในการเก็บ memory ด้วยเครื่องมือ software บนเครื่องที่กำลังทำงาน หมายถึงอะไร",
+   "explanation_md": "Answer: C. เครื่องมือ software อ่าน RAM ทีละส่วนขณะที่ระบบยังทำงาน โครงสร้างที่ชี้ถึงกันจึงอาจถูกอ่านในเวลาต่างกันและไม่สอดคล้องกัน ยิ่ง RAM ใหญ่และเครื่องยุ่ง smear ยิ่งมาก ร่องรอยของเครื่องมือใน prefetch หรือ log เป็นเรื่องจริงแต่เรียกว่า footprint ของการเก็บ ไม่ใช่ smear และ smear ไม่ได้เกิดจากการโจมตี",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ร่องรอยที่เครื่องมือเก็บ RAM ทิ้งไว้ใน event log และ prefetch ของเครื่อง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "การที่ไฟล์ dump ถูกบีบอัดจนบาง plugin ของ Volatility อ่านโครงสร้างไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ความไม่สอดคล้องภายใน dump เพราะ RAM เปลี่ยนระหว่างที่อ่านทีละหน้า",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "การที่ malware เขียนข้อมูลขยะทับ RAM เพื่อขัดขวางการเก็บหลักฐาน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ไฟล์ `C:\\hiberfil.sys` มีประโยชน์ต่อ memory forensics อย่างไร",
+   "explanation_md": "Answer: D. hiberfil.sys คือภาพ RAM แบบบีบอัดที่ Windows เขียนเมื่อเข้าสู่ hibernation (และบางส่วนเมื่อใช้ Fast Startup) จึงใช้เป็นแหล่ง memory ย้อนหลังได้เมื่อพลาดการเก็บ RAM สด แต่เป็นภาพ ณ เวลาที่ hibernate ไม่ได้ถูกอัปเดตตลอดเวลา ส่วน crash dump ของ blue screen อยู่ที่ MEMORY.DMP ไม่ใช่ hiberfil.sys",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นไฟล์เก็บ crash dump เมื่อเกิด blue screen",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นสำเนาเต็มของ RAM ล่าสุดที่ Windows อัปเดตตลอดเวลาขณะเครื่องทำงาน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น log ของทุก process ที่เคยรันตั้งแต่ติดตั้ง Windows พร้อมเวลาเริ่ม",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นสำเนา RAM แบบบีบอัดที่เขียนไว้ตอนเครื่อง hibernate",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "memory-acquisition"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เมื่อเก็บ memory ของ VMware virtual machine ด้วยการทำ snapshot ที่รวม memory ควรเก็บไฟล์ใดไปวิเคราะห์",
+   "explanation_md": "Answer: B. VMware เขียนเนื้อหา RAM ของ guest ลงไฟล์ .vmem และเก็บ metadata ของสถานะไว้ใน .vmsn (snapshot) หรือ .vmss (suspend) จึงควรเก็บคู่กัน ไฟล์ .vmdk คือดิสก์เสมือน ไม่ใช่ RAM และ .vmx เป็นเพียงไฟล์คอนฟิก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไฟล์ vmware.log ที่บันทึก process ของ guest",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไฟล์ .vmem คู่กับไฟล์ .vmsn ของ snapshot เดียวกัน",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ไฟล์ .vmdk ของ snapshot เพราะ VMware เขียน RAM ลงในดิสก์เสมือน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไฟล์ .vmx เพราะเก็บทั้งค่าคอนฟิกและเนื้อหา RAM ของ guest ไว้ด้วยกัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เซิร์ฟเวอร์ physical `APP-03` ของ บริษัท สยามโลจิสติกส์ จำกัด มี alert ว่า `powershell.exe` เชื่อมต่อออกไปยัง `203.0.113.45:443` ทุก 60 วินาที ยังไม่มีใครเก็บหลักฐาน ผู้ดูแลระบบต้องการรีบูตเพื่อ \"ล้างของแปลก\" ธุรกิจยอมให้แยกเครื่องออกจากเครือข่ายได้ ขั้นตอนใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: A. สิ่งที่อธิบาย alert นี้ (PowerShell รันอะไร ดึงสคริปต์อะไร คุยกับใคร) อยู่ใน RAM การแยกเครื่องทางเครือข่ายหยุด C2 ได้โดยไม่ทำลาย RAM จากนั้นจึงเก็บ memory ลงสื่อภายนอกพร้อม hash การถอดปลั๊กดูเหมือนรักษาหลักฐานดิสก์ แต่ทำให้หลักฐานใน memory หายทั้งหมด ส่วนการ scan ก่อนก็เปลี่ยนสถานะเครื่องและอาจทำให้ malware หยุดหรือถูกลบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "แยกเครื่องทางเครือข่ายก่อน แล้วเก็บ RAM ลงสื่อภายนอกพร้อม hash ก่อนจะรีบูต",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ถอดปลั๊กไฟทันทีเพื่อหยุด C2 แล้วถอดดิสก์ไปทำ image ด้วย write blocker",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รัน full antivirus scan บนเครื่องก่อน แล้วค่อยเก็บ RAM ถ้า scan เจอ malware",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "รีบูตตามที่ผู้ดูแลขอ แล้วทำ disk image หลังเครื่องกลับมา เพราะหลักฐานอยู่บนดิสก์",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "live-response"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Analyst กำลังจะรัน WinPmem บนเครื่องที่ถูกสงสัย `WS-FIN-04` ซึ่งมีดิสก์เดียวคือ `C:` และอาจมีไฟล์ที่ attacker ลบทิ้ง ควรเขียนไฟล์ dump ไว้ที่ใด",
+   "explanation_md": "Answer: C. การเขียน dump ขนาดหลาย GB ลงดิสก์ของเครื่องที่ถูกสงสัยจะทับพื้นที่ unallocated ซึ่งอาจมีไฟล์ที่ถูกลบ จึงต้องเขียนออกไปยังสื่อภายนอกหรือ share ที่ควบคุมได้ แล้วบันทึก hash ใน chain of custody การสร้างโฟลเดอร์ชื่อชัดเจนบน C: ดูเป็นระเบียบ แต่ยังทำลายหลักฐานแบบเดียวกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "โฟลเดอร์ใหม่บน C: ที่ตั้งชื่อชัดเจนเพื่อให้แยกจากไฟล์ของ attacker ได้ง่าย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Desktop ของผู้ใช้ เพื่อให้ผู้ใช้ส่งต่อไฟล์ให้ทีม IR ได้สะดวกในภายหลัง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "USB ของทีมหรือ network share ที่เตรียมไว้ แล้วคำนวณ hash ของ dump",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "C:\\Windows\\Temp เพราะทุกบัญชีเขียนได้และไม่กระทบไฟล์ของผู้ใช้บนเครื่อง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "chain-of-custody"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Workstation ที่ยังเปิดอยู่และต่อเครือข่ายถูกแยกด้วย EDR แล้ว ทีมต้องเก็บหลักฐานสามอย่าง: (1) disk image เต็ม, (2) memory dump, (3) triage artifact เช่น event log, registry hive และ prefetch ลำดับใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. ตาม order of volatility ต้องเก็บ RAM ก่อนเพราะหายเร็วที่สุดและทุกการกระทำบนเครื่องเปลี่ยนมันได้ ต่อด้วย triage artifact ที่เร็วและให้ข้อมูลไปวิเคราะห์ได้ทันที ส่วน disk image เต็มใช้เวลานานที่สุดและข้อมูลบนดิสก์เปลี่ยนช้ากว่า ลำดับที่เริ่มจาก disk image ดูรอบคอบ แต่ปล่อยให้ RAM เปลี่ยนไปเป็นชั่วโมงระหว่างทำ image",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "3 → 1 → 2",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "2 → 3 → 1",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "1 → 2 → 3",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "1 → 3 → 2",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "order-of-volatility",
+    "disk-imaging"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมเก็บ RAM 256 GB จากเซิร์ฟเวอร์ฐานข้อมูลที่โหลดสูง การเก็บใช้เวลา 40 นาที เมื่อวิเคราะห์ด้วย Volatility พบว่า `windows.pstree` แสดงบาง entry ที่ชื่อเป็นตัวอักษรขยะและ PPID ไม่สมเหตุสมผล ขณะที่ `windows.psscan` เทียบกับ `windows.pslist` ไม่พบ process ใดที่ถูกซ่อน และ EDR telemetry ของช่วงนั้นไม่มีอะไรผิดปกติ สมมติฐานใดได้รับการสนับสนุนมากที่สุด",
+   "explanation_md": "Answer: D. การเก็บนานบน RAM ขนาดใหญ่ที่เปลี่ยนตลอดเวลาเป็นเงื่อนไขของ smear และความผิดปกติที่เห็นเป็นแบบสุ่ม ไม่มีหลักฐานการซ่อน process เมื่อเทียบ psscan กับ pslist และไม่มี telemetry อื่นสนับสนุน DKOM ควรทำให้ process ที่มีชีวิตหายจาก pslist แต่ยังพบใน psscan ซึ่งไม่ได้เกิดขึ้น ส่วนการสรุปว่า dump ถูกแก้ไขไม่มีหลักฐานรองรับ hash ที่บันทึกไว้ตรวจได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Attacker เขียนข้อมูลขยะลง RAM โดยเจตนาเพื่อทำให้การวิเคราะห์ memory ล้มเหลว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Kernel rootkit ใช้ DKOM แก้ไขโครงสร้าง process เพื่อซ่อนตัวจากเครื่องมือวิเคราะห์",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ไฟล์ dump ถูกแก้ไขหลังเก็บ ต้องถือว่า chain of custody ใช้ไม่ได้ทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Smear จากการเก็บ RAM นานบนเครื่องที่ยุ่ง ทำให้โครงสร้างบางส่วนไม่สอดคล้องกัน",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม IR ได้รับไฟล์จาก datastore ของ VM `FIN-SRV01` หลังผู้ดูแลทำ snapshot แบบรวม memory\n\n```text\nFIN-SRV01.vmx\nFIN-SRV01.vmdk\nFIN-SRV01-000001.vmdk\nFIN-SRV01-Snapshot2.vmsn\nFIN-SRV01-Snapshot2.vmem\nvmware.log\n```\n\nข้อใดอธิบายไฟล์ชุดนี้ได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: C. เมื่อ snapshot รวม memory VMware จะเขียน RAM ของ guest ลง .vmem และสถานะ metadata ลง .vmsn ที่ชื่อเดียวกัน จึงวิเคราะห์ได้โดยไม่ต้องรันเครื่องมือใน guest ซึ่งเป็นข้อดีของ VM ไฟล์ -000001.vmdk คือ delta disk ที่เก็บการเปลี่ยนแปลงของดิสก์หลัง snapshot ไม่ใช่ RAM",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "vmware.log ใช้แทน memory dump ได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ชุดนี้ยังไม่มี RAM ต้องเข้าไปรัน WinPmem ใน guest ก่อนจึงจะวิเคราะห์ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Snapshot2.vmem คือ RAM ของ guest และใช้คู่กับ Snapshot2.vmsn",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "FIN-SRV01-000001.vmdk คือ RAM ของ guest ณ เวลาที่ทำ snapshot ครั้งที่สอง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "EDR alert เวลา 02:10 ว่า `rundll32.exe` บนเครื่อง `WS-HR-09` เชื่อมต่อไปยัง `198.51.100.23:8443` ผู้ใช้รีบูตเครื่องเวลา 08:30 เพราะเครื่องช้า ทีมเก็บ RAM เวลา 10:00 และ `windows.netscan` กับ `windows.pslist` ไม่พบ rundll32.exe หรือ connection ไปยัง 198.51.100.23 เลย ข้อสรุปใดถูกต้องที่สุด",
+   "explanation_md": "Answer: A. Memory dump บอกสถานะ ณ เวลาที่เก็บเท่านั้น รีบูตตอน 08:30 ล้าง process และ socket ของเวลา 02:10 ไปแล้ว การไม่พบจึงไม่ใช่หลักฐานว่าไม่เคยมี (absence of evidence) ต้องทดสอบต่อด้วย persistence, prefetch, event log และ EDR telemetry หรือรอดูว่า malware กลับมาหลังรีบูตหรือไม่ การสรุปว่าเป็น rootkit ก็กระโดดข้ามคำอธิบายที่ง่ายกว่าคือรีบูต",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผลนี้ไม่หักล้างสมมติฐาน C2 เพราะรีบูตล้าง RAM ไปแล้ว ต้องหาหลักฐานจากแหล่งอื่น",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "สมมติฐาน C2 ถูกหักล้าง เพราะ memory ไม่มี process และ connection ที่ alert ระบุ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Alert เป็น false positive เพราะถ้ามี malware จริงจะต้องเห็นใน memory dump ครั้งนี้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "มี rootkit ซ่อน process ไว้ เพราะ EDR เห็นแต่ Volatility กลับมองไม่เห็นเลย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Laptop ของผู้บริหารที่สงสัยว่าถูกบุกรุกยังเปิดอยู่และ login อยู่ ดิสก์เข้ารหัสด้วย BitLocker และ helpdesk ยืนยันว่า **หา recovery key ไม่พบ** ใน AD หรือ Entra ID ขั้นตอนใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: D. เมื่อไม่มี recovery key การปิดเครื่องจะทำให้ดิสก์อ่านไม่ได้ ขณะที่เครื่องเปิดและ volume unlock อยู่ RAM มี key และสถานะของระบบ และยังอ่านไฟล์แบบถอดรหัสแล้วได้ จึงต้องเก็บ RAM ก่อนแล้วทำ logical image ขณะยัง unlock การทำ physical image ในแล็บเป็นวิธีมาตรฐานเมื่อมี key แต่ในสถานการณ์นี้จะได้แต่ข้อมูลที่ถูกเข้ารหัส และ hiberfil.sys ก็อยู่บน volume ที่ถูกเข้ารหัสเช่นกัน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "สั่ง hibernate เพื่อให้ RAM ถูกเขียนลง hiberfil.sys แล้วนำดิสก์ไปทำ image",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ถอดปลั๊กทันทีเพื่อหยุด malware แล้วค่อยติดต่อ Microsoft เพื่อขอ recovery key",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปิดเครื่องตามปกติแล้วถอดดิสก์ไปทำ physical image ด้วย write blocker ในแล็บ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เก็บ RAM ก่อน แล้วทำ logical image ของ volume ที่ unlock อยู่ก่อนปิดเครื่อง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "disk-imaging"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เครื่อง `WS-OPS-02` ถูก shutdown ตามปกติเมื่อวาน (ไม่ได้ hibernate) ก่อนที่ทีมจะรู้เรื่อง ทีมสงสัยว่ามี PowerShell payload แบบ fileless ที่ดาวน์โหลดจาก `hxxp://files.example.net/u.ps1` ตอนนี้มีแต่ disk image ข้อใดเป็นวิธีทดสอบสมมติฐานนี้ที่ดีที่สุดจากหลักฐานที่มี",
+   "explanation_md": "Answer: B. แม้ไม่มี RAM ยังมีแหล่งที่เกี่ยวกับ memory บนดิสก์ pagefile.sys อาจมีเศษสคริปต์หรือ URL ที่ถูก page out (เว้นแต่เปิด policy ล้าง pagefile ตอน shutdown) และ PowerShell Operational log (Event ID 4104 ถ้าเปิด Script Block Logging) อาจมีเนื้อสคริปต์ การบอกว่าทดสอบไม่ได้คือการยอมแพ้เร็วเกินไป และ Volatility windows.cmdline ต้องใช้ memory image ไม่ใช่ disk image",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ใช้ Volatility windows.cmdline กับ disk image เพื่อดู command line ของ PowerShell",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ค้น string และ YARA ใน pagefile.sys พร้อมตรวจ PowerShell event log บน image",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "สรุปว่าทดสอบไม่ได้แล้ว เพราะ payload แบบ fileless ไม่ทิ้งร่องรอยบนดิสก์เลย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "บูต image ขึ้นมาเป็น VM แล้วรอดูว่า PowerShell payload จะรันขึ้นมาอีกหรือไม่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-acquisition",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "memory-acquisition",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`windows.psscan` ต่างจาก `windows.pslist` ใน Volatility 3 อย่างไร",
+   "explanation_md": "Answer: C. pslist เดินตาม linked list ActiveProcessLinks ซึ่ง process ที่จบไปแล้วหรือถูก DKOM unlink จะไม่อยู่ใน list ส่วน psscan สแกนหน่วยความจำหา pool tag ของโครงสร้าง _EPROCESS จึงพบทั้งสองกรณี การแสดงผลเป็นต้นไม้คืองานของ windows.pstree ไม่ใช่ psscan",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "psscan เดินตาม ActiveProcessLinks เหมือน pslist แต่แสดงผลเป็นต้นไม้ parent/child",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "psscan แสดงเฉพาะ process ที่มี network connection ส่วน pslist แสดงทุก process",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "psscan สแกนหา pool tag ของ _EPROCESS จึงพบ process ที่จบแล้วหรือถูก unlink",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "psscan อ่าน process จาก Prefetch บนดิสก์ จึงเห็นโปรแกรมที่เคยรันในอดีตด้วย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บน Windows ที่ปกติ process ใดควรเป็น parent ของ `svchost.exe` ทุกตัว",
+   "explanation_md": "Answer: C. svchost.exe เป็น host ของ service จึงถูกสร้างโดย Service Control Manager คือ services.exe ส่วน wininit.exe เป็น parent ของ services.exe และ lsass.exe อีกชั้นหนึ่ง จึงมักถูกเลือกผิดเพราะอยู่ในสายเดียวกัน svchost.exe ที่มี parent อื่นควรถูกตรวจสอบ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "explorer.exe",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "wininit.exe",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "services.exe",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "smss.exe",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบาย `lsass.exe` บน Windows 10/11 ที่ปกติได้ถูกต้อง",
+   "explanation_md": "Answer: A. lsass.exe มีเพียงหนึ่ง instance สร้างโดย wininit.exe ใน session 0 และรันจาก C:\\Windows\\System32 ตาม SANS Hunt Evil poster การมี lsass.exe ต่อ session หรือ parent เป็น winlogon.exe เป็นสัญญาณของ masquerading เพราะ winlogon.exe มีต่อ session แต่ lsass.exe ไม่ใช่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "มีหนึ่งตัว, parent คือ wininit.exe, อยู่ใน C:\\Windows\\System32",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "มีหนึ่งตัวต่อผู้ใช้ที่ login, parent คือ winlogon.exe ของ session นั้น",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "มีหลายตัวได้, parent คือ services.exe, อยู่ใน C:\\Windows\\System32",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "มีหนึ่งตัว, parent คือ smss.exe, อยู่ใน C:\\Windows\\SysWOW64",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ต้องการดู argument เต็มที่ใช้เรียก `powershell.exe` จาก memory dump ควรใช้ plugin ใดของ Volatility 3",
+   "explanation_md": "Answer: B. windows.cmdline อ่าน command line จาก PEB ของแต่ละ process จึงเห็น argument เต็ม เช่น -enc และ base64 ที่ตามมา windows.pslist แสดงแค่ ImageFileName ที่ถูกตัดและไม่มี argument ส่วน handles และ netscan ให้ข้อมูลคนละด้าน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "windows.netscan",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "windows.cmdline",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "windows.handles",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "windows.pslist",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ส่วนหนึ่งของ `windows.pslist` จากเครื่อง `WS-ACC-07` (ตัดบางคอลัมน์)\n\n```text\nPID   PPID  ImageFileName  SessionId  CreateTime\n652   540   wininit.exe    0          2026-11-03 01:12:44.000000 UTC\n780   652   services.exe   0          2026-11-03 01:12:45.000000 UTC\n800   652   lsass.exe      0          2026-11-03 01:12:45.000000 UTC\n5012  4968  explorer.exe   1          2026-11-03 01:14:02.000000 UTC\n7344  5012  lsass.exe      1          2026-11-03 09:41:19.000000 UTC\n```\n\nข้อสรุปใดถูกต้องที่สุด และควรตรวจอะไรต่อ",
+   "explanation_md": "Answer: C. lsass.exe ปกติมีตัวเดียว parent เป็น wininit.exe ใน session 0 PID 800 จึงตรงแบบ ส่วน PID 7344 มี parent เป็น explorer.exe อยู่ใน session 1 และเริ่มหลัง boot หลายชั่วโมง ซึ่งบ่งชี้ masquerading ขั้นต่อไปคือดู path จริง PPID 540 ของ wininit.exe ที่ไม่อยู่ในรายการเป็นเรื่องปกติ เพราะ smss.exe ตัวลูกจบไปหลังสร้าง session แล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "PID 800 น่าสงสัยเพราะ PPID 540 ไม่อยู่ในรายการ ควร dump PID 800 ไปวิเคราะห์ก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ทั้งสองตัวปกติเพราะ Windows สร้าง lsass.exe ใหม่ทุกครั้งที่มีผู้ใช้ login เข้ามา",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "PID 7344 น่าจะเป็น masquerading ควรดู path และ argument ด้วย windows.cmdline",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "PID 7344 คือ lsass.exe จริงที่ถูก restart หลัง crash",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "execution-artifacts"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผลจาก `windows.netscan` (ตัดคอลัมน์ Offset)\n\n```text\nProto  LocalAddr    LocalPort  ForeignAddr    ForeignPort  State        PID   Owner           Created\nTCPv4  10.20.5.31   50122      203.0.113.77   443          ESTABLISHED  6216  powershell.exe  2026-11-03 09:44:51.000000 UTC\nTCPv4  10.20.5.31   50131      10.20.1.10     445          ESTABLISHED  4     System          2026-11-03 09:47:03.000000 UTC\n```\n\nข้อใดเป็นข้อสรุปที่หลักฐานนี้รองรับได้",
+   "explanation_md": "Answer: D. netscan บอกว่ามี socket ใดเปิดอยู่ ของ PID ใด และเชื่อมต่อกับใคร แต่ไม่บอกเนื้อหาหรือปริมาณข้อมูล จึงยังสรุปเรื่อง exfiltration ไม่ได้ ต้องใช้ proxy log, NetFlow หรือ PCAP ประกอบ connection SMB ของ System (PID 4) ไปยัง 445 บนเครื่องภายในก็เป็นพฤติกรรมปกติของการเข้าถึง file share จึงไม่ใช่หลักฐาน lateral movement ด้วยตัวเอง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Connection ของ System ไปยัง 10.20.1.10:445 พิสูจน์ว่า attacker ทำ lateral movement",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "203.0.113.77 เป็น C2 server ที่ยืนยันแล้ว จึงบล็อกได้ทันทีโดยไม่ต้องตรวจอะไรเพิ่ม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "PowerShell ส่งข้อมูลของบริษัทออกไปยัง 203.0.113.77 แล้ว จึงเป็น data exfiltration",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "PID 6216 มี TCP connection ไปยัง 203.0.113.77:443 ที่เปิดอยู่ ณ เวลาที่เก็บ RAM",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\n$ vol -f WS-SALES-11.raw windows.cmdline --pid 4416\nPID   Process         Args\n4416  powershell.exe  powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA...\n```\n\nข้อใดตีความได้ถูกต้องที่สุดและเป็นขั้นต่อไปที่เหมาะสม",
+   "explanation_md": "Answer: D. -nop (NoProfile), -w hidden (ซ่อนหน้าต่าง) และ -enc (EncodedCommand) เป็นรูปแบบที่ malware ใช้บ่อย -enc รับสคริปต์เป็น base64 ของข้อความ UTF-16LE ไม่ใช่การเข้ารหัสด้วย key จึงถอดได้ทันที แล้วจึงหา parent ด้วย pstree เพื่อรู้ว่าอะไรเรียกมัน การสรุปว่าเป็น ransomware ก็ข้ามขั้นการอ่านเนื้อสคริปต์ไป",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "-enc แปลว่าสคริปต์ถูกเข้ารหัสด้วย AES จึงต้องหา key จาก lsass.exe ก่อนจะอ่านได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "PowerShell กำลังเข้ารหัสไฟล์ ควรเริ่ม ransomware playbook",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นการติดตั้ง PowerShell module ปกติของ Windows Update จึงข้ามไปดู process อื่นได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ซ่อนหน้าต่างและรันสคริปต์ base64 ควรถอดแบบ UTF-16LE แล้วดู parent",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "powershell-lolbins"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`windows.pstree` ของเครื่อง `WS-PR-03` แสดง `WINWORD.EXE` (PID 2280) เป็น parent ของ `cmd.exe` ซึ่งเป็น parent ของ `powershell.exe` สมมติฐานคือ \"initial access มาจากเอกสาร Word ที่แนบมากับอีเมล\" หลักฐานใน memory ข้อใดช่วยยืนยันสมมติฐานนี้ได้ตรงที่สุด",
+   "explanation_md": "Answer: A. windows.handles ของ PID 2280 ที่มี File handle ไปยังเอกสาร macro ในโฟลเดอร์ที่ Outlook ใช้เปิดไฟล์แนบ เชื่อมทั้ง \"เอกสารไหน\" และ \"มาจากอีเมล\" เข้ากับสาย process ที่ผิดปกติ การที่ Word รันอยู่หรือโหลด DLL ของ Office เป็นเรื่องปกติที่เข้ากับทั้งสมมติฐานนี้และการใช้งานทั่วไป จึงไม่ diagnostic",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "handle ชนิด File ของ PID 2280 ที่ชี้ไปยังไฟล์ .docm ในโฟลเดอร์ cache ของ Outlook",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Connection จาก PID 2280 ไปยัง 10.20.1.5:443 ซึ่งเป็น Exchange server ของบริษัท",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "DLL ของ Microsoft Office ใน windows.dlllist ของ PID 2280 ที่โหลดจาก Program Files",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การพบ WINWORD.EXE ใน windows.pslist ซึ่งแสดงว่าผู้ใช้เปิด Word ในวันนั้น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "phishing-analysis"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Analyst พบ `rundll32.exe` PID 6020 ที่น่าสงสัยใน memory dump ของ `WS-IT-02` และต้องรู้ว่ามันรันภายใต้บัญชีใด เพื่อตัดสินว่าต้อง reset credential ของใคร ควรใช้ plugin ใด",
+   "explanation_md": "Answer: B. windows.getsids แสดง SID ของ token ของ process ซึ่งบอกบัญชีผู้ใช้และกลุ่มที่ process รันอยู่ จึงตอบคำถามว่าต้อง reset credential ของใคร dlllist และ pstree ให้ path และ command line ซึ่งมีประโยชน์แต่ไม่บอกบัญชี ส่วน netscan บอกแค่ connection",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "windows.dlllist --pid 6020",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "windows.getsids --pid 6020",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "windows.netscan แล้วกรอง PID 6020",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "windows.pstree แล้วดูคอลัมน์ Cmd",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "credential-attacks"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผลจาก `windows.pstree` (ตัดบางคอลัมน์) ของเครื่อง `SRV-PAY-01`\n\n```text\nPID   PPID  ImageFileName  Cmd                                              Path\n* 652  540   wininit.exe   wininit.exe                                      C:\\Windows\\System32\\wininit.exe\n** 780 652   services.exe  C:\\Windows\\system32\\services.exe                 C:\\Windows\\System32\\services.exe\n*** 1108 780 svchost.exe   C:\\Windows\\system32\\svchost.exe -k netsvcs -p    C:\\Windows\\System32\\svchost.exe\n*** 3384 780 svchost.exe   \"C:\\ProgramData\\Microsoft\\svchost.exe\"           C:\\ProgramData\\Microsoft\\svchost.exe\n```\n\nข้อสรุปใดถูกต้องที่สุด",
+   "explanation_md": "Answer: D. parent ที่ถูกต้องไม่ได้แปลว่าปลอดภัย service ที่ attacker ติดตั้งจะถูก services.exe สร้างเสมอ สิ่งที่ผิดคือ path อยู่ใน C:\\ProgramData\\Microsoft แทน System32 และไม่มี -k group ซึ่ง svchost.exe จริงต้องมี windows.svcscan จะบอกชื่อ service และ binary path เพื่อเชื่อมไปยัง registry และ event 7045 การสงสัย PID 1108 ไม่มีหลักฐานรองรับในผลนี้ และ services.exe สร้าง process จาก path ใดก็ได้ตามที่ service ลงทะเบียนไว้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "PID 1108 น่าสงสัยกว่า เพราะ -k netsvcs มักถูก inject",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "services.exe ถูก hollow เพราะมันสร้าง process จาก C:\\ProgramData ซึ่งปกติทำไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "PID 3384 ปกติ เพราะ parent เป็น services.exe ซึ่งตรงกับ svchost.exe ตามที่ควรเป็น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "PID 3384 น่าจะเป็น service ปลอมชื่อ ควรหาด้วย windows.svcscan",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "windows-persistence"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 3,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "สมมติฐาน: \"attacker dump memory ของ LSASS บนเครื่อง `WS-IT-05` เพื่อขโมย credential\" ทีมเก็บ RAM ได้ในขณะที่ EDR เพิ่งแจ้ง alert หลักฐานจาก memory ข้อใด **diagnostic** ที่สุดสำหรับสมมติฐานนี้",
+   "explanation_md": "Answer: A. การ dump LSASS ต้องเปิด handle ไปยัง lsass.exe ด้วยสิทธิ์อ่าน memory process ที่ไม่ใช่ระบบซึ่งถือ handle นั้น พร้อม command line ที่เรียก MiniDump ของ comsvcs.dll เข้ากับสมมติฐานนี้และไม่เข้ากับการทำงานปกติ lsass.exe ที่ปกติ, handle ของ lsass เอง และการคุยกับ DC ผ่าน Kerberos/LDAP เกิดขึ้นบนทุกเครื่องเสมอ จึงไม่ช่วยแยกสมมติฐาน หากผู้ dump จบไปแล้ว handle นี้อาจหายไป การไม่พบจึงไม่หักล้าง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Process handle ไปยัง lsass.exe ใน rundll32.exe ที่ cmdline อ้างถึง comsvcs.dll MiniDump",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "การพบ lsass.exe PID 812 ที่มี parent เป็น wininit.exe และรันจาก System32 ตามปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การพบ connection ของ lsass.exe ไปยัง domain controller บน port 88 และ 389",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การพบว่า lsass.exe มี handle ชนิด File และ Key จำนวนมากใน windows.handles",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "credential-attacks",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมมีเวลาจำกัดในการวิเคราะห์ memory dump ของ `WS-MKT-08` และพบสี่ข้อสังเกต ข้อใดควรได้รับการตรวจสอบเป็นอันดับแรก",
+   "explanation_md": "Answer: B. rundll32.exe ปกติต้องมี argument ระบุ DLL และ export การรันแบบไม่มี argument พร้อม connection ออกภายนอกบน port ไม่ธรรมดาเป็นรูปแบบที่พบบ่อยของ process ที่ถูก inject เพื่อทำ C2 จึงควรตรวจก่อน csrss.exe ที่ไม่มี parent ดูน่าสงสัยแต่เป็นเรื่องปกติ เพราะ smss.exe ตัวลูกที่สร้างมันจบไปแล้ว ส่วน svchost.exe หลายตัวและ chrome.exe หลาย connection เป็นภาพปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "chrome.exe หลายตัวที่มี connection ไปยังเว็บไซต์ภายนอกบน port 443 จำนวนมาก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "rundll32.exe ไม่มี argument, parent เป็น svchost.exe, มี connection ไป 198.51.100.23:8443",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "csrss.exe สองตัวที่ PPID ชี้ไปยัง process ที่ไม่มีอยู่ในรายการของ windows.pslist",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "svchost.exe สิบห้าตัวที่ทุกตัวมี parent เป็น services.exe และมี -k ใน command line",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "memory-analysis",
+    "severity-prioritization"
+   ],
+   "primary_concept": "memory-analysis",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Process hollowing (MITRE ATT&CK T1055.012) คือเทคนิคใด",
+   "explanation_md": "Answer: C. Process hollowing สร้าง process ที่ถูกต้องในสถานะ suspended แล้ว unmap image เดิมและเขียนโค้ดของ malware ลงไปก่อนให้รันต่อ ชื่อ path และ parent จึงดูถูกต้อง แต่โค้ดในหน่วยความจำไม่ตรงกับไฟล์บนดิสก์ การวางไฟล์ชื่อ svchost.exe ไว้ที่อื่นคือ masquerading ซึ่งเป็นคนละเทคนิค และเห็นได้จาก path",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปิด antivirus แล้วรัน malware ด้วยชื่อเดียวกับ process ของมัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เปลี่ยนชื่อไฟล์ malware ให้เหมือน svchost.exe แล้ววางไว้ใน C:\\Windows\\Temp",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "สร้าง process ปกติแบบ suspended แทน image ด้วยโค้ด malware แล้ว resume",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "แก้ไฟล์ EXE ของโปรแกรมปกติบนดิสก์ให้มีโค้ดของ malware แล้วรอให้ผู้ใช้เปิด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`windows.malfind` ของ Volatility 3 มองหาหน่วยความจำลักษณะใด",
+   "explanation_md": "Answer: D. malfind ตรวจ VAD ของแต่ละ process หาช่วงที่มี protection ที่รันได้แต่ไม่ได้ map จากไฟล์ ซึ่งเป็นลักษณะของโค้ดที่ถูก inject แล้วแสดง hexdump และ disassembly ให้ analyst ตัดสินต่อ Volatility ไม่มีฐานข้อมูล hash ของ malware และไม่ได้ตรวจ signature ของ DLL",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "DLL ทุกตัวที่ไม่มี digital signature ของ Microsoft ใน loader list ของ process",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไฟล์ EXE บนดิสก์ที่มี hash ตรงกับรายการ malware ในฐานข้อมูลของ Volatility",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Process ที่มีจำนวน thread มากผิดปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ช่วง VAD แบบ private ที่รันได้และไม่ได้ map จากไฟล์ใดบนดิสก์",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "code-injection"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "DLL ที่ถูกโหลดด้วย reflective loading มักมีลักษณะใดเมื่อวิเคราะห์ด้วย Volatility",
+   "explanation_md": "Answer: A. Reflective loading วางและเริ่ม DLL เองในหน่วยความจำโดยไม่เรียก Windows loader DLL จึงไม่ถูกเพิ่มใน loader list ของ PEB ที่ dlllist อ่าน และไม่มีไฟล์ map อยู่ใน VAD ต่างจาก classic DLL injection ที่ใช้ LoadLibrary กับไฟล์บนดิสก์ จึงเห็นใน dlllist และอาจเห็นไฟล์นั้นจริง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่ปรากฏใน windows.dlllist และไม่มีไฟล์บนดิสก์รองรับช่วงหน่วยความจำนั้น",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ปรากฏใน windows.handles เป็น File handle ไปยัง DLL",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ปรากฏใน windows.dlllist พร้อม Path ใน System32 และ LoadTime ตรงกับเวลา boot",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ปรากฏใน windows.svcscan เป็น service ที่ชื่อเดียวกับ DLL และ start type auto",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Rootkit ที่ใช้ DKOM ซ่อน process โดยการ unlink `_EPROCESS` ออกจาก `ActiveProcessLinks` จะทำให้ผลของ Volatility เป็นอย่างไร",
+   "explanation_md": "Answer: B. pslist อาศัย linked list ActiveProcessLinks ซึ่ง DKOM ตัดออก process จึงหายจาก pslist แต่โครงสร้าง _EPROCESS ยังอยู่ในหน่วยความจำ psscan ที่สแกนหา pool tag จึงยังพบ ความต่างระหว่างสองมุมมองนี้คือพื้นฐานของ windows.psxview",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "process ยังอยู่ใน windows.pslist แต่หายจาก windows.psscan",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "process หายจาก windows.pslist แต่ยังพบใน windows.psscan",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "process หายจากทั้ง windows.pslist และ windows.psscan",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "process ยังอยู่ทั้งสองที่ แต่ชื่อจะแสดงเป็นค่าว่างทุกครั้ง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\n$ vol -f HR-LT-12.raw windows.malfind --pid 3120\nPID   Process      Start VPN  End VPN    Tag   Protection              CommitCharge  PrivateMemory  File output  Notes\n3120  explorer.exe 0x2a40000  0x2a5ffff  VadS  PAGE_EXECUTE_READWRITE  32            1              Disabled     MZ header\n\n4d 5a 90 00 03 00 00 00 04 00 00 00 ff ff 00 00   MZ..............\nb8 00 00 00 00 00 00 00 40 00 00 00 00 00 00 00   ........@.......\n```\n\nข้อใดตีความผลนี้ได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: A. VadS และ PrivateMemory 1 แปลว่าช่วงนี้ไม่ได้ map จากไฟล์ protection เขียนและรันได้ และไบต์แรกเป็น MZ ซึ่งเป็น header ของ PE รูปแบบนี้ตรงกับ PE ที่ถูกโหลดเข้าไปแบบ reflective DLL ที่โหลดด้วย LoadLibrary จะ map จากไฟล์และมี protection เป็น PAGE_EXECUTE_WRITECOPY ไม่ใช่ VadS แบบนี้ และผลนี้ไม่เกี่ยวกับไฟล์บนดิสก์หรือการซ่อน process",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "PE ใน private memory แบบเขียนและรันได้ของ explorer.exe บ่งชี้การ inject",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "explorer.exe ถูก DKOM ซ่อนจาก pslist จึงต้องรัน windows.psscan เพื่อยืนยันก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "explorer.exe ถูกแทนที่ทั้งไฟล์บนดิสก์ จึงต้องตรวจ hash ของ C:\\Windows\\explorer.exe",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น DLL ปกติที่ explorer.exe โหลดผ่าน LoadLibrary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection",
+    "malware-triage"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\n$ vol -f WS-ENG-06.raw windows.ldrmodules --pid 2944\nPid   Process      Base            InLoad  InInit  InMem   MappedPath\n2944  notepad.exe  0x7ff6b2a10000  True    False   True    \\Windows\\System32\\notepad.exe\n2944  notepad.exe  0x7ffd61b40000  True    True    True    \\Windows\\System32\\kernel32.dll\n2944  notepad.exe  0x7ffd4c220000  False   False   False   \\Users\\anan\\AppData\\Roaming\\msupd.dll\n```\n\nข้อใดอธิบายแถวสุดท้ายได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: C. ldrmodules เทียบไฟล์ที่ map อยู่ใน VAD กับ loader list สามตัวของ PEB DLL ที่ยัง map อยู่แต่ไม่อยู่ในทั้งสาม list แสดงว่ามีคนตั้งใจ unlink เพื่อไม่ให้เครื่องมือแบบ dlllist เห็น และ path ใน AppData\\Roaming ยิ่งน่าสงสัย EXE หลักมี InInit เป็น False ได้ตามปกติ (แถวแรก) แต่ DLL ที่เป็น False ทั้งสามไม่ใช่ภาพปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นภาพปกติ เพราะ EXE หลักของทุก process ก็มี InInit เป็น False เช่นเดียวกัน",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "msupd.dll ยังไม่ได้รันเพราะ InInit เป็น False",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "msupd.dll ถูก map อยู่แต่ถูก unlink จาก loader list ทั้งสามเพื่อซ่อน",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "msupd.dll ถูก unload ไปแล้ว ค่า False ทั้งสามจึงเป็นเพียงร่องรอยที่ยังค้างอยู่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`windows.malfind` รายงานหลายช่วง `PAGE_EXECUTE_READWRITE` ใน `msedge.exe` ทุกช่วงไม่มี MZ header, ผล YARA ไม่ตรงกับ rule ใด และ PID เหล่านั้นมีแต่ connection ไปยังเว็บไซต์ที่ผู้ใช้เข้าตามปกติ เครื่อง baseline ที่สะอาดก็ให้ผลคล้ายกัน สมมติฐานใดได้รับการสนับสนุนมากที่สุด",
+   "explanation_md": "Answer: A. Browser ใช้ JIT สำหรับ JavaScript ซึ่งสร้างหน่วยความจำที่เขียนและรันได้เป็นปกติ หลักฐานที่มีเข้ากับ JIT ทุกข้อ และเครื่อง baseline ก็ให้ผลแบบเดียวกัน ส่วนสมมติฐาน reflective DLL ที่ลบ header เป็นไปได้ในทางทฤษฎี แต่ไม่มีหลักฐานใดสนับสนุนและอธิบายผลของ baseline ไม่ได้ malfind ให้ข้อบ่งชี้ที่ต้องทดสอบต่อ ไม่ใช่คำตัดสิน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นหน่วยความจำของ JIT compiler ใน browser ซึ่งเป็น false positive ของ malfind",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "เป็น reflective DLL ที่ลบ MZ header ออก จึงหลบได้ทั้ง YARA และการเทียบ baseline",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็น process hollowing ของ msedge.exe เพราะ protection ของ image หลักผิดจากปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็น shellcode ที่ inject เข้า browser จึงควร reimage เครื่องนี้ทันทีก่อนจะลามต่อ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Analyst พบว่า `windows.malfind` แสดงช่วง private memory ที่มี MZ header ใน `svchost.exe` PID 1432 ของเครื่อง `SRV-FILE-02` เครื่องถูกแยกจากเครือข่ายแล้วและมี memory dump กับ disk image ครบ ขั้นต่อไปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. การยืนยัน injection บนเครื่องเดียวยังไม่บอกขอบเขตของ incident การ dump โค้ดออกมาวิเคราะห์ให้ได้ hash, YARA rule, mutex และ C2 ทำให้ sweep ทั้งองค์กรเพื่อหาเครื่องอื่นที่ติดได้ การ reimage ทันทีโดยไม่หา indicator ทำให้เสียโอกาส scope และ attacker ที่อยู่ในเครื่องอื่นจะยังอยู่ต่อ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Kill PID 1432 บนเครื่องจริงแล้วรัน malfind ซ้ำเพื่อดูว่าโค้ดกลับมาหรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "dump ช่วงนั้นออกมาหา hash, YARA และ C2 แล้วนำ indicator ไป sweep",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Reset รหัสผ่านผู้ดูแลเครื่องหนึ่งบัญชีแล้วเฝ้าดูต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reimage SRV-FILE-02 ทันทีเพราะยืนยันการ inject แล้ว และปิด incident เมื่อเสร็จ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection",
+    "incident-scoping"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "```text\n$ vol -f WS-ACC-14.raw windows.hollowprocesses\nPID   Process      Notes\n5528  svchost.exe  The ImageBaseAddress reported from the PEB (0x400000) does not match the process SectionBaseAddress (0x7ff7c2e60000)\n```\n\nผลนี้บ่งชี้อะไรมากที่สุด",
+   "explanation_md": "Answer: D. SectionBaseAddress คือที่ที่ kernel map image ของไฟล์ตอนสร้าง process ส่วน ImageBaseAddress ใน PEB คือ image ที่ process ใช้อยู่ เมื่อไม่ตรงกันแปลว่า image ถูกสับเปลี่ยนในหน่วยความจำ ซึ่งเป็นลักษณะของ process hollowing hollowing ไม่จำเป็นต้องแตะไฟล์บนดิสก์ การตรวจ hash ของไฟล์จึงไม่ตอบคำถาม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "PID 5528 เป็น 32-bit process ที่รันบน Windows 64-bit ผ่าน WoW64 ตามปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไฟล์ svchost.exe บนดิสก์ถูกแก้ไข จึงควรเทียบ hash กับไฟล์จาก Microsoft",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "PID 5528 ถูก unlink ออกจาก ActiveProcessLinks โดย rootkit ระดับ kernel",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "image ที่รันอยู่ใน PID 5528 อาจไม่ใช่ svchost.exe ที่ถูก map ตอนสร้าง process",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "code-injection"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน memory dump ของ `SRV-DB-03` พบ `upd.exe` PID 3876 ใน `windows.psscan` แต่ไม่พบใน `windows.pslist` คอลัมน์ ExitTime เป็น N/A, Threads เป็น 6 และ `windows.netscan` แสดง connection ESTABLISHED ของ PID 3876 ไปยัง `192.0.2.80:443` สมมติฐานใดได้รับการสนับสนุนมากที่สุด และควรตรวจอะไรต่อ",
+   "explanation_md": "Answer: D. process ที่จบแล้วจะมี ExitTime และไม่มี thread ที่ทำงาน แต่กรณีนี้ไม่มี ExitTime มี 6 threads และมี connection ที่เปิดอยู่ จึงยังรันอยู่แต่ไม่อยู่ใน list ซึ่งเป็นลักษณะของ DKOM การ unlink ต้องทำใน kernel จึงควรหา driver ที่ถูกซ่อน (modscan เจอแต่ modules ไม่เจอ) และ hook อื่น smear ให้ความผิดปกติแบบสุ่ม ไม่ได้ให้ภาพที่สอดคล้องกันสามแหล่งแบบนี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "process จบไปแล้วและเหลือแค่ซาก _EPROCESS ควรหาเวลาที่จบจาก event log เป็นหลัก",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "pslist มี bug กับ process ที่มี network connection ควรใช้แค่ผลของ psscan ต่อไป",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นผลของ smear ระหว่างการเก็บ RAM จึงควรเก็บ memory ใหม่ก่อนจะวิเคราะห์ต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยังรันแต่ถูกซ่อนด้วย DKOM ควรหา driver ที่ซ่อนด้วย modscan เทียบ modules",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "code-injection",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมตั้ง competing hypotheses สำหรับ `svchost.exe` PID 2210: H1 \"ถูก hollow\" และ H2 \"เป็น svchost.exe ปกติ\" ข้อมูลที่มี: parent คือ `services.exe`, path คือ `C:\\Windows\\System32\\svchost.exe`, command line มี `-k netsvcs -p` หลักฐานใดเพิ่มเติมที่ **แยก** H1 ออกจาก H2 ได้ดีที่สุด",
+   "explanation_md": "Answer: C. Hollowing สร้าง process ที่ถูกต้องก่อนแล้วจึงเปลี่ยนเนื้อใน parent, path และ command line จึงเข้ากับทั้ง H1 และ H2 และไม่ diagnostic การยืนยันซ้ำจึงไม่ช่วยแยก สิ่งที่แยกได้คือหน่วยความจำที่ image base ซึ่งใน svchost.exe ปกติจะ map จากไฟล์และมี protection PAGE_EXECUTE_WRITECOPY จำนวน handle ที่ต่างกันเล็กน้อยเป็นเรื่องปกติของ svchost แต่ละกลุ่ม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "การยืนยันว่า path ใน windows.dlllist ของ PID 2210 ตรงกับ C:\\Windows\\System32\\svchost.exe",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "จำนวน handle ที่มากกว่า svchost.exe ตัวอื่นเล็กน้อย",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "VAD ที่ image base เป็น private RWX ที่ไม่ได้ map จาก svchost.exe",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "การยืนยันซ้ำว่า parent คือ services.exe ด้วยการเทียบ PPID กับ PID ใน windows.pstree",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection",
+    "competing-hypotheses"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Memory dump ของ `SRV-AD-02` ที่เก็บแล้ว (พร้อม disk image) แสดงว่า `windows.modscan` พบ driver `C:\\Windows\\Temp\\ndisx.sys` ที่ไม่ปรากฏใน `windows.modules` และ `windows.ssdt` มี entry ที่ชี้ไปยัง module นั้น ขณะที่ EDR บนเครื่องรายงานว่า \"ไม่พบภัยคุกคาม\" ข้อใดเป็นการตัดสินใจที่เหมาะสมที่สุด",
+   "explanation_md": "Answer: B. driver ที่ซ่อนจาก list ของ module และ hook ใน SSDT คือสัญญาณของ kernel rootkit ซึ่งควบคุมสิ่งที่เครื่องมือบนเครื่องมองเห็นได้ ผล \"สะอาด\" จาก EDR หรือ antivirus บนเครื่องจึงเชื่อไม่ได้ ส่วน memory dump ที่วิเคราะห์ภายนอกยังใช้ได้ การลบไฟล์แล้วรีบูตดูเป็นการแก้ตรงจุด แต่ไม่มีทางรู้ว่า rootkit แก้อะไรไปอีก การ rebuild จากแหล่งที่เชื่อถือได้ (และ scope ส่วนอื่นของ AD) จึงเป็นทางที่ปลอดภัย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เชื่อผล EDR เพราะมี telemetry ต่อเนื่อง และมองว่าผลจาก memory น่าจะเป็น false positive",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ถือว่า kernel ถูกบุกรุก ไม่เชื่อเครื่องมือบนเครื่อง และ rebuild จากแหล่งสะอาด",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "รัน antivirus อีกยี่ห้อบนเครื่องเป็นความเห็นที่สอง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ลบไฟล์ ndisx.sys และ registry ของ driver แล้วรีบูต จากนั้นใช้ EDR scan ยืนยันความสะอาด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "code-injection",
+    "eradication"
+   ],
+   "primary_concept": "code-injection",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  }
+ ]
+}

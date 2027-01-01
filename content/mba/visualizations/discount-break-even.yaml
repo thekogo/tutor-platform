@@ -1,0 +1,28 @@
+type: calculator
+title: "ลองลดราคา: ต้องขายเพิ่มกี่เปอร์เซ็นต์จึงเท่าทุน"
+description: >-
+  สินค้าราคา 100 บาทที่ปกติขายเดือนละ 3,000 ชิ้น ปรับส่วนลด ต้นทุนผันแปร และยอดขายที่เพิ่มจริง แล้วดูว่ากำไรดีขึ้นหรือแย่ลง
+config:
+  inputs:
+    - {id: d, kind: range, label: ส่วนลด, min: 0, max: 30, step: 1, default: 10, unit: "%"}
+    - {id: vc, kind: range, label: ต้นทุนผันแปร, min: 20, max: 65, step: 5, default: 60, unit: " บาท"}
+    - {id: lift, kind: range, label: ยอดขายเพิ่มจริง, min: 0, max: 200, step: 5, default: 20, unit: "%"}
+  values:
+    - {id: m, label: margin หลังลด, formula: 100 - d - vc, unit: " บาท"}
+    - {id: need, label: ต้องขายเพิ่มอย่างน้อย, formula: ((100 - vc) / m - 1) * 100, digits: 1, unit: "%"}
+    - {id: old, label: กำไรเดิม, formula: 3000 * (100 - vc), unit: " บาท"}
+    - {id: new, label: กำไรหลังลด, formula: 3000 * (1 + lift / 100) * m, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: ส่วนลด, unit: "%", digits: 1, min: 0, max: 30}
+    y: {label: ยอดขายที่ต้องเพิ่ม, unit: "%", min: 0, max: 200}
+    series: [{label: ยอดขายที่ต้องเพิ่ม, formula: ((100 - vc) / (100 - x - vc) - 1) * 100}]
+    marks: [{x: d, y: need, label: ต้องเพิ่ม}]
+    references: [{at: lift, label: เพิ่มจริง}]
+  messages:
+    - {when: d == 0, tone: info, text: "ยังไม่ลดราคา ลองเลื่อนส่วนลดดู เส้นจะชันขึ้นเร็วมากเมื่อ margin บาง"}
+    - {when: new < old, tone: error, text: "ยอดขายโต {{lift}} แต่ต้องการ {{need}} กำไรจึงลดจาก {{old}} เหลือ {{new}} ขายดีขึ้นแต่ได้เงินน้อยลง"}
+    - {tone: ok, text: "ยอดขายเพิ่มพอชดเชย margin ที่หายไป กำไรเป็น {{new}} จากเดิม {{old}}"}
+cases:
+  - {values: {m: 30, need: 33.3, old: 120000, new: 108000}, tone: error}
+  - {with: {lift: 35}, values: {new: 121500}, tone: ok}

@@ -1,0 +1,28 @@
+type: calculator
+title: "ลองปรับ: ให้ฝั่งหนึ่งใช้ฟรีคุ้มเมื่อไร"
+description: >-
+  แพลตฟอร์มจองคลาสโยคะให้นักเรียนใช้ฟรี ปรับจำนวนนักเรียน จำนวนครูที่ตามเข้ามา และค่าบริการที่ครูยอมจ่าย แล้วเทียบกำไรกับแผนเก็บเงินสองฝั่ง
+config:
+  inputs:
+    - {id: st, kind: range, label: นักเรียนเมื่อใช้ฟรี, min: 2000, max: 10000, step: 500, default: 5000, unit: " คน"}
+    - {id: te, kind: range, label: ครูที่เข้ามา, min: 200, max: 800, step: 20, default: 500, unit: " คน"}
+    - {id: fee, kind: range, label: ครูจ่ายต่อเดือน, min: 500, max: 1000, step: 50, default: 800, unit: " บาท"}
+  values:
+    - {id: a, label: กำไรแผนเก็บสองฝั่ง, formula: 260000, unit: " บาท"}
+    - {id: b, label: กำไรแผนนักเรียนฟรี, formula: te * fee - 20 * st, unit: " บาท"}
+    - {id: need, label: ครูที่ต้องมีจึงเท่ากัน, formula: ceil((260000 + 20 * st) / fee), unit: " คน"}
+  chart:
+    kind: line
+    x: {label: จำนวนครู, unit: " คน", min: 200, max: 800}
+    y: {label: กำไรต่อเดือน, unit: " บาท"}
+    series: [{label: แผนนักเรียนฟรี, formula: x * fee - 20 * st}]
+    marks: [{x: te, y: b, label: ที่คาด}]
+    references: [{at: a, label: แผนเก็บสองฝั่ง}]
+  messages:
+    - {when: b > a, tone: ok, text: "ให้ฟรีคุ้มกว่า เพราะครูตามนักเรียนเข้ามามากพอ (ต้องการอย่างน้อย {{need}}) network effect ข้ามฝั่งจ่ายแทนค่าสมาชิกนักเรียน"}
+    - {when: b < a, tone: error, text: "ครูตอบสนองไม่พอ ต้องมี {{need}} จึงจะเท่าแผนเก็บสองฝั่ง ให้ฟรีแล้วมีแต่ต้นทุนนักเรียนที่เพิ่ม"}
+    - {tone: info, text: "กำไรเท่ากันพอดี แผนฟรีได้ฐานผู้ใช้ใหญ่กว่า แต่เสี่ยงกว่าถ้าครูไม่มา"}
+cases:
+  - {values: {b: 300000, need: 450}, tone: ok}
+  - {with: {te: 400, st: 2000, fee: 750}, values: {b: 260000}, tone: info}
+  - {with: {te: 300}, values: {b: 140000}, tone: error}

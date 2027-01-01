@@ -1,0 +1,28 @@
+type: calculator
+title: "ลองปรับ: อ่านสมการถดถอยจากเส้น"
+description: >-
+  สมการยอดขายของดอยดี ยอดขาย = 15 + 0.6 × โฆษณา + 8 × Weekend วาดเป็นเส้นวันธรรมดากับเส้นวันหยุด
+  ปรับงบโฆษณา ชนิดวัน และค่าสัมประสิทธิ์ของโฆษณา แล้วดูยอดที่ทำนาย
+config:
+  inputs:
+    - {id: ads, kind: range, label: โฆษณา, min: 0, max: 40, step: 1, default: 20, unit: " พันบาท"}
+    - {id: weekend, kind: toggle, label: เป็นวันหยุดสุดสัปดาห์ (Weekend = 1), default: true}
+    - {id: slope, kind: range, label: สัมประสิทธิ์ของโฆษณา, min: 0, max: 1.5, step: 0.1, default: 0.6}
+    - {id: gm, kind: range, label: อัตรากำไรขั้นต้น, min: 20, max: 90, step: 10, default: 60, unit: "%"}
+  values:
+    - {id: y, label: ยอดขายที่ทำนาย, formula: 15 + slope * ads + 8 * weekend, digits: 1, unit: " พันบาท"}
+    - {id: per, label: กำไรขั้นต้นต่อโฆษณา 1 บาท, formula: slope * gm / 100, digits: 2, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: โฆษณา, unit: " พันบาท", min: 0, max: 40}
+    y: {label: ยอดขายต่อวัน, unit: " พันบาท", digits: 1, max: 80}
+    series:
+      - {label: วันหยุด, formula: 23 + slope * x}
+      - {label: วันธรรมดา, formula: 15 + slope * x}
+    marks: [{x: ads, y: y, label: ที่ทำนาย}]
+  messages:
+    - {when: per >= 1, tone: ok, text: "โฆษณา 1 บาทให้กำไรขั้นต้น {{per}} คุ้มค่าโฆษณา ถ้าสัมประสิทธิ์เป็นผลของโฆษณาจริง ไม่ใช่แค่เกิดพร้อมกัน"}
+    - {tone: info, text: "สองเส้นห่างกัน 8 เท่ากันตลอด นั่นคือผลของวันหยุดเมื่อโฆษณาเท่ากัน ส่วนความชันคือผลของโฆษณา ซึ่งตอนนี้ 1 บาทให้กำไรขั้นต้นแค่ {{per}} ไม่คุ้ม"}
+cases:
+  - {values: {y: 35, per: 0.36}, tone: info}
+  - {with: {weekend: false}, values: {y: 27}}

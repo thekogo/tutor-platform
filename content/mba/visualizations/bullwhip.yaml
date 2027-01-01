@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับ: ทำไมโรงงานเห็นคำสั่งซื้อพุ่งกว่าจริง"
+description: >-
+  ความต้องการของผู้บริโภคเปลี่ยนจาก 100 ชิ้นต่อสัปดาห์ แต่ละชั้นถือสต็อกเป็นจำนวนสัปดาห์ของความต้องการที่ตัวเองเห็น
+  ปรับความต้องการใหม่ จำนวนสัปดาห์ และการแชร์ยอดขายหน้าร้าน แล้วดูคำสั่งซื้อที่ส่งต่อขึ้นไป
+config:
+  inputs:
+    - {id: d, kind: range, label: ลูกค้าซื้อจริง, min: 80, max: 130, step: 5, default: 110, unit: " ชิ้น"}
+    - {id: k, kind: range, label: สต็อกที่ถือ, min: 0, max: 4, step: 1, default: 2, unit: " สัปดาห์"}
+    - {id: pos, kind: toggle, label: ทุกชั้นเห็นยอดขายหน้าร้านจริง}
+  values:
+    - {id: retail, label: ร้านค้าปลีกสั่ง, formula: "max(d + k * (d - 100), 0)", unit: " ชิ้น"}
+    - {id: whole, label: ผู้ค้าส่งสั่งโรงงาน, formula: "if(pos, retail, max(retail + k * (retail - 100), 0))", unit: " ชิ้น"}
+    - {id: amp, label: โรงงานเห็นเปลี่ยนไป, formula: whole - 100, unit: "%"}
+  chart:
+    kind: bar
+    label: จำนวนที่แต่ละชั้นเห็นในสัปดาห์นั้น
+    unit: " ชิ้น"
+    min: 0
+    references: [{at: 100, label: ปกติ}]
+    bars:
+      - {label: ผู้บริโภคซื้อ, to: d}
+      - {label: ร้านค้าปลีกสั่ง, to: retail}
+      - {label: ผู้ค้าส่งสั่งโรงงาน, to: whole}
+  messages:
+    - {when: d == 100, tone: info, text: "ความต้องการไม่เปลี่ยน ทุกชั้นสั่งเท่าเดิม ลองเปลี่ยนแค่ 5 ชิ้นแล้วดูปลายทาง"}
+    - {when: k == 0, tone: ok, text: "ไม่มีการปรับสต็อกตามความต้องการ คำสั่งซื้อจึงส่งต่อตรง ๆ ไม่ขยาย"}
+    - {when: pos, tone: ok, text: "ผู้ค้าส่งสั่งตามยอดขายจริงแทนที่จะตีความจากคำสั่งซื้อ การแกว่งหยุดที่ {{amp}} ไม่ทบกันขึ้นไป"}
+    - {tone: error, text: "ผู้บริโภคซื้อ {{d}} แต่โรงงานเห็นคำสั่งซื้อ {{whole}} เปลี่ยนไป {{amp}} เพราะแต่ละชั้นปรับสต็อกซ้อนกัน"}
+cases:
+  - {values: {retail: 130, whole: 190, amp: 90}, tone: error}
+  - {with: {pos: true}, values: {whole: 130}, tone: ok}

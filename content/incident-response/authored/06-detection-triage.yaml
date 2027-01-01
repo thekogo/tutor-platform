@@ -1,0 +1,797 @@
+lessons:
+  - concept: alert-triage
+    body_md: |
+      # SIEM and EDR alert triage
+
+      การคัดกรอง alert (alert triage) คือขั้นแรกที่ alert จาก SIEM หรือ EDR กลายเป็นการตัดสินใจ ว่าจะปิด จะสืบต่อ หรือจะยกระดับ (escalate) เป็น incident ผู้ตอบสนองที่คัดกรองดีไม่ได้เร็วเพราะเดาเก่ง แต่เร็วเพราะถามคำถามชุดเดิมทุกครั้งและรู้ว่าหลักฐานแบบไหนชี้ขาด
+
+      ## แนวคิดหลัก
+
+      **alert ไม่ใช่ข้อเท็จจริง แต่เป็นข้อกล่าวอ้าง** rule หนึ่งบอกว่า "เห็นพฤติกรรมที่ดูเหมือน X" งานของ analyst คือทดสอบข้อกล่าวอ้างนั้น คำถามคัดกรองหลักที่ควรถามทุกครั้ง:
+
+      1. **rule นี้ตรวจจับอะไร และ fire เพราะ field ไหน** อ่าน logic ของ rule ก่อนอ่านชื่อ alert ชื่อมักกว้างกว่าสิ่งที่ rule ตรวจจริง
+      2. **เกิดอะไรขึ้นจริงบนเครื่อง** ดู process tree (parent, child), command line, user, logon session และ network connection ก่อนและหลังเหตุการณ์
+      3. **ใครและเครื่องอะไร** การเพิ่มบริบท (enrichment) มี 4 ด้านหลัก:
+         - **asset**: เครื่องนี้คืออะไร ความสำคัญ (domain controller, server การเงิน, kiosk) เจ้าของ และ patch level
+         - **user**: บทบาท สิทธิ์ (admin หรือไม่) ปกติทำงานเวลาไหนจากที่ไหน
+         - **threat intelligence**: hash, IP, domain มี reputation อย่างไร แต่ intel hit เป็นเพียงหลักฐานประกอบ IP ของ cloud หรือ CDN ใช้ร่วมกันหลายพันเว็บ
+         - **history**: rule นี้เคย fire บน host หรือ user นี้ไหม เคยปิดว่าอะไร มี alert อื่นรอบเวลาเดียวกันไหม
+      4. **ตัดสิน** ว่าเป็นแบบใด:
+         - **True Positive (TP)**: พฤติกรรมที่ rule มองหาเกิดขึ้นจริงและเป็นอันตรายหรือไม่ได้รับอนุญาต
+         - **Benign True Positive**: rule ทำงานถูก พฤติกรรมเกิดจริง แต่ได้รับอนุญาต เช่น admin ใช้ PsExec ตาม change ticket หรือ penetration test ที่แจ้งไว้
+         - **False Positive (FP)**: rule fire ทั้งที่พฤติกรรมที่มองหาไม่ได้เกิด เช่น string ไปตรงกับ path ของโปรแกรมปกติ
+         - **False Negative (FN)**: มีการโจมตีจริงแต่ไม่มี alert เลย ซึ่งมองไม่เห็นจากคิว alert
+      5. **escalate หรือไม่** ตามเกณฑ์ที่เขียนไว้ล่วงหน้าใน playbook
+
+      เกณฑ์ escalate ที่พบบ่อย: ยืนยันได้ว่าเป็น TP บน asset สำคัญ, มีหลักฐานของ credential access หรือ lateral movement, เกี่ยวกับบัญชีสิทธิ์สูง, พบบนหลายเครื่อง, หรือเกี่ยวข้องกับข้อมูลส่วนบุคคล
+
+      **ความล้าจาก alert (alert fatigue)** เกิดเมื่อ alert จำนวนมากเป็น FP จน analyst เริ่มปิดแบบไม่ดู ความเสี่ยงจริงคือ TP ที่หน้าตาเหมือน FP ถูกปิดไปด้วย ทางแก้คือ tuning แบบแคบ (exclusion ที่ระบุ host, parent process, hash หรือ signer อย่างเจาะจง) ไม่ใช่ปิด rule ทั้งตัว และบันทึกเหตุผลของการปิดทุกครั้งเพื่อให้ข้อมูล history มีค่า
+
+      ## ตัวอย่าง
+
+      EDR ของ บริษัท สยามโลจิสติกส์ จำกัด แจ้ง "Suspicious PowerShell" บน `FIN-WS-023` เวลา 09:41 น.
+
+      ```
+      ParentImage: C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE
+      Image:       C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+      CommandLine: powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBi...
+      User:        SIAMLOG\pranee.k
+      ```
+
+      การคัดกรอง:
+
+      - **ข้อเท็จจริง**: Word เปิด PowerShell ที่ซ่อนหน้าต่างและรับคำสั่งแบบ Base64 สิ่งที่ถอดได้ขึ้นต้นด้วย `IEX (New-Ob...` ซึ่งเป็นรูปแบบดาวน์โหลดแล้วรันในหน่วยความจำ
+      - **enrichment**: ผู้ใช้อยู่ฝ่ายบัญชี ไม่ใช่ developer, ไม่มี change ticket, mail gateway บันทึกว่าได้รับไฟล์ `.docm` จากภายนอกเมื่อ 09:38 น.
+      - **history**: rule นี้ไม่เคย fire บนเครื่องนี้ แต่ fire บนอีก 2 เครื่องในฝ่ายเดียวกันภายใน 10 นาที
+      - **การตัดสิน**: TP และ escalate เป็น incident เพราะพบหลายเครื่องและมีแนวโน้มเป็น phishing campaign ผู้ตอบสนองแยกเครื่องด้วย EDR ตาม playbook หลังเก็บ triage package และส่งต่อให้ทีม IR พร้อม timeline สั้นๆ
+
+      ## สมมติฐานและการตรวจสอบ
+
+      ทุก alert ควรตั้งสมมติฐานแข่งกันอย่างน้อยสองข้อ เช่น "เป็น macro อันตรายจากอีเมล" กับ "เป็น add-in ของบริษัทที่เรียก PowerShell ตามปกติ" แล้วถามว่าหลักฐานใด **แยก** สองสมมติฐานออกจากกัน (diagnostic evidence) ในกรณีนี้คือ แหล่งที่มาของเอกสาร, เนื้อหาคำสั่งที่ถอดแล้ว และ network connection ของ PowerShell หลักฐานที่เข้ากับทั้งสองสมมติฐาน เช่น "PowerShell ถูกเรียก" ไม่ช่วยตัดสิน
+
+      ตัวอย่างอื่น: Event ID 4625 จำนวนมากจาก IP เดียว สมมติฐาน A คือ password spraying, B คือ service ที่ตั้งรหัสผ่านเก่าค้างไว้ หลักฐานชี้ขาดคือจำนวนบัญชีที่ถูกลอง (หลายบัญชี บัญชีละไม่กี่ครั้ง กับ บัญชีเดียวซ้ำๆ) และ `SubStatus` (`0xC0000064` ชื่อผู้ใช้ไม่มีอยู่, `0xC000006A` รหัสผ่านผิด)
+
+      จุดบอด: การไม่เห็น alert อื่นไม่ได้แปลว่าไม่มีอะไรเกิด ต้องตรวจก่อนว่าเครื่องนั้นส่ง log ครบหรือไม่ และ EDR sensor ยังทำงานอยู่หรือไม่ intel ที่บอกว่า "ไม่พบ" hash ก็แค่แปลว่ายังไม่มีใครรายงาน ไม่ได้แปลว่าปลอดภัย
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - ตัดสินจากชื่อ alert หรือ severity ที่ vendor ตั้ง โดยไม่อ่าน logic ของ rule และ raw event
+      - เชื่อ threat intel hit อย่างเดียว ทั้งที่ IP เป็นของ hosting ที่ใช้ร่วมกัน หรือเชื่อว่า hash "ไม่รู้จัก" คือปลอดภัย
+      - ปิด alert ว่า FP ทั้งที่จริงเป็น benign TP (หรือกลับกัน) ทำให้สถิติ tuning ผิด
+      - แก้ alert fatigue ด้วยการ disable rule ทั้งตัว หรือใส่ exclusion กว้าง เช่น ยกเว้นทั้ง `C:\Users\*`
+      - ดูแค่เครื่องที่ alert แล้วไม่ค้นว่า indicator เดียวกันปรากฏที่เครื่องอื่นหรือไม่
+
+      ## ในงานจริง
+
+      analyst ใช้ SIEM (Splunk, Microsoft Sentinel, Elastic) ร่วมกับ EDR console (Defender for Endpoint, CrowdStrike, SentinelOne) และเครื่องมือ SOAR ที่ทำ enrichment อัตโนมัติ (asset inventory, identity, VirusTotal หรือ MISP) บันทึกการตัดสินใจในระบบ case พร้อมหลักฐานและเหตุผล เพื่อให้คนถัดไปและการ tuning ใช้ได้ สรุปหนึ่งบรรทัด: *อ่าน rule, ดูสิ่งที่เกิดจริง, เพิ่มบริบท asset/user/intel/history, ตั้งสมมติฐานแข่งกัน แล้วตัดสินตามเกณฑ์ที่เขียนไว้*
+
+  - concept: detection-rules
+    body_md: |
+      # Detection rules: Sigma, YARA and Suricata
+
+      responder ไม่จำเป็นต้องเขียน rule ทุกวัน แต่ต้องอ่าน rule ที่ทำให้เกิด alert ได้ เพื่อรู้ว่ามันจับอะไร และที่สำคัญกว่าคือ **มันมองไม่เห็นอะไร**
+
+      ## แนวคิดหลัก
+
+      **rule สามตระกูลทำงานกับข้อมูลต่างชนิดกัน**
+
+      | ภาษา | ทำงานกับ | ใช้ตอบคำถาม |
+      |---|---|---|
+      | Sigma | log events (process creation, Windows Security, proxy, cloud audit) | "มีพฤติกรรมนี้ใน log ไหม" |
+      | YARA | เนื้อไฟล์หรือหน่วยความจำ (bytes, strings) | "ไฟล์หรือ process นี้มีลักษณะของ malware ตระกูลนี้ไหม" |
+      | Suricata / Snort | network traffic (packet, flow, protocol fields) | "traffic นี้ตรงกับรูปแบบนี้ไหม" |
+
+      **Sigma** เป็นรูปแบบ YAML ที่ไม่ผูกกับ SIEM ใด แปลงเป็น query ของ Splunk, Sentinel หรือ Elastic ด้วยเครื่องมืออย่าง pySigma (`sigma-cli`) ส่วนสำคัญคือ `logsource` (ข้อมูลประเภทไหน) และ `detection` (selection, filter และ `condition`) การเทียบ string ใน Sigma ไม่สนตัวพิมพ์เล็กใหญ่โดยค่าเริ่มต้น และ modifier เช่น `|contains`, `|endswith`, `|startswith` กำหนดวิธีเทียบ
+
+      **YARA** rule มี `meta`, `strings` (text, hex, regex) และ `condition` เช่น `uint16(0) == 0x5A4D` (ไฟล์ขึ้นต้นด้วย `MZ`), `filesize < 2MB`, `2 of ($s*)` YARA บอกว่า "เนื้อหาตรงกับลักษณะ" ไม่ได้บอกว่าไฟล์ถูกรัน
+
+      **Suricata** rule มี header (`action proto src_ip src_port -> dst_ip dst_port`) และ options ในวงเล็บ เช่น `msg`, `flow:established,to_server`, sticky buffer อย่าง `http.uri;` หรือ `tls.sni;` ตามด้วย `content`, และ `sid` กับ `rev` ช่วง `sid` 1000000-1999999 สงวนไว้สำหรับ rule ภายในองค์กร
+
+      **ความแม่นยำ (precision) กับความครอบคลุม (recall)**
+      - precision = TP / (TP + FP) คือใน alert ที่ fire มีกี่ส่วนที่จริง
+      - recall = TP / (TP + FN) คือในเหตุการณ์จริงทั้งหมด rule จับได้กี่ส่วน
+      - ทำให้ rule แคบลง (เพิ่มเงื่อนไข, exclusion) มักเพิ่ม precision แต่ลด recall คุณคำนวณ recall ไม่ได้จากคิว alert เพราะ FN ไม่เคยปรากฏในคิว ต้องวัดด้วยการทดสอบ เช่น จำลองเทคนิคด้วย Atomic Red Team
+
+      ## ตัวอย่าง
+
+      ```yaml
+      title: Encoded PowerShell Command Line
+      id: 7d3e2a51-6c1b-4f0e-9a8d-2b5c4e6f8a10
+      status: experimental
+      logsource:
+        category: process_creation
+        product: windows
+      detection:
+        selection_img:
+          Image|endswith: '\powershell.exe'
+        selection_cli:
+          CommandLine|contains:
+            - ' -enc '
+            - ' -EncodedCommand '
+        condition: all of selection_*
+      falsepositives:
+        - Software deployment scripts
+      level: medium
+      ```
+
+      rule นี้จับ `powershell.exe -enc ...` ได้ แต่ **พลาด**: (1) `pwsh.exe` (PowerShell 7), (2) สำเนา powershell.exe ที่ถูกเปลี่ยนชื่อ เพราะเทียบเฉพาะ `Image` (แก้โดยเทียบ `OriginalFileName` ด้วย), (3) parameter รูปย่ออื่น เช่น `-e` หรือ `-ec` และ (4) PowerShell ที่ถูกโหลดภายใน process อื่นโดยไม่สร้าง process `powershell.exe`
+
+      ```
+      rule SiamLog_Loader_Strings
+      {
+          meta:
+              description = "Loader seen in internal case IR-2026-031"
+          strings:
+              $s1 = "cfg_update_task" ascii
+              $s2 = "/api/v2/beacon" ascii wide
+              $s3 = { 6A 40 68 00 30 00 00 }
+          condition:
+              uint16(0) == 0x5A4D and filesize < 500KB and 2 of ($s*)
+      }
+      ```
+
+      rule นี้ต้องการไฟล์ PE ขนาดเล็กกว่า 500KB ที่มี string อย่างน้อย 2 ใน 3 ถ้าผู้โจมตี pack ไฟล์ใหม่ string จะไม่ปรากฏบนดิสก์และ rule พลาด แต่อาจยังจับได้เมื่อสแกนหน่วยความจำของ process ที่ unpack แล้ว
+
+      ```
+      alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"SIAMLOG loader beacon URI"; flow:established,to_server; http.method; content:"POST"; http.uri; content:"/api/v2/beacon"; startswith; classtype:trojan-activity; sid:1000101; rev:1;)
+      ```
+
+      rule นี้ดู URI ของ HTTP ได้เฉพาะ traffic ที่ไม่เข้ารหัส ถ้า beacon เดียวกันวิ่งผ่าน HTTPS sensor จะเห็นแค่ TLS handshake (เช่น SNI) และ rule นี้จะเงียบ
+
+      ## สมมติฐานและการตรวจสอบ
+
+      เมื่อ rule **เงียบ** อย่าสรุปทันทีว่า "ไม่มีการโจมตี" ตั้งสมมติฐานแข่งกัน: (1) ไม่มีพฤติกรรมนั้นจริง, (2) log source หายหรือ parser เปลี่ยน, (3) ผู้โจมตีใช้รูปแบบที่ rule ไม่ครอบคลุม ทดสอบด้วยการตรวจว่า log ยังเข้าอยู่ไหม และจำลองเทคนิคเพื่อดูว่า rule fire หรือไม่
+
+      เมื่อ rule **fire** ให้ถามว่า match นี้ยืนยันอะไรได้ YARA match บนไฟล์ใน `Downloads` ยืนยันว่าไฟล์มีอยู่ ไม่ได้ยืนยันว่ารัน ส่วน Suricata alert บน `to_server` ยืนยันว่ามี request ออกไป ไม่ได้ยืนยันว่า server ตอบหรือข้อมูลรั่ว
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - เขียน rule จาก IOC ที่เปลี่ยนง่าย (hash, IP, domain) แทนพฤติกรรม ทำให้ recall ตกทันทีที่ผู้โจมตีเปลี่ยน infrastructure
+      - ใช้ `all of them` ใน YARA กับ string ที่ผู้โจมตีแก้ได้ง่าย ทำให้ variant ใหม่หลุด
+      - ใส่ filter กว้าง เช่น ยกเว้นทุก process ที่ parent เป็น `explorer.exe` ซึ่งตัดกรณีที่ผู้ใช้ดับเบิลคลิกไฟล์อันตรายออกไปด้วย
+      - deploy rule ใหม่โดยไม่ทดสอบกับ log ย้อนหลัง (FP) และกับการจำลองเทคนิค (TP)
+      - คิดว่า rule ที่ไม่เคย fire คือ rule ที่ดี ทั้งที่อาจไม่มีข้อมูลเข้ามาเลย
+
+      ## ในงานจริง
+
+      ทีมเก็บ rule ใน Git (detection-as-code), ดึง rule ชุมชนจาก SigmaHQ, ET Open ของ Suricata และ YARA rule จาก vendor หรือทีม intel แล้วแปลงด้วย `sigma-cli` เป็น query ของ SIEM ระหว่าง incident ใช้ YARA สแกนทั้งองค์กรผ่าน Velociraptor หรือ THOR และใช้ Suricata ย้อนรันกับ PCAP ที่เก็บไว้ สรุปหนึ่งบรรทัด: *อ่าน rule ให้รู้ว่ามันจับอะไร มันพลาดอะไร และ match นี้พิสูจน์อะไรได้จริง*
+
+  - concept: phishing-analysis
+    body_md: |
+      # Phishing and email analysis
+
+      phishing ยังเป็นช่องทางเข้า (initial access) ที่พบบ่อยที่สุดช่องทางหนึ่ง และอีเมลที่ผู้ใช้แจ้งเข้ามาคือ alert ที่ต้องคัดกรองเหมือน alert อื่น คำถามมีสามข้อ: อีเมลนี้มาจากไหนจริง, มันพยายามให้ผู้ใช้ทำอะไร และใครทำตามไปแล้วบ้าง
+
+      ## แนวคิดหลัก
+
+      **Header ที่ต้องอ่าน**
+      - `Received:` mail server แต่ละ hop เพิ่มบรรทัดของตัวเองไว้ **ด้านบน** ดังนั้นอ่านจาก **ล่างขึ้นบน** บรรทัดล่างสุดคือ hop แรก บรรทัดที่ server ขององค์กรเรารับจากภายนอก คือบรรทัดที่เชื่อถือได้ที่สุดว่า IP ต้นทางคืออะไร บรรทัดที่อยู่ต่ำกว่านั้นผู้ส่งปลอมขึ้นได้
+      - `Return-Path:` ที่อยู่จาก envelope (`MAIL FROM`) ใช้รับ bounce อาจต่างจาก `From:` ที่ผู้ใช้เห็น
+      - `From:` กับ `Reply-To:` ถ้า reply ไปที่โดเมนอื่น เป็นสัญญาณสำคัญของ BEC (Business Email Compromise)
+      - `Authentication-Results:` ผลการตรวจที่ server ปลายทางบันทึกไว้
+
+      **SPF, DKIM, DMARC**
+      - **SPF** ตรวจว่า IP ที่ส่งได้รับอนุญาตใน DNS ของโดเมนใน envelope (`smtp.mailfrom`) หรือไม่ ไม่ได้ตรวจ `From:` ที่ผู้ใช้เห็น ผลลัพธ์เช่น `pass`, `fail` (นโยบาย `-all`), `softfail` (`~all`), `neutral`, `none`
+      - **DKIM** ตรวจลายเซ็นดิจิทัลที่ผูกกับโดเมน `d=` ยืนยันว่าส่วนที่เซ็นไม่ถูกแก้หลังเซ็น ไม่ได้ยืนยันว่าเนื้อหาปลอดภัย
+      - **DMARC** pass เมื่อ SPF หรือ DKIM pass **และ** โดเมนที่ผ่านนั้น **align** กับโดเมนใน `From:` นโยบาย `p=none`, `quarantine`, `reject` บอกปลายทางว่าควรทำอย่างไรเมื่อ fail
+      - ทั้งสามยืนยัน "ส่งผ่านโครงสร้างที่โดเมนนั้นอนุญาต" เท่านั้น ถ้ากล่องจดหมายจริงถูกยึด อีเมลอันตรายจะ pass ทุกอย่าง
+
+      **สิ่งที่อยู่ในอีเมล**
+      - **URL**: defang ก่อนแชร์ (`hxxps://login[.]example[.]net`), ตาม redirect chain ใน sandbox, ดูว่าหน้าปลายทางเลียนแบบหน้า login ใด อย่าคลิกจากเครื่องทำงาน
+      - **ไฟล์แนบ**: Office ที่มี macro, HTML ที่สร้างหน้า login ในตัว, ไฟล์บีบอัด, ISO หรือ LNK วิเคราะห์ด้วย hash, sandbox และเครื่องมืออย่าง `olevba`
+      - **BEC**: ไม่มี link ไม่มีไฟล์ แต่ขอเปลี่ยนบัญชีธนาคาร ขอโอนเงินด่วน ใช้โดเมนหน้าตาคล้าย หรือมาจากกล่องจดหมายจริงที่ถูกยึด
+      - **consent phishing**: link พาไปหน้า consent ของ OAuth จริงของ Microsoft หรือ Google เพื่อให้ผู้ใช้อนุญาตแอปของผู้โจมตี (เช่น สิทธิ์ `Mail.Read`, `offline_access`) ผู้โจมตีได้ token เข้าถึงข้อมูลโดยไม่ต้องรู้รหัสผ่าน และการ reset รหัสผ่านไม่ได้ลบ consent ที่ให้ไว้
+
+      ## ตัวอย่าง
+
+      ผู้ใช้ฝ่ายจัดซื้อของ บริษัท สยามโลจิสติกส์ จำกัด แจ้งอีเมล "ใบแจ้งหนี้ค้างชำระ" header สำคัญ:
+
+      ```
+      Received: from mx1.siamlogistics.example (mx1.siamlogistics.example [192.0.2.10])
+              by mbox01.siamlogistics.example; Tue, 15 Dec 2026 09:14:07 +0700
+      Received: from mail.example.net (mail.example.net [203.0.113.45])
+              by mx1.siamlogistics.example; Tue, 15 Dec 2026 09:14:05 +0700
+      Authentication-Results: mx1.siamlogistics.example;
+              spf=pass (sender IP is 203.0.113.45) smtp.mailfrom=example.net;
+              dkim=pass header.d=example.net;
+              dmarc=fail action=quarantine header.from=example.com
+      Return-Path: <billing@example.net>
+      From: "Example Co. Accounts" <accounts@example.com>
+      Reply-To: <accounts.payable@example.org>
+      ```
+
+      การตีความ: IP ต้นทางที่เชื่อถือได้คือ `203.0.113.45` (hop ที่ mx ของเรารับ) SPF และ DKIM ผ่านสำหรับ `example.net` แต่ `From:` เป็น `example.com` จึงไม่ align และ DMARC fail อีเมลนี้ไม่ได้ส่งผ่านโครงสร้างที่ `example.com` อนุญาต และ `Reply-To` ชี้ไปโดเมนที่สาม ข้อสรุป: ปลอมผู้ส่ง ขั้นต่อไปคือ message trace หาผู้รับคนอื่น, ค้น proxy log ว่าใครเข้า URL ในอีเมล, ลบอีเมลออกจากทุกกล่อง และบล็อก sender และ URL
+
+      ## สมมติฐานและการตรวจสอบ
+
+      อีเมล BEC ที่ pass ทุกอย่างจากโดเมนคู่ค้าจริงมีสมมติฐานแข่งกันสองข้อ: (A) กล่องจดหมายของคู่ค้าถูกยึด, (B) คู่ค้าส่งเองจริง หลักฐานชี้ขาดคือการโทรยืนยันกับคู่ค้าด้วยเบอร์ที่มีอยู่เดิม (ไม่ใช่เบอร์ในอีเมล) ถ้าเป็นกล่องจดหมายขององค์กรเราเอง หลักฐานชี้ขาดคือ sign-in log ของบัญชีนั้น, inbox rule ที่ซ่อนหรือย้ายอีเมล และ consent ของแอปที่เพิ่งเพิ่ม
+
+      ผู้ใช้ที่บอกว่า "เปิดแต่ไม่ได้กรอกรหัส" เป็นคำบอกเล่า ไม่ใช่หลักฐาน ทดสอบด้วย proxy log ว่ามี POST ไปยังโดเมน phishing หรือไม่ และ sign-in log ว่ามีการ login จาก IP ใหม่หลังเวลานั้นหรือไม่ จุดบอด: การไม่พบใน proxy log ไม่มีความหมายถ้าผู้ใช้เปิดจากมือถือส่วนตัวที่ไม่ผ่าน proxy
+
+      ## ข้อผิดพลาดที่พบบ่อย
+
+      - อ่าน `Received:` จากบนลงล่าง หรือเชื่อ hop ล่างสุดที่ผู้ส่งปลอมขึ้นได้
+      - คิดว่า SPF pass แปลว่า `From:` เป็นของจริง ทั้งที่ SPF ตรวจโดเมนใน envelope
+      - คิดว่า DMARC pass แปลว่าปลอดภัย ทั้งที่กล่องจดหมายจริงที่ถูกยึดก็ pass
+      - คลิก URL จากเครื่องทำงานเพื่อ "ดูว่าเป็นอะไร"
+      - ลบอีเมลแต่ไม่ตรวจว่ามีใครกรอกรหัสหรืออนุญาตแอปไปแล้ว หรือแก้ consent phishing ด้วยการ reset รหัสผ่านอย่างเดียว
+
+      ## ในงานจริง
+
+      analyst ใช้ message trace หรือ Threat Explorer ของ Microsoft 365 หรือเครื่องมือของ mail gateway หาผู้รับทั้งหมด, ใช้ sandbox (เช่น ANY.RUN, Joe Sandbox หรือ sandbox ภายใน) และ URL scanner, ใช้ `olevba` กับไฟล์ Office และใช้ audit log ของ Entra ID หา consent และ sign-in ที่ผิดปกติ สรุปหนึ่งบรรทัด: *ยืนยันต้นทางจาก header, ดูว่าอีเมลขอให้ทำอะไร, แล้วหาให้ครบว่าใครได้รับและใครทำตามไปแล้ว*
+
+questions:
+  # ---------------------------------------------------------------- alert-triage
+  - c: alert-triage
+    d: 1
+    f: concept-check
+    q: |
+      EDR แจ้ง alert "Remote service execution via PsExec" จากเครื่อง admin ไปยัง file server ผลตรวจพบว่าคำสั่งเกิดขึ้นจริงตาม change ticket ที่อนุมัติไว้ และผู้รันคือ admin ที่ได้รับมอบหมาย alert นี้ควรจัดเป็นแบบใด
+    a: Benign true positive เพราะพฤติกรรมเกิดจริงแต่ได้รับอนุญาต
+    x:
+      - False positive เพราะผลสุดท้ายไม่มีอะไรเป็นอันตรายต่อองค์กร
+      - True positive ที่ต้อง escalate เพราะ PsExec เป็นเครื่องมือ lateral movement
+      - False negative เพราะ rule ไม่ได้แยกแยะ admin ออกจากผู้โจมตีได้เลย
+    why: |
+      Benign true positive คือกรณีที่ rule ทำงานถูก พฤติกรรมที่มองหาเกิดขึ้นจริง แต่เป็นกิจกรรมที่ได้รับอนุญาต การเรียกว่า false positive ผิดเพราะ FP หมายถึงพฤติกรรมที่ rule มองหาไม่ได้เกิดขึ้น การแยกสองแบบนี้สำคัญต่อการ tuning เพราะ benign TP แก้ด้วย exclusion ที่ผูกกับบริบท ไม่ใช่แก้ logic ของ rule
+
+  - c: alert-triage
+    d: 1
+    f: concept-check
+    q: |
+      ข้อใดเป็นตัวอย่างของ enrichment ด้าน **asset** ระหว่างการคัดกรอง alert
+    a: ตรวจว่าเครื่องที่เกิด alert เป็น domain controller และใครเป็นเจ้าของระบบ
+    x:
+      - ตรวจว่า hash ของไฟล์ที่เกิด alert มี reputation อย่างไรใน VirusTotal
+      - ตรวจว่าผู้ใช้ที่ login อยู่มีสิทธิ์ admin และปกติทำงานช่วงเวลาไหน
+      - ตรวจว่า rule นี้เคย fire บนเครื่องเดียวกันและเคยถูกปิดว่าอะไร
+    why: |
+      Asset enrichment ตอบว่าเครื่องนี้คืออะไรและสำคัญแค่ไหน เช่น บทบาท ความสำคัญ และเจ้าของ ซึ่งมีผลต่อ severity โดยตรง การตรวจ reputation ของ hash เป็น enrichment ด้าน threat intelligence ส่วนสิทธิ์ของผู้ใช้เป็นด้าน user และประวัติของ rule เป็นด้าน history
+
+  - c: alert-triage
+    d: 1
+    f: concept-check
+    q: |
+      ความเสี่ยงหลักของ alert fatigue ใน SOC คืออะไร
+    a: Analyst เริ่มปิด alert โดยไม่ตรวจ จน true positive ที่ดูคล้าย FP หลุดไป
+    x:
+      - SIEM เก็บ log ได้น้อยลงเพราะพื้นที่จัดเก็บถูกใช้ไปกับ alert ที่ซ้ำกัน
+      - Rule ที่ fire บ่อยจะถูก SIEM ลดระดับ severity ลงเองโดยอัตโนมัติจนมองไม่เห็น
+      - EDR sensor บนเครื่องปลายทางหยุดส่ง telemetry เมื่อจำนวน alert สูงเกินกำหนด
+    why: |
+      Alert fatigue เป็นปัญหาของคน ไม่ใช่ของระบบจัดเก็บ เมื่อ alert ส่วนใหญ่เป็น FP analyst จะเริ่มปิดตามความเคยชิน และ TP ที่หน้าตาเหมือน FP ก็ถูกปิดไปด้วย ตัวเลือกเรื่อง SIEM ลด severity เองไม่ใช่พฤติกรรมทั่วไปของ SIEM ทางแก้คือ tuning แบบแคบและบันทึกเหตุผลการปิด
+
+  - c: alert-triage
+    d: 1
+    f: prioritization
+    q: |
+      Rule "LSASS memory access by non-system process" fire พร้อมกันบนสองเครื่อง: `DC01` (domain controller) และ `KIOSK-07` (เครื่องแสดงข้อมูลที่ล็อบบี้ ไม่ได้อยู่ใน domain) ทั้งสอง alert มี severity เท่ากันในคิว ควรคัดกรองอย่างไร
+    a: คัดกรอง DC01 ก่อน เพราะผลกระทบถ้าเป็นจริงสูงกว่ามาก
+    x:
+      - คัดกรอง KIOSK-07 ก่อน เพราะเครื่องที่อยู่นอก domain ถูกเจาะได้ง่ายกว่า
+      - คัดกรองตามลำดับเวลาที่ alert เข้าคิว เพราะ severity ที่ระบบให้มาเท่ากันแล้ว
+      - รอให้ rule fire ซ้ำอีกครั้งก่อน เพื่อแยกว่า alert ไหนเป็นของจริงที่ควรดู
+    why: |
+      ความสำคัญของ asset เป็นส่วนหนึ่งของการจัดลำดับ ถ้า alert บน domain controller เป็นจริง ผู้โจมตีอาจได้ credential ของทั้ง domain จึงต้องดูก่อน การเรียงตามเวลาเข้าคิวละเลยบริบทที่ enrichment ให้มา severity ที่ rule ตั้งไว้ไม่รู้ว่าเครื่องไหนสำคัญ
+
+  - c: alert-triage
+    also: [credential-attacks]
+    d: 2
+    f: artifact-analysis
+    q: |
+      SIEM รวม Event ID 4625 บน domain controller ในช่วง 10 นาที ได้ผลดังนี้:
+
+      ```
+      src_ip=198.51.100.23  logon_type=3  distinct_accounts=412  attempts_per_account=1-2
+      SubStatus: 0xC000006A (n=395)  0xC0000064 (n=17)
+      ```
+
+      ข้อมูลนี้สอดคล้องกับสมมติฐานใดมากที่สุด
+    a: Password spraying จาก IP เดียว ลองรหัสผ่านไม่กี่ตัวกับหลายบัญชี
+    x:
+      - Service account บัญชีเดียวที่ตั้งรหัสผ่านเก่าค้างไว้แล้ว login ซ้ำๆ
+      - Brute force รหัสผ่านของบัญชีเดียวจนบัญชีนั้นถูก lockout หลายครั้ง
+      - ผู้ใช้หลายคนพิมพ์รหัสผ่านผิดพร้อมกันหลังนโยบายบังคับเปลี่ยนรหัสผ่าน
+    why: |
+      หลายร้อยบัญชี บัญชีละ 1-2 ครั้งจาก IP เดียว และ SubStatus ส่วนใหญ่ `0xC000006A` (ชื่อผู้ใช้ถูกแต่รหัสผ่านผิด) คือรูปแบบของ password spraying ส่วน `0xC0000064` คือชื่อผู้ใช้ที่ไม่มีอยู่ service account ที่รหัสผ่านค้างจะเป็นบัญชีเดียวซ้ำๆ ไม่ใช่ 412 บัญชี ผู้ใช้หลายคนพิมพ์ผิดพร้อมกันจะมาจากหลาย IP ไม่ใช่ IP เดียว
+
+  - c: alert-triage
+    d: 2
+    f: scenario-decision
+    q: |
+      Rule "Scheduled task created remotely" fire วันละประมาณ 300 ครั้ง ทุกครั้งที่ตรวจพบว่ามาจาก server ซอฟต์แวร์ inventory `INV-01` ที่สร้าง task ชื่อเดิมด้วย service account `svc_inventory` ทีมเริ่มปิด alert นี้โดยไม่ดู ควรทำอย่างไร
+    a: เพิ่ม exclusion เฉพาะคู่ INV-01 กับ svc_inventory และชื่อ task นั้น แล้วบันทึกเหตุผล
+    x:
+      - ปิด rule นี้ทั้งตัว เพราะ 300 alert ต่อวันที่ไม่เคยเป็นของจริงทำให้ทีมเสียเวลา
+      - ยกเว้นทุก event ที่ใช้ account ขึ้นต้นด้วย svc_ เพราะ service account ทำงานอัตโนมัติ
+      - ลด severity ของ rule เป็น informational และให้ทีมดู alert นี้เฉพาะสิ้นเดือน
+    why: |
+      Tuning ที่ดีตัดเฉพาะกิจกรรมที่รู้จักและยืนยันแล้ว โดยผูกกับหลายเงื่อนไขพร้อมกัน ทำให้ rule ยังจับผู้โจมตีที่สร้าง scheduled task จากเครื่องอื่นได้ การปิด rule ทั้งตัวทำให้ recall เป็นศูนย์ ส่วนการยกเว้นทุก account ที่ขึ้นต้นด้วย `svc_` กว้างเกินไป เพราะ service account เป็นเป้าที่ผู้โจมตีชอบใช้
+
+  - c: alert-triage
+    also: [competing-hypotheses]
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      EDR แจ้งว่า `WINWORD.EXE` สร้าง `powershell.exe -nop -w hidden -enc ...` บนเครื่องของพนักงานฝ่ายบัญชี มีสองสมมติฐาน: (A) macro อันตรายจากเอกสารที่ได้รับทางอีเมล (B) add-in ภายในของบริษัทที่เรียก PowerShell ตามปกติ หลักฐานใด **แยก** สองสมมติฐานนี้ได้ดีที่สุด
+    a: ที่มาของเอกสารที่เปิดอยู่ คำสั่งที่ถอด Base64 แล้ว และปลายทาง network ของ PowerShell
+    x:
+      - ข้อเท็จจริงที่ว่า PowerShell ถูกเรียกจาก Word ในช่วงเวลาทำงานของพนักงานคนนั้น
+      - ข้อเท็จจริงที่ว่า powershell.exe อยู่ใน System32 และมีลายเซ็นของ Microsoft
+      - จำนวนครั้งที่ rule นี้ fire ทั้งองค์กรในเดือนที่ผ่านมาเทียบกับเดือนก่อนหน้า
+    why: |
+      หลักฐานที่ diagnostic คือหลักฐานที่เข้ากับสมมติฐานหนึ่งแต่ขัดกับอีกข้อ เอกสารจากภายนอก คำสั่งที่ดาวน์โหลดแล้วรัน และการเชื่อมต่อไปยังโดเมนแปลกหน้าจะชี้ไปที่ macro อันตราย ส่วน add-in ภายในจะมีที่มาและปลายทางที่รู้จัก การที่ PowerShell ถูกเรียกจาก Word ในเวลางานเข้ากันได้กับทั้งสองสมมติฐาน จึงไม่ช่วยตัดสิน และ powershell.exe ของจริงก็มีลายเซ็น Microsoft ทั้งสองกรณี
+
+  - c: alert-triage
+    also: [m365-entra-ir]
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      Alert "Impossible travel" ของ Entra ID สำหรับผู้ใช้ `somchai@siamlogistics.example` แสดง sign-in จากกรุงเทพฯ เวลา 10:02 และจาก IP `192.0.2.77` ซึ่ง geolocation ระบุว่าอยู่สิงคโปร์ เวลา 10:09 ทั้งสองสำเร็จด้วย MFA ตรวจพบว่า `192.0.2.77` คือ egress IP ของ VPN บริษัทที่ตั้งอยู่ในสิงคโปร์ ข้อสรุปใดดีที่สุด
+    a: น่าจะเป็น benign จากการต่อ VPN แต่ควรยืนยันด้วย VPN log ว่าผู้ใช้ต่อในเวลานั้น
+    x:
+      - เป็น true positive เพราะการเดินทางไกลขนาดนั้นใน 7 นาทีเป็นไปไม่ได้ทางกายภาพ
+      - เป็น false positive แน่นอน จึงปิดได้ทันทีโดยไม่ต้องตรวจหลักฐานใดเพิ่มเติม
+      - เป็นการขโมย session token เพราะ MFA สำเร็จจากสองประเทศในเวลาใกล้กันมาก
+    why: |
+      การที่ IP ที่สองเป็น VPN egress ของบริษัทเป็นคำอธิบายทางเลือกที่ดี แต่ยังเป็นสมมติฐาน ต้องทดสอบด้วย VPN log ว่าบัญชีนี้เชื่อมต่อจริงในช่วงเวลานั้น การยืนยันว่าเป็น TP จากระยะทางอย่างเดียวละเลยบริบทของ IP ส่วนการปิดทันทีโดยไม่ตรวจเป็นการรับสมมติฐานโดยไม่ทดสอบ
+
+  - c: alert-triage
+    d: 2
+    f: scenario-decision
+    q: |
+      Analyst ยืนยันว่า alert "Mimikatz-like LSASS access" บนเครื่อง `HR-WS-011` เป็น true positive และพบว่าผู้ใช้ domain admin เคย login แบบ interactive บนเครื่องนี้เมื่อเช้า ตาม playbook ขั้นต่อไปที่ถูกต้องคืออะไร
+    a: Escalate เป็น incident ทันที เพราะ credential สิทธิ์สูงอาจหลุดไปแล้ว
+    x:
+      - Reimage เครื่อง HR-WS-011 ทันทีแล้วปิด case เพราะได้ลบเครื่องมือของผู้โจมตีออกแล้ว
+      - Reset รหัสผ่านของผู้ใช้ HR ที่ใช้เครื่องนั้นแล้วปิด case เป็น resolved ในคิว SOC
+      - เฝ้าดูเครื่องต่ออีก 24 ชั่วโมงเพื่อรอดูว่ามี alert อื่นตามมาก่อนจะ escalate
+    why: |
+      Credential access ที่ยืนยันแล้วบนเครื่องที่มี credential ของ domain admin อยู่ในหน่วยความจำ ตรงกับเกณฑ์ escalate ทั่วไป เพราะผู้โจมตีอาจใช้ credential นั้นเคลื่อนที่ไปทั้ง domain การ reimage แล้วปิด case ทำลายหลักฐานและไม่ได้แก้ credential ที่หลุดไปแล้ว การ reset แค่รหัสของผู้ใช้ HR ก็พลาดบัญชีที่มีความเสี่ยงสูงที่สุด
+
+  - c: alert-triage
+    also: [threat-intel-for-ir]
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      SIEM แจ้ง "Connection to known-malicious IP" เมื่อเครื่อง `SALES-WS-004` เชื่อมต่อ HTTPS ไปยัง `203.0.113.80` feed ที่ทำให้เกิด alert ระบุว่า IP นี้เคยเป็น C2 เมื่อ 4 เดือนก่อน ข้อมูล passive DNS แสดงว่าตอนนี้ IP เดียวกันให้บริการเว็บหลายร้อยโดเมนของผู้ให้บริการ hosting หลักฐานใดช่วยตัดสินได้มากที่สุดว่าเครื่องนี้ติดเชื้อหรือไม่
+    a: Process ที่เปิด connection และชื่อโดเมนที่ขอใน DNS หรือ TLS SNI ของ connection นั้น
+    x:
+      - คะแนน reputation ปัจจุบันของ IP 203.0.113.80 จาก threat intel feed เพิ่มอีกสองแหล่ง
+      - จำนวนเครื่องอื่นในองค์กรที่เชื่อมต่อไป IP เดียวกันในช่วง 30 วันที่ผ่านมา
+      - ขนาดข้อมูลที่ส่งออกใน connection นั้นเทียบกับค่าเฉลี่ยของเครื่องในฝ่ายขาย
+    why: |
+      เมื่อ IP เป็น shared hosting การ match IP อย่างเดียวแทบไม่มีคุณค่าในการแยก TP กับ FP สิ่งที่ diagnostic คือบริบทบนเครื่อง ว่า browser ไปเว็บที่รู้จัก หรือ process แปลกหน้าเชื่อมต่อไปยังโดเมนที่น่าสงสัย การหา reputation เพิ่มจาก feed อื่นก็ยังเป็นข้อมูลระดับ IP ที่มีปัญหาเดิม จำนวนเครื่องอื่นที่เชื่อมต่อไป IP เดียวกันก็คลุมเครือ เพราะเว็บปกติบน hosting เดียวกันก็มีคนเข้าเยอะ
+
+  - c: alert-triage
+    also: [severity-prioritization]
+    d: 3
+    f: prioritization
+    q: |
+      Analyst คนเดียวมี alert สามรายการเข้ามาในนาทีเดียวกัน:
+
+      1. Suricata: port scan ขาเข้าจากอินเทอร์เน็ตไปยัง web server ใน DMZ ที่ patch ครบ firewall บล็อกทุก port ที่ไม่ได้เปิดให้บริการ และไม่มี request ใดตามมาหลังการ scan
+      2. EDR: `rundll32.exe` เชื่อมต่อออกไปภายนอกจาก server บัญชีเงินเดือน หลัง 5 นาทีก่อนมี 4624 logon type 10 จาก IP ภายในที่ไม่เคยเห็น
+      3. Mail gateway: อีเมล phishing ถูก quarantine 20 ฉบับ แต่ message trace แสดงว่าอีเมลฉบับเดียวกันอีก 4 ฉบับที่ส่งก่อน rule อัปเดตถึงกล่องผู้รับแล้ว
+
+      ลำดับการคัดกรองใดเหมาะสมที่สุด
+    a: 2 แล้ว 3 แล้ว 1
+    x:
+      - 1 แล้ว 2 แล้ว 3
+      - 3 แล้ว 2 แล้ว 1
+      - 2 แล้ว 1 แล้ว 3
+    why: |
+      Alert ที่ 2 มีหลักฐานสองแหล่งที่เสริมกัน (RDP จากแหล่งแปลกหน้าแล้วตามด้วย process ที่มักถูกใช้ในทางที่ผิดเชื่อมต่อออก) บน asset ที่เก็บข้อมูลส่วนบุคคล จึงต้องดูก่อน alert ที่ 3 มีอีเมล 4 ฉบับที่ถึงกล่องผู้รับแล้ว ซึ่งผู้ใช้อาจคลิกได้ทุกเมื่อ จึงมาก่อน ส่วน port scan ไปยัง server ที่ patch ครบ ถูก firewall บล็อก และไม่มีกิจกรรมตามมา เป็นเหตุการณ์ที่เกิดตลอดเวลาบนอินเทอร์เน็ต การดู port scan ก่อนเพราะมาจากภายนอกเป็นการจัดลำดับตามความดังของ alert ไม่ใช่ตามความเสี่ยง
+
+  - c: alert-triage
+    also: [evidence-pivoting]
+    d: 3
+    f: scenario-decision
+    q: |
+      Analyst ยืนยันว่า alert บน `FIN-WS-023` เป็น true positive: Word เปิด PowerShell ที่ดาวน์โหลด payload จาก `hxxps://cdn.example-files[.]net/a.png` เครื่องถูกแยกด้วย EDR แล้ว และยังไม่มี alert บนเครื่องอื่น ข้อใดคือขั้นต่อไปที่ดีที่สุดก่อนส่งต่อ
+    a: ค้นโดเมนและ hash ของเอกสารใน proxy, DNS และ EDR ทั้งองค์กรเพื่อหาเครื่องอื่น
+    x:
+      - สรุปว่ามีเครื่องติดเชื้อเพียงเครื่องเดียวเพราะไม่มี alert บนเครื่องอื่นเกิดขึ้นเลย
+      - Reimage FIN-WS-023 ทันทีเพื่อให้พนักงานกลับมาทำงานได้เร็วที่สุด แล้วปิด case
+      - ส่ง hash ของเอกสารไป VirusTotal และรอผลการวิเคราะห์ก่อนจะทำอย่างอื่นต่อไป
+    why: |
+      การไม่มี alert บนเครื่องอื่นไม่ได้พิสูจน์ว่าไม่มีเครื่องอื่นติด เพราะ rule อาจไม่ครอบคลุม หรือเครื่องอื่นยังไม่ได้เปิดเอกสาร การ pivot ด้วย indicator ที่ได้มา (โดเมน, hash, ผู้ส่งอีเมล) ข้ามทั้งองค์กรคือวิธีกำหนดขอบเขต การ reimage ทันทีทำลายหลักฐานก่อนเก็บ และการรอผล VirusTotal ไม่ได้ตอบคำถามว่ามีเครื่องอื่นหรือไม่
+
+  # ---------------------------------------------------------------- detection-rules
+  - c: detection-rules
+    d: 1
+    f: concept-check
+    q: |
+      ข้อใดอธิบาย Sigma ได้ถูกต้องที่สุด
+    a: รูปแบบ rule แบบ YAML สำหรับ log events ที่แปลงเป็น query ของ SIEM หลายยี่ห้อได้
+    x:
+      - ภาษา rule สำหรับสแกนเนื้อไฟล์และหน่วยความจำด้วย string และ hex pattern
+      - ภาษา rule สำหรับตรวจ packet และ flow ของ network traffic แบบ real time
+      - รูปแบบ query เฉพาะของ Splunk ที่ใช้ได้เฉพาะ Splunk Enterprise Security
+    why: |
+      Sigma เป็นรูปแบบกลางที่ไม่ผูกกับ SIEM ใด เขียนด้วย YAML มี logsource และ detection แล้วแปลงเป็น query ของ Splunk, Sentinel, Elastic ฯลฯ ด้วยเครื่องมืออย่าง pySigma การสแกนเนื้อไฟล์และหน่วยความจำคือ YARA ส่วนการตรวจ packet คือ Suricata หรือ Snort
+
+  - c: detection-rules
+    d: 1
+    f: concept-check
+    q: |
+      YARA rule ตรงกับไฟล์ `invoice.exe` ในโฟลเดอร์ `Downloads` ของผู้ใช้ ข้อเท็จจริงนี้ยืนยันอะไรได้
+    a: เนื้อไฟล์มีลักษณะตรงตามเงื่อนไขของ rule
+    x:
+      - ไฟล์นี้ถูกรันบนเครื่องอย่างน้อยหนึ่งครั้งหลังจากถูกดาวน์โหลดลงมา
+      - เครื่องนี้ติดต่อ C2 ของ malware ตระกูลที่ rule ตั้งชื่อไว้แล้ว
+      - ผู้ใช้เป็นคนดาวน์โหลดไฟล์นี้เองผ่าน browser จากเว็บไซต์ภายนอก
+    why: |
+      YARA ตรวจเฉพาะ bytes และ strings ของไฟล์หรือหน่วยความจำ match จึงยืนยันว่าเนื้อหาตรงลักษณะ และไฟล์มีอยู่ ไม่ได้ยืนยันว่ารัน การพิสูจน์ execution ต้องใช้ artifact อื่น เช่น process creation event หรือ Prefetch ส่วนการติดต่อ C2 ต้องใช้หลักฐานจาก network
+
+  - c: detection-rules
+    d: 1
+    f: concept-check
+    q: |
+      ในบริบทของ detection rule คำว่า **recall** หมายถึงอะไร
+    a: สัดส่วนของเหตุการณ์อันตรายจริงทั้งหมดที่ rule จับได้
+    x:
+      - สัดส่วนของ alert ที่ rule สร้างขึ้นแล้วตรวจพบว่าเป็นของจริง
+      - จำนวน alert ที่ rule สร้างได้ต่อวันโดยเฉลี่ยในสภาพแวดล้อมจริง
+      - ความเร็วที่ rule สร้าง alert หลังจาก event เข้ามาใน SIEM แล้ว
+    why: |
+      Recall = TP / (TP + FN) วัดว่าในการโจมตีจริงทั้งหมด rule จับได้กี่ส่วน สัดส่วนของ alert ที่เป็นของจริงคือ precision = TP / (TP + FP) ซึ่งเป็นตัวที่มักสับสนกัน recall วัดจากคิว alert ไม่ได้ เพราะ FN ไม่ปรากฏในคิว ต้องวัดด้วยการทดสอบหรือการจำลอง
+
+  - c: detection-rules
+    d: 1
+    f: artifact-analysis
+    q: |
+      ใน Suricata rule นี้ option `flow:established,to_server` มีผลอย่างไร
+
+      ```
+      alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"Beacon URI"; flow:established,to_server; http.uri; content:"/gate.php"; sid:1000201; rev:1;)
+      ```
+    a: ตรวจเฉพาะ traffic ใน session ที่ตั้งแล้ว ในทิศจาก client ไป server
+    x:
+      - ตรวจเฉพาะ packet แรกของ TCP handshake ที่ client ส่งไปยัง server
+      - ตรวจทั้ง request และ response ของ session ที่ตั้งแล้วทั้งสองทิศทาง
+      - ตรวจเฉพาะ response ที่ server ภายนอกส่งกลับมายัง client ภายใน
+    why: |
+      `established` จำกัดให้ตรวจเฉพาะ flow ที่ handshake เสร็จแล้ว และ `to_server` จำกัดทิศเป็น client ไปหา server ซึ่งเป็นทิศของ HTTP request ที่มี URI การบอกว่าตรวจทั้งสองทิศผิด เพราะ `to_server` ตัด response ออก และ packet แรกของ handshake ยังไม่อยู่ใน session ที่ established
+
+  - c: detection-rules
+    d: 2
+    f: artifact-analysis
+    q: |
+      ทีมใช้ Sigma rule นี้กับ Sysmon Event ID 1
+
+      ```yaml
+      detection:
+        selection_img:
+          Image|endswith: '\powershell.exe'
+        selection_cli:
+          CommandLine|contains:
+            - ' -enc '
+            - ' -EncodedCommand '
+        condition: all of selection_*
+      ```
+
+      ผู้โจมตีคัดลอก `powershell.exe` ไปเป็น `C:\ProgramData\svc.exe` แล้วรัน `svc.exe -enc SQBFAFgA...` rule นี้จะเป็นอย่างไร และแก้อย่างไร
+    a: พลาด เพราะ Image ไม่ได้ลงท้ายด้วย powershell.exe ควรเทียบ OriginalFileName เพิ่ม
+    x:
+      - จับได้ เพราะ CommandLine มี -enc และ condition ต้องการเพียง selection ใดหนึ่ง
+      - จับได้ เพราะ Sigma เทียบ hash ของไฟล์กับ powershell.exe ตัวจริงโดยอัตโนมัติ
+      - พลาด เพราะ Sigma แยกตัวพิมพ์เล็กใหญ่ ควรเพิ่มรูปแบบ -ENC ลงไปในรายการ
+    why: |
+      `all of selection_*` ต้องการให้ทุก selection ตรง และ `Image` ของไฟล์ที่เปลี่ยนชื่อลงท้ายด้วย `svc.exe` rule จึงพลาด Sysmon บันทึก `OriginalFileName` จาก PE header ซึ่งยังเป็น `PowerShell.EXE` แม้เปลี่ยนชื่อไฟล์ จึงใช้จับกรณีนี้ได้ การอ่าน condition เป็น "selection ใดหนึ่ง" คือการอ่าน `all of` ผิด และ Sigma เทียบ string แบบไม่แยกตัวพิมพ์เล็กใหญ่โดยค่าเริ่มต้นอยู่แล้ว
+
+  - c: detection-rules
+    d: 2
+    f: artifact-analysis
+    q: |
+      ```
+      rule Loader_X
+      {
+          strings:
+              $a = "cfg_update_task" ascii
+              $b = "/api/v2/beacon" ascii wide
+              $c = "Mozilla/5.0 (LoaderX)" ascii
+          condition:
+              uint16(0) == 0x5A4D and all of them
+      }
+      ```
+
+      Variant ใหม่ของ malware ตัวเดียวกันเปลี่ยน User-Agent เป็นค่าทั่วไปของ browser แต่ยังมี string อีกสองตัว rule นี้จะเป็นอย่างไรกับ variant ใหม่
+    a: ไม่ match เพราะ all of them ต้องพบทั้งสาม string การเปลี่ยนเป็น 2 of them จะเพิ่ม recall
+    x:
+      - Match เพราะ YARA ต้องการเพียง string เดียวที่ตรงกับไฟล์ก็ถือว่าตรงตามเงื่อนไขแล้ว
+      - ไม่ match เพราะ uint16(0) == 0x5A4D ตรวจได้เฉพาะไฟล์ DLL ไม่ใช่ไฟล์ EXE ทั่วไป
+      - Match เพราะ ascii wide ทำให้ YARA เทียบ string ทุกตัวแบบคลุมเครือโดยอัตโนมัติ
+    why: |
+      `all of them` ต้องพบทุก string ที่ประกาศไว้ ถ้า string ที่ผู้โจมตีแก้ได้ง่ายอย่าง User-Agent หายไป variant ใหม่จะหลุด การผ่อนเป็น `2 of them` เพิ่ม recall โดยแลกกับ precision ที่อาจลดลง `uint16(0) == 0x5A4D` ตรวจ magic bytes `MZ` ซึ่งมีทั้งใน EXE และ DLL และ `wide` หมายถึงเทียบแบบ UTF-16 ไม่ใช่การเทียบแบบคลุมเครือ
+
+  - c: detection-rules
+    also: [c2-exfil-detection]
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      EDR ยืนยันว่า `updater.exe` บนเครื่อง `ENG-WS-019` ส่ง request ไปยัง path `/api/v2/beacon` บน server ภายนอกทุก 60 วินาที แต่ Suricata rule ที่ตรวจ `http.uri; content:"/api/v2/beacon"; nocase;` ไม่เคย fire สำหรับเครื่องนี้ ส่วน Suricata log ยังแสดง traffic อื่นของเครื่องนี้ตามปกติ สมมติฐานใดน่าจะอธิบายได้ดีที่สุด
+    a: Beacon วิ่งผ่าน HTTPS ทำให้ sensor มองไม่เห็น URI ที่อยู่ในส่วนที่เข้ารหัส
+    x:
+      - Sensor ของ Suricata หยุดทำงานไปแล้ว จึงไม่เห็น traffic ใดของเครื่องนี้เลย
+      - EDR รายงานผิดพลาด และเครื่องนี้ไม่ได้ส่ง beacon ออกไปจริงตามที่แสดงไว้
+      - Rule นี้เทียบ content แบบแยกตัวพิมพ์เล็กใหญ่ และ path จริงเป็นตัวพิมพ์ใหญ่
+    why: |
+      Sensor ยังเห็น traffic อื่นของเครื่อง จึงตัดสมมติฐานว่า sensor ตายได้ และ EDR เห็น request บน host โดยตรง คำอธิบายที่เข้ากับทุกหลักฐานคือ beacon ถูกเข้ารหัสด้วย TLS ซึ่ง sensor เห็นแค่ handshake เช่น SNI ไม่เห็น URI ทดสอบได้โดยดูว่ามี TLS session ไปยัง server นั้นทุก 60 วินาทีหรือไม่ คำอธิบายเรื่องตัวพิมพ์เล็กใหญ่ใช้ไม่ได้ เพราะ rule ใส่ `nocase` ไว้แล้ว จึงเทียบ content โดยไม่สนตัวพิมพ์
+
+  - c: detection-rules
+    d: 2
+    f: concept-check
+    q: |
+      Rule ใหม่ fire 50 ครั้งในสัปดาห์แรก ตรวจแล้วเป็น true positive 5 ครั้ง ข้อใดถูกต้อง
+    a: Precision ประมาณ 10% แต่ยังบอก recall ไม่ได้จากข้อมูลนี้
+    x:
+      - Recall ประมาณ 10% เพราะ rule จับของจริงได้ 5 จาก 50 ครั้งที่ fire
+      - Precision ประมาณ 90% เพราะ rule พลาดเพียง 5 ครั้งจากทั้งหมด 50 ครั้ง
+      - Precision และ recall เท่ากันที่ประมาณ 10% เพราะคำนวณจากข้อมูลชุดเดียวกัน
+    why: |
+      Precision = TP / (TP + FP) = 5 / 50 = 10% recall ต้องรู้จำนวน FN คือการโจมตีจริงที่ rule ไม่ได้ fire ซึ่งไม่ปรากฏในคิว alert จึงคำนวณจากข้อมูลนี้ไม่ได้ การเรียกตัวเลข 10% ว่า recall คือการสับสนสองตัววัดนี้
+
+  - c: detection-rules
+    also: [hunt-to-detection]
+    d: 2
+    f: scenario-decision
+    q: |
+      Analyst เขียน Sigma rule ใหม่สำหรับการสร้าง service ผ่าน `sc.exe create` จากเครื่องระยะไกล ก่อน deploy เข้า production ควรทำอะไร
+    a: รันกับ log ย้อนหลังเพื่อดู FP และจำลองเทคนิคใน lab เพื่อยืนยันว่า rule fire
+    x:
+      - Deploy ด้วย severity critical ทันทีเพื่อให้แน่ใจว่าจะไม่พลาดเหตุการณ์จริงที่เกิดขึ้น
+      - Deploy แล้วรอดูหนึ่งเดือน ถ้าไม่ fire เลยแสดงว่า rule ไม่มี false positive แน่นอน
+      - ส่ง rule ไปให้ vendor ของ SIEM ตรวจ syntax ก่อน เพราะ syntax ถูกแปลว่า rule ทำงานถูก
+    why: |
+      การทดสอบมีสองด้าน: log ย้อนหลังบอกว่าจะมี FP มากแค่ไหน และการจำลองเทคนิค (เช่น ด้วย Atomic Red Team) บอกว่า rule จับของจริงได้ การรอดูว่าไม่ fire ไม่ได้บอกอะไร เพราะอาจไม่มี log เข้ามาหรือ logic ผิด syntax ที่ถูกต้องก็ไม่ได้รับประกันว่าตรรกะของ rule ตรงกับพฤติกรรมจริง
+
+  - c: detection-rules
+    also: [evidence-pivoting]
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      Sigma rule ตรวจ Kerberoasting (Event ID 4769 ที่ `TicketEncryptionType` เป็น `0x17`) ไม่เคย fire เลยในสามเดือน ผู้จัดการถามว่าสรุปได้หรือไม่ว่าไม่มีการโจมตี ขั้นตอนใดตอบคำถามนี้ได้ดีที่สุด
+    a: ตรวจว่า 4769 จาก DC ทุกเครื่องยังเข้า SIEM ครบ แล้วจำลอง Kerberoasting ดูว่า rule fire
+    x:
+      - สรุปว่าไม่มีการโจมตี เพราะ rule มาจาก SigmaHQ ซึ่งผ่านการทดสอบจากชุมชนแล้ว
+      - ลด rule ให้กว้างขึ้นโดยตัดเงื่อนไข encryption type ออก แล้วดูว่ามี alert เกิดขึ้นหรือไม่
+      - ค้นหา Event ID 4625 บน DC ทุกเครื่องในสามเดือนที่ผ่านมาเพื่อหาความพยายาม login ที่ผิดปกติ
+    why: |
+      การไม่มี alert มีอย่างน้อยสามคำอธิบาย: ไม่มีการโจมตี, log source หรือ parser มีปัญหา, หรือ rule ไม่ครอบคลุมรูปแบบที่เกิด ต้องตรวจ coverage ของ log ก่อน แล้วจำลองเทคนิคเพื่อพิสูจน์ว่า rule ทำงาน การเชื่อ rule จาก SigmaHQ โดยไม่ตรวจข้อมูลของตัวเองละเลยว่า field ในแต่ละองค์กรอาจต่างกัน และ 4625 เป็น logon ที่ล้มเหลว ไม่เกี่ยวกับการขอ service ticket
+
+  - c: detection-rules
+    d: 3
+    f: artifact-analysis
+    q: |
+      ทีมเพิ่ม filter นี้ใน Sigma rule "Suspicious child process of script host" เพื่อลด alert
+
+      ```yaml
+      detection:
+        selection:
+          Image|endswith:
+            - '\wscript.exe'
+            - '\cscript.exe'
+        filter_parent:
+          ParentImage|endswith: '\explorer.exe'
+        condition: selection and not filter_parent
+      ```
+
+      ต่อมาผู้ใช้ดับเบิลคลิกไฟล์ `invoice.js` ที่แนบมากับอีเมล ทำให้ `wscript.exe` รันไฟล์นั้น เหตุการณ์นี้จะเป็นอย่างไรกับ rule
+    a: พลาด เพราะการดับเบิลคลิกทำให้ parent เป็น explorer.exe ซึ่งถูก filter ตัดออกไป
+    x:
+      - จับได้ เพราะ selection ตรวจ wscript.exe และ filter มีผลเฉพาะกับ cscript.exe เท่านั้น
+      - จับได้ เพราะ not filter_parent ทำให้ rule fire เฉพาะเมื่อ parent เป็น explorer.exe
+      - พลาด เพราะ Sigma ไม่สามารถเทียบ ParentImage ได้ใน log ประเภท process_creation
+    why: |
+      เมื่อผู้ใช้ดับเบิลคลิกไฟล์ `.js` ใน Windows Explorer โปรแกรม `explorer.exe` คือ parent ของ `wscript.exe` เงื่อนไข `selection and not filter_parent` จึงตัดเหตุการณ์นี้ออก filter นี้เพิ่ม precision แต่ตัดเส้นทางการโจมตีที่พบบ่อยที่สุดของ script host ออกไปด้วย การอ่าน `not filter_parent` ว่า fire เฉพาะเมื่อ parent เป็น explorer.exe คือการกลับตรรกะ และ filter ใช้กับทั้งสอง Image ไม่ใช่แค่ cscript.exe
+
+  - c: detection-rules
+    also: [iocs-pyramid-of-pain]
+    d: 3
+    f: scenario-decision
+    q: |
+      ระหว่าง incident ทีมมี detection สองแบบสำหรับ loader ที่พบ:
+
+      - Suricata rule ที่ตรวจ `tls.sni` เท่ากับโดเมน C2 ที่พบ 1 โดเมน
+      - Sigma rule ที่ตรวจ `rundll32.exe` ซึ่งมี parent เป็น Office application และมี command line ชี้ไปไฟล์ใน `%TEMP%`
+
+      ผู้โจมตีเคยเปลี่ยนโดเมน C2 มาแล้วสองครั้งในช่วงสัปดาห์ที่ผ่านมา แต่ยังส่งเอกสาร Office ที่เรียก rundll32 แบบเดิม ควรให้น้ำหนักกับ detection แบบใดในการเฝ้าระวังระยะยาว
+    a: Sigma rule เชิงพฤติกรรม เพราะยังใช้ได้แม้ผู้โจมตีเปลี่ยน infrastructure
+    x:
+      - Suricata rule เพราะการตรวจ network จับได้แม้ไฟล์ของผู้โจมตีไม่ถูกเขียนลงดิสก์เลย
+      - Suricata rule เพราะ SNI ที่ตรงกับโดเมน C2 ที่รู้จักเป็นหลักฐานที่ precision สูงที่สุด
+      - ทั้งสองแบบมีอายุการใช้งานเท่ากัน จึงควรเลือกตัวที่ทีมดูแลได้ง่ายกว่าในระยะยาว
+    why: |
+      ตาม Pyramid of Pain โดเมนเป็น indicator ที่ผู้โจมตีเปลี่ยนได้ง่าย และโจทย์บอกว่าเปลี่ยนไปแล้วสองครั้ง rule ที่ผูกกับโดเมนเดียวจึงมี recall ลดลงทุกครั้งที่เปลี่ยน ส่วนพฤติกรรม Office เรียก rundll32 ไปยังไฟล์ใน TEMP ยังคงเดิม การที่ SNI rule มี precision สูงเป็นเรื่องจริง แต่ไม่ช่วยถ้ามันไม่จับโดเมนใหม่เลย การยังคง SNI rule ไว้สำหรับหา activity ย้อนหลังก็ทำได้ แต่ไม่ใช่ตัวหลักระยะยาว
+
+  # ---------------------------------------------------------------- phishing-analysis
+  - c: phishing-analysis
+    d: 1
+    f: concept-check
+    q: |
+      ในการอ่าน header `Received:` ของอีเมล ข้อใดถูกต้อง
+    a: แต่ละ server เพิ่มบรรทัดไว้ด้านบน จึงอ่านจากล่างขึ้นบนเพื่อเรียงตามลำดับเวลา
+    x:
+      - แต่ละ server เพิ่มบรรทัดไว้ด้านล่าง จึงอ่านจากบนลงล่างเพื่อเรียงตามลำดับเวลา
+      - บรรทัดล่างสุดเป็นบรรทัดที่เชื่อถือได้มากที่สุด เพราะเป็นของ server ต้นทางจริง
+      - มี Received ได้เพียงบรรทัดเดียว ซึ่งบันทึก IP ต้นทางของผู้ส่งโดยตรงเสมอ
+    why: |
+      Mail server แต่ละ hop เพิ่ม `Received:` ของตัวเองไว้ด้านบนสุด บรรทัดล่างสุดจึงเป็น hop แรก แต่บรรทัดล่างๆ ที่อยู่ก่อนถึง server ขององค์กรเราผู้ส่งปลอมขึ้นได้ บรรทัดที่เชื่อถือได้ที่สุดคือบรรทัดที่ server ของเราเองบันทึกตอนรับจากภายนอก
+
+  - c: phishing-analysis
+    d: 1
+    f: concept-check
+    q: |
+      DMARC เพิ่มอะไรจาก SPF และ DKIM
+    a: ต้องให้โดเมนที่ผ่าน SPF หรือ DKIM align กับโดเมนใน From ที่ผู้ใช้เห็น
+    x:
+      - ต้องให้ทั้ง SPF และ DKIM ผ่านพร้อมกันทุกครั้งจึงจะถือว่าอีเมลนั้นผ่าน
+      - ตรวจเนื้อหาและไฟล์แนบของอีเมลว่ามี malware หรือ URL อันตรายหรือไม่
+      - เข้ารหัสอีเมลระหว่าง mail server ทุก hop เพื่อป้องกันการแก้ไขระหว่างทาง
+    why: |
+      DMARC ผ่านเมื่อ SPF หรือ DKIM อย่างใดอย่างหนึ่งผ่านและโดเมนที่ผ่านนั้น align กับโดเมนใน `From:` ซึ่งปิดช่องที่ SPF ตรวจแค่โดเมนใน envelope ไม่ต้องผ่านทั้งสองอย่าง DMARC ไม่ได้ตรวจเนื้อหาหรือ malware และไม่ได้เข้ารหัสการส่ง
+
+  - c: phishing-analysis
+    d: 1
+    f: concept-check
+    q: |
+      SPF ตรวจสอบอะไร
+    a: IP ที่ส่งได้รับอนุญาตใน DNS ของโดเมนใน envelope (MAIL FROM) หรือไม่
+    x:
+      - ลายเซ็นดิจิทัลในส่วน header และ body ตรงกับ public key ของโดเมนหรือไม่
+      - โดเมนใน From ที่ผู้ใช้เห็นตรงกับโดเมนของ server ที่ส่งอีเมลมาหรือไม่
+      - Reply-To ของอีเมลชี้ไปยังโดเมนเดียวกับโดเมนของผู้ส่งที่แสดงหรือไม่
+    why: |
+      SPF ตรวจว่า IP ที่เชื่อมต่อเข้ามาอยู่ในรายการที่อนุญาตของโดเมนใน envelope (`smtp.mailfrom`, ที่อยู่ซึ่งไปปรากฏเป็น `Return-Path`) ไม่ได้ตรวจ `From:` ที่ผู้ใช้เห็น การเชื่อม SPF กับ `From:` เป็นหน้าที่ของ alignment ใน DMARC ส่วนลายเซ็นดิจิทัลคือ DKIM
+
+  - c: phishing-analysis
+    also: [m365-entra-ir]
+    d: 1
+    f: concept-check
+    q: |
+      ใน consent phishing ผู้โจมตีได้อะไรเมื่อเหยื่อกด "Accept"
+    a: Token ให้แอปของผู้โจมตีเข้าถึงข้อมูลตามสิทธิ์ที่ขอ โดยไม่ต้องรู้รหัสผ่าน
+    x:
+      - รหัสผ่านของเหยื่อที่ถูกกรอกลงในหน้า login ปลอมที่หน้าตาเหมือนของจริง
+      - สิทธิ์ global administrator ของ tenant ทั้งหมดโดยอัตโนมัติทันที
+      - Cookie ของ session ที่ขโมยผ่าน reverse proxy ระหว่างเหยื่อกับหน้า login จริง
+    why: |
+      Consent phishing ใช้หน้า consent ของ OAuth ของจริง ให้เหยื่ออนุญาตแอปของผู้โจมตี แอปจึงได้ token ตามสิทธิ์ที่ขอ เช่น อ่านอีเมล โดยไม่ต้องได้รหัสผ่าน การกรอกรหัสในหน้าปลอมคือ credential phishing แบบเดิม การขโมย cookie ผ่าน reverse proxy คือ adversary-in-the-middle ส่วนสิทธิ์ที่แอปได้ขึ้นกับสิทธิ์ที่ขอและที่ผู้ใช้ให้ได้ ไม่ใช่ admin ของทั้ง tenant
+
+  - c: phishing-analysis
+    d: 2
+    f: artifact-analysis
+    q: |
+      ```
+      Authentication-Results: mx1.siamlogistics.example;
+              spf=pass (sender IP is 203.0.113.45) smtp.mailfrom=example.net;
+              dkim=pass header.d=example.net;
+              dmarc=fail action=quarantine header.from=example.com
+      From: "Example Co. Accounts" <accounts@example.com>
+      ```
+
+      ข้อสรุปใดถูกต้องที่สุด
+    a: ส่งผ่านโครงสร้างที่ example.net อนุญาต แต่ไม่ align กับ example.com ใน From
+    x:
+      - อีเมลมาจาก example.com จริง เพราะ SPF และ DKIM ผ่านทั้งคู่ตามผลที่บันทึกไว้
+      - DMARC fail เพราะ DKIM signature ถูกแก้ไขระหว่างทางโดย mail server ตัวกลาง
+      - SPF ผ่านแปลว่า IP 203.0.113.45 ได้รับอนุญาตให้ส่งในนามของ example.com แล้ว
+    why: |
+      SPF ผ่านสำหรับ `example.net` (envelope) และ DKIM ผ่านสำหรับ `d=example.net` แต่ `From:` ที่ผู้ใช้เห็นคือ `example.com` จึงไม่มีโดเมนที่ผ่านแล้ว align และ DMARC fail การสรุปว่ามาจาก example.com จริงเพราะ SPF และ DKIM pass คือความผิดพลาดที่พบบ่อยที่สุด DKIM ในโจทย์บอกว่า pass จึงไม่ได้ถูกแก้ไข
+
+  - c: phishing-analysis
+    d: 2
+    f: artifact-analysis
+    q: |
+      Header `Received:` ของอีเมลที่ผู้ใช้แจ้ง (ตัดบางส่วน) เป็นดังนี้ `mx1.siamlogistics.example` คือ mail gateway ขององค์กร
+
+      ```
+      Received: from mx1.siamlogistics.example (mx1.siamlogistics.example [192.0.2.10])
+              by mbox01.siamlogistics.example; Tue, 15 Dec 2026 09:14:07 +0700
+      Received: from smtp.example.org (unknown [198.51.100.61])
+              by mx1.siamlogistics.example; Tue, 15 Dec 2026 09:14:05 +0700
+      Received: from trusted-bank.example.com ([192.0.2.200])
+              by smtp.example.org; Tue, 15 Dec 2026 09:14:01 +0700
+      ```
+
+      IP ใดเป็นต้นทางภายนอกที่เชื่อถือได้มากที่สุด
+    a: 198.51.100.61 ที่ mail gateway ขององค์กรบันทึกตอนรับจากภายนอก
+    x:
+      - 192.0.2.200 ที่อยู่บรรทัดล่างสุด เพราะเป็น hop แรกของอีเมลฉบับนี้
+      - 192.0.2.10 ที่อยู่บรรทัดบนสุด เพราะเป็น hop ล่าสุดก่อนถึงกล่องจดหมาย
+      - ไม่มี IP ใดเชื่อถือได้ เพราะทุกบรรทัดของ Received ปลอมขึ้นได้ทั้งหมด
+    why: |
+      บรรทัดที่ server ขององค์กรเราเขียนเองคือบรรทัดที่เชื่อได้ `mx1` บันทึกว่ารับจาก `198.51.100.61` บรรทัดล่างสุดที่อ้างว่ามาจาก `trusted-bank.example.com` ถูกเขียนโดย `smtp.example.org` ซึ่งอยู่นอกการควบคุมของเรา จึงอาจถูกปลอมขึ้นเพื่อทำให้ดูน่าเชื่อ ส่วน `192.0.2.10` คือ gateway ของเราเอง ไม่ใช่ต้นทาง
+
+  - c: phishing-analysis
+    d: 2
+    f: scenario-decision
+    q: |
+      ผู้ใช้แจ้งอีเมลที่มี link "ตรวจสอบพัสดุ" ไปยัง `hxxps://track-parcel.example[.]net/login` และบอกว่ายังไม่ได้คลิก ขั้นตอนแรกที่เหมาะสมที่สุดในการวิเคราะห์ URL คืออะไร
+    a: เปิดใน sandbox หรือ URL scanner ที่แยกจากองค์กร แล้วดู redirect chain และหน้าปลายทาง
+    x:
+      - เปิด URL ด้วย browser บนเครื่องของ analyst เองที่มี EDR เพราะ EDR จะบล็อกถ้าเป็นอันตราย
+      - ขอให้ผู้ใช้คลิก link อีกครั้งขณะที่ analyst ดู proxy log เพื่อเก็บหลักฐานแบบ real time
+      - ใช้ curl จาก server ใน DMZ ดาวน์โหลดหน้าเว็บมาดู source เพราะ server ไม่มีผู้ใช้ login
+    why: |
+      การวิเคราะห์ URL ที่ปลอดภัยทำในสภาพแวดล้อมที่แยกออกไป เพื่อไม่ให้เครื่องหรือ IP ขององค์กรถูกโจมตีหรือถูกระบุตัวตน การเปิดจากเครื่อง analyst ที่มี EDR ยังเสี่ยงต่อ exploit และทำให้ผู้โจมตีรู้ว่าถูกตรวจสอบ server ใน DMZ ก็เป็น asset ขององค์กรเช่นกัน
+
+  - c: phishing-analysis
+    also: [bec-response]
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      ฝ่ายบัญชีได้รับอีเมลจาก `cfo@siamlogistics.example` (CFO ของบริษัทเอง) ขอให้เปลี่ยนเลขบัญชีธนาคารของคู่ค้ารายหนึ่งด่วน header แสดง `spf=pass`, `dkim=pass header.d=siamlogistics.example`, `dmarc=pass` แต่ `Reply-To:` เป็น `cfo.office@example.org` สมมติฐานใดสอดคล้องกับหลักฐานมากที่สุด และควรตรวจอะไรต่อ
+    a: กล่องจดหมายของ CFO อาจถูกยึด ควรตรวจ sign-in log และ inbox rule ของบัญชีนั้น
+    x:
+      - ผู้โจมตีปลอมโดเมน siamlogistics.example จากภายนอก ควรเพิ่มนโยบาย DMARC เป็น p=reject
+      - เป็นอีเมลจริงของ CFO เพราะผ่าน SPF, DKIM และ DMARC ครบ ควรดำเนินการโอนตามคำขอ
+      - Mail gateway ขององค์กรถูกเจาะ ควรตรวจ configuration และ firmware ของ gateway ก่อน
+    why: |
+      การผ่าน SPF, DKIM และ DMARC ด้วยโดเมนของเราเองบอกว่าอีเมลถูกส่งผ่านระบบของเรา การปลอมจากภายนอกจึงไม่เข้ากับหลักฐาน ขณะที่ Reply-To ภายนอกและคำขอเปลี่ยนบัญชีด่วนคือรูปแบบของ BEC จากบัญชีที่ถูกยึด หลักฐานชี้ขาดคือ sign-in log ที่ผิดปกติและ inbox rule ที่ซ่อนอีเมลตอบกลับ การเชื่อว่าเป็นอีเมลจริงเพราะผ่านทุกอย่างลืมว่ากล่องจดหมายจริงที่ถูกยึดก็ผ่านทุกอย่าง
+
+  - c: phishing-analysis
+    d: 2
+    f: hypothesis-reasoning
+    q: |
+      ผู้ใช้เปิดไฟล์แนบ `statement.html` ที่แสดงหน้า login เหมือนของ Microsoft 365 ผู้ใช้ยืนยันว่า "ปิดไปเลย ไม่ได้กรอกอะไร" หลักฐานใดทดสอบคำบอกเล่านี้ได้ดีที่สุด
+    a: Proxy log ว่ามี POST ไปยังโดเมนในไฟล์ และ sign-in log ว่ามี login จาก IP ใหม่
+    x:
+      - ประวัติ browser ของเครื่องว่าไฟล์ statement.html ถูกเปิดในเวลาใด และเปิดด้วย browser ใด
+      - Hash ของไฟล์ statement.html เทียบกับฐานข้อมูล threat intelligence ของผู้ให้บริการหลายราย
+      - ผลการสัมภาษณ์ผู้ใช้ซ้ำอีกครั้งโดยหัวหน้างาน เพื่อยืนยันว่าคำตอบเหมือนเดิมหรือไม่
+    why: |
+      คำบอกเล่าของผู้ใช้เป็นข้อมูล ไม่ใช่หลักฐาน การกรอกรหัสในหน้า HTML จะส่งข้อมูลออกไปยังเว็บของผู้โจมตี ซึ่งเห็นได้เป็น POST ใน proxy log และถ้ารหัสถูกใช้ จะเห็นการ login จาก IP แปลกหน้าใน sign-in log ประวัติ browser ยืนยันได้แค่ว่าไฟล์ถูกเปิด ซึ่งผู้ใช้ยอมรับอยู่แล้ว จึงไม่ diagnostic hash ก็บอกแค่ว่าไฟล์เป็นอันตราย ไม่ได้บอกว่าผู้ใช้กรอกหรือไม่
+
+  - c: phishing-analysis
+    also: [m365-entra-ir]
+    d: 3
+    f: hypothesis-reasoning
+    q: |
+      ผู้ใช้คนหนึ่งถูกสงสัยว่าโดน phishing ทีมจึง reset รหัสผ่านและยืนยันว่า MFA เปิดอยู่ สองวันต่อมา audit log ของ Microsoft 365 ยังแสดงการอ่านอีเมลในกล่องของผู้ใช้ผ่าน Microsoft Graph API อย่างต่อเนื่อง โดย client เป็นแอปชื่อ "Doc Viewer Pro" ไม่มี sign-in แบบ interactive ที่ผิดปกติหลังการ reset สมมติฐานและการตอบสนองใดเหมาะสมที่สุด
+    a: เป็น consent phishing ควรตรวจ log Consent to application แล้วเพิกถอน grant และลบแอปนั้น
+    x:
+      - ผู้โจมตีรู้รหัสผ่านใหม่แล้ว ควร reset รหัสผ่านอีกครั้งและบังคับให้ใช้รหัสที่ยาวขึ้น
+      - เป็นการขโมย session cookie ของ browser ควรลบ cookie บนเครื่องของผู้ใช้แล้ว reimage
+      - เป็น malware บนเครื่องผู้ใช้ที่อ่านอีเมลผ่าน Outlook ควรแยกเครื่องและเก็บหน่วยความจำ
+    why: |
+      การเข้าถึงที่อยู่รอดหลัง reset รหัสผ่าน ไม่มี sign-in แบบ interactive ที่ผิดปกติ และมาจากแอปที่ระบุชื่อผ่าน Graph API คือรูปแบบของ OAuth grant ที่ผู้ใช้อนุญาตไว้ ซึ่งไม่ผูกกับรหัสผ่าน ต้องหาเหตุการณ์ consent ใน audit log แล้วเพิกถอน grant และลบ service principal ของแอป การ reset รหัสผ่านซ้ำไม่แตะ grant นั้น ส่วน malware บนเครื่องจะใช้ client ของผู้ใช้เอง ไม่ใช่แอปที่ลงทะเบียนชื่อแปลกหน้าใน tenant
+
+  - c: phishing-analysis
+    d: 3
+    f: prioritization
+    q: |
+      Message trace พบว่าอีเมล phishing credential harvest ฉบับเดียวกันถูกส่งถึงผู้ใช้ 40 คน proxy log แสดงว่า 3 คนคลิก link และ 1 ในนั้นมี POST ไปยังหน้า login ปลอม sign-in log ของคนนั้นแสดง login สำเร็จจาก IP `198.51.100.90` ที่ไม่เคยเห็นเมื่อ 20 นาทีก่อน ลำดับการกระทำใดเหมาะสมที่สุด
+    a: เพิกถอน session และ reset รหัสของบัญชีที่ถูกใช้ ลบอีเมลและบล็อก URL แล้วตรวจอีก 2 คนที่คลิก
+    x:
+      - ลบอีเมลออกจากทั้ง 40 กล่องก่อน แล้วบล็อก URL จากนั้นจึงค่อยตรวจบัญชีของผู้ที่คลิกทั้ง 3 คน
+      - ส่งอีเมลเตือนพนักงานทั้งองค์กรก่อน แล้วรอให้ผู้ใช้ที่คลิกแจ้งเข้ามาเองเพื่อระบุผู้ได้รับผลกระทบ
+      - Reset รหัสผ่านของผู้รับทั้ง 40 คนพร้อมกันก่อน แล้วค่อยวิเคราะห์ว่าใครกรอกรหัสผ่านไปบ้าง
+    why: |
+      บัญชีที่มี login สำเร็จจาก IP แปลกหน้าคือความเสียหายที่กำลังเกิดขึ้น จึงต้องตัดการเข้าถึงก่อนโดยเพิกถอน session และ reset รหัส แล้วจึงหยุดการแพร่ด้วยการลบอีเมลและบล็อก URL และตรวจผู้ที่คลิกคนอื่น การลบอีเมลก่อนเป็นเรื่องที่ดี แต่ไม่ได้หยุดผู้โจมตีที่ login อยู่แล้ว การ reset ทั้ง 40 คนก่อนช้าและรบกวนผู้ใช้ 37 คนที่ไม่ได้คลิก ขณะที่บัญชีที่ถูกยึดยังเปิดอยู่
+
+  - c: phishing-analysis
+    also: [bec-response]
+    d: 3
+    f: artifact-analysis
+    q: |
+      อีเมลขอเปลี่ยนบัญชีรับเงินจากคู่ค้า มี header ดังนี้
+
+      ```
+      Authentication-Results: mx1.siamlogistics.example;
+              spf=softfail (sender IP is 192.0.2.150) smtp.mailfrom=example.com;
+              dkim=pass header.d=example.com;
+              dmarc=pass action=none header.from=example.com
+      From: "Example Co. Finance" <finance@example.com>
+      Reply-To: <finance@example.com>
+      ```
+
+      ข้อใดสรุปจาก header นี้ได้ถูกต้อง
+    a: ถูกเซ็นด้วย DKIM ของ example.com แต่ไม่พิสูจน์ว่าคู่ค้าตั้งใจส่งคำขอนี้จริง
+    x:
+      - อีเมลถูกปลอมแน่นอน เพราะ SPF softfail แปลว่า IP นี้ไม่ใช่ของ example.com เลย
+      - คำขอนี้ปลอดภัยที่จะดำเนินการ เพราะ DMARC pass และ Reply-To ตรงกับ From
+      - DMARC pass ไม่ถูกต้อง เพราะ DMARC ต้องการให้ SPF และ DKIM pass ทั้งคู่
+    why: |
+      DMARC pass ได้เพราะ DKIM pass ด้วย `d=example.com` ซึ่ง align กับ `From:` การที่ SPF softfail อาจเกิดจากการ forward หรือ server ที่ไม่ได้อยู่ใน SPF record จึงไม่พอสรุปว่าปลอม แต่การผ่านทั้งหมดก็ไม่ได้พิสูจน์ว่าคู่ค้าตั้งใจส่ง เพราะกล่องจดหมายของคู่ค้าที่ถูกยึดก็เซ็น DKIM ได้ถูกต้อง คำขอเปลี่ยนบัญชีต้องยืนยันด้วยช่องทางอื่น เช่น โทรเบอร์ที่มีอยู่เดิม

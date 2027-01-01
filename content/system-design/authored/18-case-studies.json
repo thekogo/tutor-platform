@@ -1,0 +1,1623 @@
+{
+ "lessons": [
+  {
+   "concept": "case-dynamo",
+   "body_md": "# Case study: Amazon Dynamo\n\nIn 2007 Amazon published \"Dynamo: Amazon's Highly Available Key-value Store\" (SOSP). It described the internal storage system behind services such as the shopping cart, and it shaped a generation of databases (Cassandra, Riak, Voldemort). Its value as a case study is how each technique answers one requirement.\n\n## Key ideas\n\n**The context and requirement.** Amazon's shopping cart had to be **always writable**: a customer adding an item must succeed even during server or network failures, because a failed \"add to cart\" loses money and trust. Services measured latency at the **99.9th percentile**, not the average, because the tail was what customers felt. Data was accessed by primary key only, with small objects and no relational queries.\n\n**Design choices, each tied to a need.**\n- *Partitioning: consistent hashing with virtual nodes.* Keys and nodes are hashed onto a ring. Each physical node takes many positions (virtual nodes), giving even load, incremental scaling (adding a node moves only a slice of keys), and capacity-aware placement.\n- *Replication: preference lists.* Each key is stored on N nodes: the first N distinct physical nodes clockwise on the ring, spread across datacenters.\n- *Tunable quorums (N, R, W).* A write succeeds after W replicas acknowledge, and a read consults R. A common configuration was (3, 2, 2). Tuning R and W trades latency, durability and consistency per service.\n- *Sloppy quorum and hinted handoff.* If some of the N preferred nodes are unreachable, the write goes to the next healthy nodes on the ring, with a \"hint\" naming the intended owner. They hand the data back when it recovers. Writes stay available during failures, at the cost of temporary inconsistency.\n- *Versioning with vector clocks.* Concurrent writes (for example, during a partition) create divergent versions. Vector clocks detect when versions are concurrent rather than ordered, and Dynamo returns all conflicting versions to the **client**, which reconciles them using application knowledge. For the cart: merge the item sets. The known side effect is that deleted items could occasionally reappear after a merge, which Amazon accepted as better than losing additions.\n- *Anti-entropy with Merkle trees.* Replicas compare hash trees of their key ranges to find and repair differences efficiently, exchanging only the parts that differ.\n- *Gossip-based membership and failure detection.* Nodes exchange membership and health information through gossip, with no central coordinator, so the system is decentralised and has no single point of failure.\n\n**The philosophy.** Decentralised, symmetric nodes; eventual consistency as a deliberate trade for availability; pushing conflict resolution to the application, which knows the data's semantics.\n\n## Example\n\nA cart write with N = 3, W = 2, during a network split:\n1. The cart key's preference list is nodes A, B, C. C is unreachable.\n2. The coordinator writes to A and B (W = 2 met) and also sends the write to D with a hint \"for C\".\n3. Meanwhile, on the other side of the split, the customer's phone adds a different item through node C, which creates a concurrent version.\n4. When the split heals, D hands the hinted write to C. A later read sees two versions whose vector clocks are concurrent, returns both, and the cart service merges them: both items are in the cart.\n\n## Tradeoffs\n\nDynamo gives very high write availability and predictable tail latency, at the cost of eventual consistency, application-level conflict handling and occasional anomalies (resurrected deletes). It suits key-value workloads where losing a write is worse than briefly showing stale or merged data. It is the wrong choice for invariants such as balances or uniqueness.\n\n## Common mistakes\n\n- Claiming Dynamo is \"strongly consistent\" because it uses quorums (sloppy quorums and concurrent writes break that).\n- Confusing the 2007 Dynamo paper with Amazon DynamoDB, the later managed service, whose design differs.\n- Applying last-write-wins where Dynamo deliberately kept siblings.\n\n## In an interview\n\nUse Dynamo as the reference for an AP key-value store: \"consistent hashing with virtual nodes, preference lists, (N, R, W) quorums, sloppy quorum + hinted handoff, vector clocks with client-side merge, Merkle anti-entropy, gossip.\" One-liner: *every Dynamo technique buys availability under failure, and the price is reconciling conflicts in the application.*\n"
+  },
+  {
+   "concept": "case-stripe-idempotency",
+   "body_md": "# Case study: Stripe's idempotency keys\n\nStripe's API moves money, and networks fail in the worst possible way: a request to create a charge can time out **after** the charge was made. In \"Designing robust and predictable APIs with idempotency\" (2017), Stripe explained how its API lets clients retry safely, and the pattern has since become the industry standard.\n\n## Key ideas\n\n**The problem.** A client sends `POST /v1/charges`. Three things can happen: the request never reached the server; it reached the server but failed during processing; or it **succeeded but the response was lost**. The client cannot tell these apart. Not retrying risks a missing payment. Retrying blindly risks charging twice.\n\n**The solution: an `Idempotency-Key` header.**\n- The client generates a unique key (for example, a random UUID) for each **logical operation** and sends it with the request, reusing the **same key on every retry** of that operation.\n- The server records the key together with the outcome of the first request. If a request arrives with a key it has seen, it returns the **saved result** instead of performing the operation again, whether that result was success or failure.\n- Stripe keeps keys for a limited time (24 hours, according to its documentation), long enough to cover retries.\n- Reusing a key with **different request parameters** is rejected as an error, because a key identifies one specific operation.\n- If a second request arrives while the first with the same key is still in progress, it is rejected as a conflict rather than executed concurrently.\n\n**Retry etiquette.** Stripe's client libraries retry with **exponential backoff and random jitter**, so many clients do not hammer the API in lockstep after an incident. Retries happen only for failures where retrying makes sense (network errors, 409/5xx where indicated), not for validation errors.\n\n**Server-side implementation ideas.** Store the key in the same database transaction as the operation's effects where possible, so \"key recorded\" and \"charge created\" cannot diverge. Multi-step operations that call external systems are split into steps with saved progress, so a retry resumes from the last completed step instead of redoing earlier ones. A follow-up guide by the same author describes this as \"atomic phases\" and \"recovery points\" on PostgreSQL.\n\n**Why it generalises.** Any non-idempotent operation across an unreliable network (creating orders, sending emails, transferring funds, provisioning resources) has the same ambiguity. Client-generated keys plus server-side deduplication turn \"at least once\" retries into \"effectively once\" effects.\n\n## Example\n\n```\nPOST /v1/charges            Idempotency-Key: 9c1d...e7   amount=5000\n→ (connection drops; client never sees the response; the charge actually succeeded)\nPOST /v1/charges            Idempotency-Key: 9c1d...e7   amount=5000      (retry after 1.3 s backoff)\n→ 200 {id: \"ch_123\", ...}   (the saved response from the first request; no second charge)\nPOST /v1/charges            Idempotency-Key: 9c1d...e7   amount=7000\n→ error: key reused with different parameters\n```\n\n## Tradeoffs\n\nServers must store keys and responses (storage, expiry) and handle concurrent duplicates carefully. Clients must generate and persist keys across retries (a key regenerated on each retry defeats the purpose). The payoff is safe automatic retries for every client.\n\n## Common mistakes\n\n- Generating a new key on each retry.\n- Server-side check-then-act on the key (two concurrent retries both see \"not found\").\n- Using the key only for deduplication but not returning the original response (clients then cannot learn the result).\n- Retrying without backoff or jitter.\n\n## In an interview\n\nWhenever a design charges money or creates something important through an API: \"clients send an idempotency key per logical operation; we store key → result atomically with the effect; retries return the saved result; keys expire after ~24 h; retries use exponential backoff with jitter.\" One-liner: *the client names the operation, the server remembers the answer.*\n"
+  },
+  {
+   "concept": "case-discord-messages",
+   "body_md": "# Case study: how Discord stores trillions of messages\n\nDiscord has written two widely read posts on message storage: \"How Discord Stores Billions of Messages\" (2017) and \"How Discord Stores Trillions of Messages\" (2023). Together they show how a data model, hot partitions and the choice of database interact as a product grows.\n\n## Key ideas\n\n**Stage 1: MongoDB.** Discord started with messages in a single MongoDB replica set. As the message count grew into the hundreds of millions, the data and indexes no longer fit in RAM and latency became unpredictable. They needed a store that scaled writes horizontally and kept \"read recent messages in a channel\" fast.\n\n**Stage 2: Cassandra (2017).** They chose Cassandra and modelled messages around the dominant query:\n- Partition key: `(channel_id, bucket)`, where *bucket* is a fixed time window, so a busy channel's history is split into bounded partitions instead of one ever-growing partition.\n- Clustering key: `message_id`, a **Snowflake** ID (time-ordered), so messages within a partition are sorted by time, and \"latest 50\" is a single sequential read.\n\n**What went wrong as they reached trillions of messages** (2023 post), on a cluster that had grown to 177 Cassandra nodes:\n- **Hot partitions**: very large servers and busy channels concentrated reads and writes on a few partitions and nodes, and slow nodes slowed everything that queried them.\n- **Unpredictable latency**: in their description, Java garbage collection pauses and compaction that fell behind caused latency spikes.\n- **Operational toil**: frequent manual intervention to keep the cluster healthy.\n\n**Stage 3: ScyllaDB plus data services.**\n- They migrated to **ScyllaDB**, which is Cassandra-compatible (same data model and drivers) but written in C++ with a shard-per-core architecture and no garbage collector.\n- They added **data services written in Rust** between the API and the database. Two key features:\n  - *Request coalescing*: if many users request the same rows at the same moment (for example, everyone opening a busy channel after an announcement), only one database query is made, and its result is shared by all waiting requests.\n  - *Consistent-hash routing by channel*: requests for the same channel go to the same data-service instance, which makes coalescing effective and protects hot partitions.\n- Migrating trillions of messages used a purpose-built migrator (also in Rust) and finished in days rather than the months first estimated.\n\n**Results they reported**: the cluster shrank from 177 Cassandra nodes to 72 ScyllaDB nodes; p99 latency for reading historical messages went from 40-125 ms to about 15 ms, and p99 for inserts from 5-70 ms to about 5 ms.\n\n## Example\n\nA popular server posts an announcement and 100,000 members open the channel within a few seconds. Without coalescing, that is up to 100,000 nearly identical queries against the same partition. With channel-based routing, they all reach the same data-service instance, which issues one query per distinct request in flight and fans the result out, so the database sees a handful of queries instead of a flood.\n\n## Tradeoffs\n\nModelling by `(channel, bucket)` makes the main query cheap, but it puts all of a busy channel's traffic on few partitions, so hot-key protection is needed above the database. Moving to a different engine with the same data model avoided rewriting the application, but required a large migration. The extra service layer adds a hop, and buys coalescing and isolation.\n\n## Common mistakes\n\n- Retelling it as \"Cassandra is bad\": the 2017 model served Discord for years; the problems emerged at a far larger scale and with hot partitions.\n- Ignoring the data-service layer: the coalescing and routing were as important as the database swap.\n- Partitioning by channel alone (no time bucket), which creates unbounded partitions.\n\n## In an interview\n\nCite it when designing chat storage: \"partition by (channel, time bucket), cluster by Snowflake ID; protect hot channels with request coalescing in a service layer routed by consistent hashing on channel ID.\" One-liner: *model for the main query, bound partition size, and put a coalescing layer in front of hot partitions.*\n"
+  },
+  {
+   "concept": "case-gitlab-incident",
+   "body_md": "# Case study: GitLab's 2017 database incident\n\nOn 31 January 2017, GitLab.com lost about six hours of production database data. GitLab handled the incident in public: a live-updated document, a YouTube livestream of the recovery, and a detailed postmortem. It is a textbook case of how backups fail silently and how a tired human at the console can turn a routine problem into a disaster.\n\n## Key ideas\n\n**The sequence of events** (per GitLab's postmortem):\n1. A spike in load (from spam activity and a background job) caused the **secondary** PostgreSQL database to fall behind the primary, and replication eventually stopped.\n2. Late at night, an engineer worked to rebuild replication. This required wiping the secondary's data directory and resyncing it from the primary.\n3. Working in terminals connected to both servers, the engineer ran the directory removal **on the primary instead of the secondary**. They noticed within seconds and stopped it, but about 300 GB of data had been deleted.\n4. The team then looked for a recent backup, and found that **none of the mechanisms they believed they had were working**:\n   - Regular `pg_dump` backups had been **failing silently**: the backup tooling used an older PostgreSQL client version than the 9.6 server, so the dumps did not run correctly.\n   - The failure **notification emails were rejected** (email authentication, DMARC), so nobody saw the errors.\n   - Disk snapshots were not enabled for the database servers.\n   - Replication to the secondary, the thing they were repairing, was itself broken.\n   GitLab's own summary: out of five backup and replication techniques deployed, none were working reliably or set up in the first place.\n5. They recovered from an **LVM snapshot taken about six hours earlier**, which an engineer had made manually to refresh the staging environment. Copying and restoring it was slow (slow disks in staging) and took many hours.\n\n**Impact.** About six hours of database changes on GitLab.com (issues, merge requests, comments, users and similar records created in that window) were lost. Git repositories themselves were not affected.\n\n**Lessons GitLab drew, and the general ones.**\n- **A backup is only real once it has been restored.** Automate regular restore tests and verify the data.\n- **Monitor backup outcomes, not just jobs**: alert on the age and size of the latest good backup, through a channel that is itself monitored.\n- **Guard destructive operations**: distinguish production hosts clearly (prompts, colours), require confirmation or a second person, prefer moving data aside to deleting it, and avoid risky work late at night when exhausted.\n- **Replication is not a backup**, and several backup mechanisms that are never verified are no better than none.\n- **Runbooks and tooling** for routine-but-dangerous procedures (rebuilding a replica) reduce improvisation.\n- **Blameless, transparent postmortems**: GitLab focused on systemic fixes rather than blaming the engineer.\n\n## Example\n\nA minimal \"would this have saved them?\" checklist:\n\n| Control | Effect on 31 Jan 2017 |\n|---|---|\n| Daily automated restore test | would have revealed broken pg_dump backups months earlier |\n| Alert on \"newest backup older than 26 h\" | would have fired despite the email problem, via the paging system |\n| Continuous WAL archiving + PITR | restore to seconds before the deletion, so near-zero loss |\n| Distinct prompts / confirmation on production hosts | might have stopped the command on the wrong host |\n\n## Tradeoffs\n\nRestore testing, monitoring and PITR cost storage, engineering time and money, which is small compared with losing customer data and trust. Strict guards on production shells slow down engineers during incidents, so balance them with good tooling and runbooks.\n\n## Common mistakes\n\n- Retelling it as \"an engineer typed the wrong command\": the root causes were systemic (untested backups, silent failures, no PITR, risky manual procedures).\n- Assuming that because backup jobs exist, backups exist.\n- Counting replicas as backups.\n\n## In an interview\n\nUse it to justify backup design: \"PITR to another region, immutable; automated restore tests; alerts on backup freshness; guarded runbooks for destructive operations.\" One-liner: *untested backups are not backups, silent failures need loud monitoring, and production deserves guard rails.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "What was the key requirement that drove Dynamo's design, illustrated by Amazon's shopping cart?",
+   "explanation_md": "Answer: D. A cart \"add\" that fails loses sales, so Dynamo chose availability and accepted eventual consistency and conflicts, which are resolved later.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It had to minimise storage cost above all else",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Every read had to return the latest write, under strict serializability",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It had to support complex SQL joins across customer and order data",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The service had to stay writable even during server and network failures",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-dynamo"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does Dynamo partition data across nodes?",
+   "explanation_md": "Answer: A. Consistent hashing with virtual nodes gives even load, incremental scaling and capacity-aware placement without a central coordinator.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Consistent hashing on a ring, with many virtual nodes per physical node",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Hash(key) mod N with a fixed number of servers, which is changed manually when the cluster grows",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A full copy of all data on every node",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Range partitioning by key, managed by a central master",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo",
+    "consistent-hashing"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What did Dynamo do when concurrent writes created divergent versions of an object?",
+   "explanation_md": "Answer: C. Vector clocks show when versions are concurrent rather than ordered. Dynamo handed conflicts to the application, which knows how to merge them (for example, a union of cart items).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It kept the version with the highest wall-clock timestamp",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It locked the object until an administrator decided",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It detected them with vector clocks and returned all versions for the client to merge",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It rejected the second write with an error, and the client had to resubmit it later",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo",
+    "clocks-ordering"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which latency measure did Amazon's services use for SLAs in the Dynamo paper?",
+   "explanation_md": "Answer: D. Amazon cared about the experience of nearly all customers, so SLAs targeted the 99.9th percentile. Averages hide the tail that the slowest 0.1% of requests experience.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The median latency",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The average latency",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The fastest response observed",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The 99.9th percentile",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-dynamo",
+    "non-functional-requirements"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What are **sloppy quorums** with **hinted handoff** in Dynamo?",
+   "explanation_md": "Answer: C. Using any N healthy nodes, not only the designated ones, keeps writes available, and hints ensure the data reaches its rightful replicas when they recover. The cost is weaker consistency guarantees.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A strict majority quorum that blocks writes during failures",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Reads skip replicas that are slow",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Writes go to healthy stand-in nodes, which hand the data back later",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Writes are acknowledged without storing them anywhere, to keep latency as low as possible",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo",
+    "replication"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why did Dynamo use **Merkle trees** between replicas?",
+   "explanation_md": "Answer: D. Comparing root hashes, then descending only into the subtrees that differ, makes background anti-entropy cheap even for large key ranges.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To compress values before storage",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To encrypt data on disk",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "To decide which node becomes the leader of each key range after a failure",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "To find differing key ranges cheaply by comparing hash trees",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-dynamo"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Dynamo merges divergent cart versions by taking the union of their items. What anomaly can customers occasionally see?",
+   "explanation_md": "Answer: A. A union keeps items from both versions, so a deletion on one branch can be undone by the merge. Amazon accepted that over losing additions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A deleted item can reappear in the cart",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The cart becomes read-only for a day",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The cart shows another customer's items",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Items added to the cart are lost permanently, because the merge keeps only one of the versions",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "With Dynamo-style settings N = 3, R = 2, W = 2, how many replicas of a key can be unavailable while both reads and writes still succeed (ignoring sloppy quorums)?",
+   "explanation_md": "Answer: C. Reads need 2 of 3 replicas and writes need 2 of 3, so one replica can be down. Sloppy quorums extend availability further by substituting other nodes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "0",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "2",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "1",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "3",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How did Dynamo nodes learn about cluster membership and failures?",
+   "explanation_md": "Answer: B. Gossip spreads membership and liveness information peer to peer, fitting Dynamo's decentralised, symmetric design without a single point of failure.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Through a nightly configuration file push",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Through gossip between nodes, with no central coordinator",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "From a DNS record updated by operators",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "From a central ZooKeeper ensemble, which every node queried before serving a request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo",
+    "consensus-leader-election"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team wants to store bank account balances in a Dynamo-style store (leaderless, sloppy quorums, application merge). Why is this a poor fit?",
+   "explanation_md": "Answer: A. Dynamo trades consistency for availability. Merging divergent balances has no correct general rule. Invariants like \"never overdraw\" need linearizable, transactional storage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Concurrent writes can diverge and must be merged, which can't uphold strict invariants",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Dynamo-style stores cannot store numbers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Dynamo-style stores are too slow for financial workloads, which need very low latency",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Balances are too large to fit in a key-value store",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo",
+    "consistency-cap"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "During a partition, a customer adds item X on their laptop (routed to one side) and item Y on their phone (routed to the other). Both writes succeed. What happens when a later read occurs after the partition heals?",
+   "explanation_md": "Answer: B. Vector clocks mark the two versions as concurrent, and the client merges them with application logic. That is Dynamo's mechanism for never losing an \"add to cart\".",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The read fails until an operator resolves it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Both versions come back and are merged, so X and Y both appear",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Both writes are rolled back",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The read returns only the newest version by timestamp, losing one of the two items",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which statement about the 2007 Dynamo paper and Amazon's **DynamoDB** service is accurate?",
+   "explanation_md": "Answer: B. The paper describes an internal system. DynamoDB, launched in 2012, borrowed ideas but differs (for example, it offers strongly consistent reads and transactions), so features should not be attributed to one from the other.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The paper describes a relational database",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "DynamoDB is a later managed service with a different design, so not every paper detail applies",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "They are exactly the same system, and DynamoDB implements every mechanism the paper describes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DynamoDB predates the paper by ten years",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-dynamo"
+   ],
+   "primary_concept": "case-dynamo",
+   "difficulty": 3,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which network failure makes idempotency keys necessary for a \"create charge\" API?",
+   "explanation_md": "Answer: D. Only the lost-response case is ambiguous: the side effect happened, but the client does not know. A retry must not repeat the effect, which is what the idempotency key guarantees.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The server returns a well-formed error explaining the card was declined",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The request is rejected because a required parameter is missing",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "DNS resolution fails before the request is ever sent to the server",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The charge succeeds but the response is lost",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In Stripe's design, who generates the idempotency key?",
+   "explanation_md": "Answer: B. Only the client knows that two requests are attempts at the same operation. A server-generated key per request would differ on each retry.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The card network",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The client, once per logical operation, reused on every retry of it",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Stripe's servers, for every incoming HTTP request",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The load balancer, by hashing the full request body together with the time it arrived",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does Stripe's API return when it receives a retry with an idempotency key it has already processed?",
+   "explanation_md": "Answer: A. Returning the stored response gives the client the answer it missed, whether success or failure, and guarantees the side effect happened only once.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The saved result of the first request, without performing the operation again",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A new charge, with the key ignored",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "An empty 204 response",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "An error saying the request is a duplicate, with no result attached to it",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How do Stripe's client libraries space out automatic retries?",
+   "explanation_md": "Answer: A. Backoff reduces load as failures persist, and jitter de-synchronises clients so a recovering API is not hit by a wave of simultaneous retries.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Exponential backoff with random jitter",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "One retry per day",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A fixed 100 ms delay between attempts",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Immediate retries until success",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency",
+    "retries-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A developer's retry logic generates a fresh UUID as the idempotency key on every attempt. During a network blip, customers get charged twice. Why?",
+   "explanation_md": "Answer: C. The key must identify the logical operation, so it has to be generated once and persisted across retries. New keys defeat deduplication completely.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The retries were too slow",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "UUIDs are not unique enough for idempotency keys",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each attempt has a new key, so each looks like a new operation",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Stripe ignores idempotency keys on retries",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What happens in Stripe's API if a client reuses an idempotency key with **different** parameters (e.g. a different amount)?",
+   "explanation_md": "Answer: D. Mismatched parameters signal a client bug (a key reused for a different operation), so rejecting is safer than guessing which request the client meant.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Both charges are made",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The key is ignored and the request runs normally, as if it had been sent without a key",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The new parameters silently replace the old operation",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The request is rejected as an error, since a key identifies one specific operation",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An API handles 2,000 key-bearing write requests per second and keeps idempotency records for 24 hours, at about 1 KB each (key plus saved response). Roughly how much storage do live records need?",
+   "explanation_md": "Answer: B. 2,000 × 86,400 ≈ 1.7 × 10⁸ records × 1 KB ≈ 170 GB. That is why records expire after a bounded window instead of being kept forever.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 2 MB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 170 GB",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 1.7 GB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 17 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team implements keys as: SELECT the key; if absent, perform the charge; then INSERT the key and result. Two retries with the same key arrive at the same moment and both charge. What is the fix?",
+   "explanation_md": "Answer: A. Check-then-act races. An atomic insert lets exactly one request own the key, and concurrent duplicates get a conflict or wait for the stored result. Stripe likewise rejects a concurrent request with the same key.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Claim the key atomically first (insert under a unique constraint) before charging",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Add a sleep between the SELECT and the INSERT, so that the second retry sees the first one's key",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use a longer key",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Cache the key in each app server's memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency",
+    "transactions-isolation"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which operation most needs an idempotency key when called over an unreliable network?",
+   "explanation_md": "Answer: C. Creating a transfer is not naturally idempotent, so repeating it moves money twice. A GET, a PUT to a fixed value, or a DELETE of a specific resource has the same effect when repeated.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "GET /accounts/42, which reads a balance",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "DELETE /sessions/abc, which deletes one specific session",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "POST /transfers, which moves money between accounts",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "PUT /users/42/email, which sets an email to a fixed value",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency",
+    "api-design"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A server operation has three steps: insert an order row, call an external payment provider, insert a receipt row. The process can crash between any two steps. How should idempotent retries resume correctly?",
+   "explanation_md": "Answer: B. An external call cannot join a local transaction. Persisting progress per step (as \"recovery points\") lets retries continue from where they stopped, and the external call itself is protected by the provider's own idempotency key.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Restart from step 1 on every retry and rely on the provider to notice the duplicate payment",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Record progress with the key after each step, so a retry skips completed steps and resumes",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Do the external call first, then write everything else",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Wrap all three steps, including the external call, in one database transaction so they commit together",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should the idempotency record be written in the **same database transaction** as the operation's local effects, where possible?",
+   "explanation_md": "Answer: D. If the effect commits but the key does not (or the other way round), a retry either repeats the effect or returns a result for something that never happened. Committing them together makes them consistent.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It removes the need for the client to send the key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Transactions make HTTP responses smaller and faster to send back to the client",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Databases cannot store keys outside transactions",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "So \"key recorded\" and \"effect applied\" can't diverge after a crash",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After a 10-minute API outage, thousands of clients that had queued failed charge requests all retry at the same second when the API comes back, and it falls over again. Their keys were correct. What was missing on the client side?",
+   "explanation_md": "Answer: C. Idempotency makes retries safe, and backoff with jitter makes them gentle. Without jitter, synchronized retries create a thundering herd that knocks a recovering service down again.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Retrying faster, every 10 ms, so that queued requests finish before the next outage starts",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "New idempotency keys for each retry",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Exponential backoff with jitter (and capped retries), so retries spread out over time",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Switching to a different HTTP method",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-stripe-idempotency",
+    "overload-control"
+   ],
+   "primary_concept": "case-stripe-idempotency",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How did Discord partition messages in Cassandra (and later ScyllaDB)?",
+   "explanation_md": "Answer: C. Partitioning by channel plus a time bucket keeps partitions bounded and makes \"recent messages in a channel\" a single-partition read. The time-ordered Snowflake IDs sort messages within it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "By user_id only, with each user's messages stored in a single partition forever",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "By message_id only, spread randomly across nodes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "By (channel_id, time bucket), clustered by Snowflake ID",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "By server region",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages",
+    "sharding"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why did Discord originally move off MongoDB?",
+   "explanation_md": "Answer: B. Their single replica set did not scale writes horizontally, and once the working set exceeded memory, performance degraded. They needed a horizontally scalable store modelled around their query.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Their users requested a different database",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "As messages grew, data and indexes no longer fit in RAM and latency became unpredictable",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "MongoDB could not store text data",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "MongoDB was too expensive to license, so the cost forced a switch to an open-source database",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **request coalescing** in Discord's data services do?",
+   "explanation_md": "Answer: D. When many users open the same busy channel at once, coalescing turns thousands of identical queries into one, which protects hot partitions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It compresses messages before storing them",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It retries failed queries until they succeed",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It merges small messages into a single message, so that each channel stores fewer rows",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Concurrent requests for the same data share one database query and its result",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-discord-messages",
+    "distributed-cache"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why did Discord's data services route requests by **consistent hashing on channel ID**?",
+   "explanation_md": "Answer: C. Coalescing only works if identical requests meet in the same process, and consistent hashing on channel ID makes that happen while still spreading different channels across instances.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To encrypt channel data, using the hash of the channel ID as the encryption key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Because ScyllaDB requires it",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Same-channel requests reach the same instance, so coalescing works for that channel",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "To spread one channel's requests over as many instances as possible",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages",
+    "consistent-hashing"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which problems did Discord describe with their large Cassandra cluster before migrating?",
+   "explanation_md": "Answer: B. Concentrated traffic on hot partitions, Java GC pauses and compaction backlogs made latency unpredictable, and keeping the cluster healthy took constant manual work.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The data model required SQL joins",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Hot partitions, GC and compaction latency spikes, and toil",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Cassandra could not store more than a billion messages",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Cassandra did not support time-ordered IDs, so messages could not be sorted",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why was ScyllaDB attractive as Cassandra's replacement, beyond raw performance?",
+   "explanation_md": "Answer: B. Compatibility meant no redesign of the schema or queries, and its C++ shard-per-core design without a garbage collector removed a major source of latency spikes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It requires no partition key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It's Cassandra-compatible, so the data model and drivers stayed, without Java GC pauses",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It stores data only in memory, so it needs no disks",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It is a relational database with full SQL support, including joins across channels",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Discord reported going from 177 Cassandra nodes to 72 ScyllaDB nodes. Roughly what fraction of the original node count is that?",
+   "explanation_md": "Answer: C. 72 ÷ 177 ≈ 0.41, so about 40% of the nodes, or roughly 60% fewer nodes. 2.5× is the ratio the other way round (177 ÷ 72).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 75%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 2.5×",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 40%",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 10%",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Suppose messages were partitioned by `channel_id` alone. What would happen to very active channels over the years?",
+   "explanation_md": "Answer: A. All of a channel's history would sit in one partition on one set of replicas. The time bucket in the partition key caps partition size and keeps recent reads small.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Partitions would grow without bound, making reads, compaction and repair slow on those nodes",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Old messages would be deleted by the database to keep the partitions within their limits",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Nothing; partition size never matters",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Their messages would be spread evenly across all nodes automatically",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An announcement in a huge server makes 100,000 members open the same channel within seconds. Which mechanism most directly protects the database?",
+   "explanation_md": "Answer: A. The burst is many identical reads of one hot partition. Collapsing them in one place removes the load before it reaches the database. More replicas help less, because every request still queries.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Coalescing identical reads in a channel-routed service layer",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Disabling message history for large servers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Increasing the time bucket size",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Adding replicas without changing the routing of requests to the database",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Discord moved databases but kept the same `(channel_id, bucket)` data model. Why was keeping the model a sensible choice?",
+   "explanation_md": "Answer: D. The access pattern (recent messages per channel) was right, while latency spikes and hot partitions came from the engine and the lack of a protective layer. Fixing those, rather than the model, avoided an application rewrite.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Data models cannot be changed once data exists",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The new database could only use that exact model and no other",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Keeping the model guaranteed the migration would take zero time",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It matched the main query; the problems lay elsewhere",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You are designing message storage for a new chat product, inspired by Discord's experience. Which combination should you start with?",
+   "explanation_md": "Answer: A. That combination applies the case study's lessons: model for the main query, bound partitions, and protect hot keys. Random partitioning scatters channel reads, and per-recipient copies multiply storage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "(channel, time bucket) partitions, time-ordered IDs, and a coalescing layer",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "One relational table on a single primary, sharded later if needed",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Partition by message ID for perfect balance, scanning all partitions to read a channel",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Store each user's full inbox as a document and copy every message to every recipient",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-discord-messages",
+    "design-chat"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Discord reported p99 latency for reading historical messages dropping from 40-125 ms to about 15 ms. Taking 80 ms as a midpoint for the old value, roughly how many times faster is the new p99?",
+   "explanation_md": "Answer: D. 80 ÷ 15 ≈ 5.3, so about 5× faster at the tail. Against the worst old value (125 ms) the improvement is about 8×, and against the best (40 ms) about 2.7×.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 1.5×",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 15×",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 50×",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 5×",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-discord-messages"
+   ],
+   "primary_concept": "case-discord-messages",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What was the immediate action that caused GitLab's 31 January 2017 data loss?",
+   "explanation_md": "Answer: A. While rebuilding replication late at night, an engineer ran the removal in the wrong terminal (the primary), deleting about 300 GB before stopping it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A deletion meant for the secondary was run on the primary",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A schema migration dropped the wrong table",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A cloud provider's datacenter burned down",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A ransomware attack encrypted the database",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Roughly how much production database data did GitLab.com lose?",
+   "explanation_md": "Answer: D. They restored from a snapshot taken about six hours earlier, so changes in that window (issues, merge requests, comments, users) were lost. Git repositories were not affected.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About six seconds of data",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "All data since the company was founded",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "All Git repositories hosted on GitLab.com",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About six hours of database changes",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "From what did GitLab finally recover the database?",
+   "explanation_md": "Answer: D. The regular backups had been failing, and replication was the thing being repaired. A snapshot made for staging, almost by luck, became the recovery source.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The streaming replica, which was fully in sync with the primary at the moment of deletion",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Their nightly pg_dump backups",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A tape archive in another country",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "An LVM snapshot taken manually about six hours earlier to refresh staging",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What was GitLab's own summary of the state of their backups?",
+   "explanation_md": "Answer: C. The incident exposed that several mechanisms everyone assumed were protecting the data were broken or never enabled. That was the systemic failure behind the outage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "They had no backup tooling at all and had never intended to set any up",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "All backups worked, but the restore was slow",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "None of five backup and replication methods worked reliably",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Backups worked, but they could not find the password",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "GitLab's pg_dump backups failed silently for a long time. Which two failures combined to hide this?",
+   "explanation_md": "Answer: C. A version mismatch made the dumps fail, and the alerts went nowhere because the emails were rejected (DMARC). Monitoring only through email, with no check on backup freshness, let the failure persist unnoticed.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The backup disk was full, and the disk monitoring tool ignored full disks",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The backup job was disabled by a cron typo, and the logs were rotated",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A client version mismatch, and failure emails that were rejected",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Backups were encrypted with a lost key, and nobody had tried decrypting them",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which control would have detected GitLab's broken backups long before the incident?",
+   "explanation_md": "Answer: B. A restore test exercises the whole chain and fails loudly if dumps are empty or broken. Running a broken job more often, or making more copies of nothing, does not help.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Adding a second replica",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Automated, regular restore tests verifying the restored data",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Storing backups in a second bucket",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Running the backup job more frequently, every hour instead of once a day",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident",
+    "backups-dr"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why didn't the streaming replica protect GitLab from the deletion?",
+   "explanation_md": "Answer: C. The replica was the very thing being repaired. More generally, a healthy replica would also have received destructive operations. Point-in-time backups protect against mistakes, replicas do not.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Replication only copies schema, not data",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The replica was deliberately deleted at the same moment to save disk space",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Replication had already broken, and replicas mirror mistakes anyway",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Replicas are always stored on the same disk as the primary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident",
+    "replication"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which backup capability would most directly have reduced GitLab's six hours of data loss to near zero?",
+   "explanation_md": "Answer: A. PITR replays archived WAL up to just before the destructive command, so data loss is measured in seconds. Weekly dumps could lose up to a week of data.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Continuous WAL archiving with point-in-time recovery",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Weekly full dumps kept for a year in a separate region, verified each month",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A second engineer on call that night",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Larger disks on the database servers",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident",
+    "backups-dr"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which change best reduces the risk of running a destructive command on the wrong server?",
+   "explanation_md": "Answer: B. Guard rails (visual distinction, confirmations, scripted procedures, a second person for dangerous steps) make wrong-host mistakes less likely. Late-night solo work by exhausted engineers increases the risk.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Doing all maintenance at 3 a.m., when traffic is lowest and fewer users are affected",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Distinct production prompts, confirmations, and scripted runbooks",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Removing all monitoring to reduce distractions",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Giving every engineer root access everywhere so problems can be fixed faster",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team says: \"We back up nightly with pg_dump, the cron job has run every night for a year, and it exits 0.\" What should you ask before trusting these backups?",
+   "explanation_md": "Answer: B. GitLab's lesson: a job running is not a backup existing. Only a recent successful, verified restore, plus monitoring of backup freshness and size, proves recoverability.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Whether pg_dump is installed on more than one server",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "When were they last restored, and are we alerted on their age?",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Whether the backup files have the .sql extension",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Whether the cron job runs at the same time every night",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "GitLab livestreamed its recovery and published a detailed, blameless postmortem. What is the main operational benefit of the blameless approach?",
+   "explanation_md": "Answer: A. When people are not punished for honest mistakes, investigations surface the real contributing factors (untested backups, silent alerts, risky procedures), and those are what prevent recurrence.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Honest reporting, so fixes target systemic causes",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "It guarantees that the same incident can never happen again",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It transfers legal liability to the cloud provider",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It removes the need for any follow-up action items after the incident is over",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "GitLab's database was about 300 GB, and the snapshot copy ran over slow staging disks. If the effective copy-and-restore throughput was about 10 MB/s, roughly how long would moving 300 GB take?",
+   "explanation_md": "Answer: D. 300,000 MB ÷ 10 MB/s = 30,000 s ≈ 8.3 hours. Restore throughput sets the real RTO, which is why it should be measured in drills rather than discovered during an outage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 30 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 50 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 3 days",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 8 hours",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "case-gitlab-incident"
+   ],
+   "primary_concept": "case-gitlab-incident",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  }
+ ]
+}

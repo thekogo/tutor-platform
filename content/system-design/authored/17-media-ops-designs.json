@@ -1,0 +1,1223 @@
+{
+ "lessons": [
+  {
+   "concept": "design-ride-matching",
+   "body_md": "# Design a ride-matching service\n\nA rider requests a car; the system finds a nearby available driver within seconds, the driver accepts, and both watch each other move on the map until the trip ends (Uber, Lyft, Grab). It combines high-rate location ingestion, geospatial search, atomic assignment and realtime updates.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: drivers go online and stream their location; riders request a ride with pickup and drop-off; match with a nearby driver; driver accepts or declines; live tracking for both; trip lifecycle (requested → matched → arriving → in progress → completed/cancelled); fare estimate.\n- Non-functional: matching within a few seconds; location updates every ~4 s from millions of drivers; a driver is never assigned to two riders at once; highly available per city; eventual consistency acceptable for map positions, strict for assignment.\n\n**2. Location ingestion.** Drivers send `{driver_id, lat, lng, heading, timestamp}` every ~4 s over a persistent connection (or HTTP). A location service writes to an **in-memory geo index** sharded by region/city (Redis GEO, or a custom index keyed by geohash/H3 cell), with a TTL so silent drivers drop out. The raw stream also goes to Kafka for analytics, ETA models and trip history. The primary database is **not** updated on every ping.\n\n**3. Matching.**\n1. The rider requests. The matching service queries the geo index for available drivers in cells covering the pickup radius.\n2. It ranks candidates by **ETA** (road-network routing, not straight-line distance), plus factors like driver rating and acceptance probability.\n3. It **atomically claims** the best driver: a conditional update or lease on the driver's state (`AVAILABLE → OFFERED(trip_id)`), so concurrent requests cannot grab the same driver.\n4. It sends the offer to the driver (push over their connection) with a timeout (~10-15 s). On decline or timeout, it releases the claim and tries the next candidate.\n5. On accept, the trip moves to MATCHED, and both parties are notified.\nAt busy times, **batch matching** (collect requests and drivers for 1-2 s per area, then solve an assignment problem minimising total ETA) beats greedy one-by-one matching.\n\n**4. Trip service.** Owns the trip state machine in a durable, strongly consistent store (state transitions as conditional updates, idempotent APIs, so retries from flaky mobile networks are safe). Emits events for payments, receipts and analytics.\n\n**5. Realtime tracking.** During a trip, the driver's location updates are relayed to the rider via a WebSocket or push channel (the routing registry maps rider → gateway). Clients interpolate between updates for smooth movement.\n\n**6. Deep dives.** Partitioning by city (most queries are local; handle borders and airports); surge pricing (supply/demand per H3 cell over short windows, as geofenced zones); failure of a regional shard (drivers re-register, and trips survive in the durable store); fraud (GPS spoofing).\n\n## Example\n\n3 million drivers online at peak, updating every 4 s, gives **750,000 location writes/s**. Each update is ~100 bytes, so 75 MB/s of ingest, spread over regional in-memory shards (for example 50 shards at ~15k writes/s each). Ride requests: 20M trips/day ≈ 230/s on average, perhaps 1,500/s at peak, and each request triggers a geo query returning ~50 candidates and a few ETA computations. The location write rate, not the request rate, dominates the design.\n\n## Tradeoffs\n\nIn-memory geo indexes give speed but lose positions on a crash (acceptable, because drivers resend within seconds). Greedy matching gives the lowest latency per request, while batching gives better global efficiency for a 1-2 s wait. Strict assignment needs atomic claims and timeouts, while positions can be eventually consistent.\n\n## Common mistakes\n\n- Writing every location ping to the relational database.\n- Matching by straight-line distance instead of ETA.\n- No atomic claim, so a driver gets two offers at once.\n- No offer timeout, so requests hang on unresponsive drivers.\n- Treating the trip state as in-memory only.\n\n## In an interview\n\n\"Location stream → regional in-memory geo index (H3/geohash, TTL); matching queries candidates by cell, ranks by ETA, claims a driver atomically with an offer timeout; trip state machine in a durable store; realtime tracking over WebSockets; Kafka for history and surge.\" One-liner: *ephemeral positions in memory, durable trips in a database, atomic claims in between.*\n"
+  },
+  {
+   "concept": "design-video-platform",
+   "body_md": "# Design a video platform\n\nUsers upload videos and millions watch them on every kind of device and network (YouTube-style). The design splits into an **upload path** (ingest and processing) and a **watch path** (metadata, streaming, CDN), plus the engagement data around them.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: upload videos; process into streamable formats; watch with adaptive quality on web and mobile; video pages with title, description and view counts; search and recommendations (high level); comments and likes.\n- Non-functional: smooth playback (fast start, few stalls) worldwide; uploads become watchable within minutes; very high read:write ratio; durable storage of originals; cost efficiency (storage and especially egress dominate).\n\n**2. Upload path.**\n1. The client requests an upload: the API creates a video record (status `uploading`) and returns pre-signed **multipart** upload URLs.\n2. The client uploads directly to object storage (resumable).\n3. The completion event starts a **processing workflow** (DAG): validate → split into chunks → transcode in parallel into a bitrate ladder (and codecs) → package HLS/DASH segments → thumbnails → content moderation and copyright checks → mark `ready`.\n4. Renditions and segments go to object storage, and metadata to the database. The uploader is notified.\n\n**3. Watch path.**\n- The video page API returns metadata from a cache/database (read-heavy, cached).\n- The player fetches the manifest and then segments from the **CDN**, with **adaptive bitrate** switching per segment.\n- Popular videos are cached at edges. Long-tail videos are fetched from regional caches or the origin. Large platforms push popular content proactively (or deploy caches inside ISPs).\n\n**4. Metadata and engagement.**\n- Videos table (sharded by video ID), channels, playlists.\n- **View counts**: events to a stream, aggregated (deduped, bot-filtered) into counters; displayed counts lag slightly.\n- Likes and comments: separate services with their own stores and counters.\n- Search: an inverted index fed from metadata changes. Recommendations: an offline-trained candidate generation + ranking pipeline.\n\n**5. Deep dives.**\n- *Storage cost*: the ladder multiplies storage, so use fewer rungs for unpopular videos, lazy transcoding of rare formats, cold storage tiers for old originals.\n- *Egress cost*: CDN hit ratio, efficient codecs (VP9/AV1) for popular videos, peering and ISP caches.\n- *Fast start*: small initial segments, low starting bitrate, preloading the manifest.\n- *Copyright*: fingerprinting uploads against a reference database.\n- *Live streaming*: an ingest + real-time transcoding path, with a latency target.\n\n## Example\n\n500 hours of video uploaded per minute, a commonly cited scale for the largest platform: 720,000 hours/day. With a ladder totalling ~8 Mbps: 8 Mbps × 3,600 s = 3.6 GB per hour of video, so ~2.6 PB/day of renditions before replication. Watch side: 1 billion hours/day at ~2.5 Mbps average ≈ 1.1 GB/hour, so ~1.1 EB/day of egress, which is only feasible with massive CDN and ISP caching. Storage grows by petabytes per day, and egress is orders of magnitude larger, which is why both dominate the design.\n\n## Tradeoffs\n\nMore renditions and codecs give a better experience and lower egress, at the cost of transcoding and storage. Aggressive CDN caching gives lower cost and latency, but needs signed URLs and purges for takedowns. Real-time view counts are expensive, while approximate, lagging counts are cheap.\n\n## Common mistakes\n\n- Uploading through API servers.\n- Serial transcoding.\n- Serving one bitrate.\n- Counting views with a row update per view.\n- Ignoring egress cost.\n- Treating moderation and copyright as afterthoughts.\n\n## In an interview\n\n\"Upload: signed multipart to object storage → transcoding DAG (parallel chunks, ladder, HLS/DASH) → ready. Watch: cached metadata API, CDN-served segments with ABR. Views via event stream aggregation; search and recommendations fed by events.\" One-liner: *process once into many renditions, serve everything from the edge, and count views asynchronously.*\n"
+  },
+  {
+   "concept": "design-photo-sharing",
+   "body_md": "# Design a photo-sharing app\n\nUsers post photos, follow others, and scroll a feed of their followees' photos, liking and commenting (Instagram-style). It is a favourite interview question because it combines media handling, a social graph, feeds and counters in one product.\n\n## Key ideas\n\n**1. Requirements.**\n- Functional: upload a photo with a caption; follow users; home feed of followees' photos (newest or ranked); profile grid; likes and comments with counts.\n- Non-functional: read-heavy (feed views ≫ uploads), feed load < ~500 ms, uploads durable (never lose a photo), photos visible to followers within seconds to minutes, global users (a CDN), highly available.\n\n**2. API.**\n```\nPOST /v1/uploads → {upload_url, photo_id}         (pre-signed)\nPOST /v1/posts {photo_id, caption}                → 201\nGET  /v1/feed?cursor=…                            → posts with image URLs (CDN), counts\nGET  /v1/users/{id}/posts?cursor=…\nPOST /v1/posts/{id}/like\n```\n\n**3. Photo pipeline.** The client gets a signed URL and uploads the original to object storage. An event triggers processing: validation, EXIF stripping, resizing to several sizes (thumbnail, feed, full) and modern formats. Images are served via a **CDN** under immutable URLs. The post becomes visible once its feed-size image is ready.\n\n**4. Metadata.** Posts table with **time-ordered 64-bit IDs that embed the shard** (the scheme Instagram described: 41 bits of time, 13 bits of logical shard, 10 bits of sequence, generated inside sharded PostgreSQL), so posts are sortable and routable by ID. Sharded by user for profile queries. Follows as edges in both directions. Likes and comments in their own tables, with counters.\n\n**5. Feed.** Hybrid fan-out: on post, async workers push the post ID into followers' cached timelines (Redis lists of IDs); posts of huge accounts are pulled at read time. The feed service merges, filters, hydrates IDs into post data + CDN image URLs + counts (from caches), optionally ranks, and paginates by cursor.\n\n**6. Counters.** Likes are stored as rows (unique per user and post) for \"did I like it\" and unlikes; counts are aggregated asynchronously into cached counters. Viral posts need sharded counters.\n\n**7. Deep dives.** Hot celebrity posts (cache hydrated posts, CDN images); storage tiers (old originals to cheaper storage); stories or ephemeral content (TTLs); search and explore (recommendations); privacy (private accounts filter at read time).\n\n## Example\n\n500M DAU; 100M photos uploaded/day; each user views ~100 feed photos/day.\n- Uploads: 100M ÷ 86,400 ≈ **1,160/s**. At 2 MB original + 3 resized versions ≈ 2.5 MB total: **250 TB/day** of new storage before replication (~90 PB/year), so object storage and lifecycle tiers.\n- Image views: 5 × 10¹⁰/day ≈ 580,000/s at ~150 KB ≈ 87 GB/s ≈ 700 Gbit/s egress, which must be served by the CDN.\n- Feed loads: if each load shows 20 photos, 2.5 billion loads/day ≈ 29,000/s, served from timelines plus caches.\n\n## Tradeoffs\n\nPush timelines give fast reads, with write amplification and celebrity problems (hence hybrid). Eager resizing gives predictable latency, and on-demand resizing gives flexibility. Exact real-time like counts are expensive, while slight lag is fine.\n\n## Common mistakes\n\n- Storing images in the database.\n- Uploading through API servers.\n- Pure push fan-out with celebrities.\n- `COUNT(*)` for likes.\n- Random UUIDs as post keys (no time ordering, poor index locality).\n- Forgetting private accounts and blocks when serving cached timelines.\n\n## In an interview\n\n\"Signed uploads to object storage → resize pipeline → CDN; posts with shard-embedded time-ordered IDs in sharded Postgres; follows both directions; hybrid fan-out into Redis timelines; feed service hydrates and paginates; likes as rows plus async counters.\" One-liner: *object storage + CDN for pixels, sharded metadata with smart IDs, hybrid feeds, async counters.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "Where should drivers' frequent location updates (every ~4 seconds) be written?",
+   "explanation_md": "Answer: D. Positions are ephemeral and extremely write-heavy, so they belong in memory with expiry. Durable history goes to a log stream asynchronously. Relational row updates per ping cannot sustain hundreds of thousands per second.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The primary relational database, with one row update per ping",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The rider's phone only",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A nightly batch file uploaded to the data warehouse at the end of each day",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "An in-memory geo index sharded by region, with TTLs (plus a stream for history)",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "geospatial-indexing"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should candidate drivers be ranked by **ETA** rather than straight-line distance?",
+   "explanation_md": "Answer: A. Road networks, one-way streets and traffic make crow-flies distance a poor proxy. Routing-based ETA picks the driver who will actually arrive first.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A nearby driver may be across a river; travel time is what counts",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Straight-line distance cannot be computed on a sphere",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ETA is cheaper to compute than distance, since it needs no coordinates at all",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Riders cannot see distances",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What must happen when the matching service selects a driver for a rider?",
+   "explanation_md": "Answer: D. Concurrent matches for different riders could choose the same driver. A conditional state transition or lease ensures one offer at a time. Unclaimed drivers lead to double assignments.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Nothing; drivers can serve several riders at once",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Send the same driver offers for all nearby riders and let them pick one",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Send the offer to the driver and mark them busy later, once they have accepted",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Atomically claim the driver (AVAILABLE → OFFERED) so no other request can grab them",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "locks-leases-fencing"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A driver receives an offer but neither accepts nor declines. What should the system do?",
+   "explanation_md": "Answer: B. Timeouts keep matching moving. The claim is released so the driver becomes available again, and the request goes to the next-best driver within seconds.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Assign the trip anyway",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Expire the offer, release the claim, and try the next driver",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Cancel the rider's request immediately and ask them to try again later",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Wait indefinitely, since the driver will probably respond eventually",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 1,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "4 million drivers are online, each sending a location every 5 seconds. What is the ingest rate?",
+   "explanation_md": "Answer: B. 4,000,000 ÷ 5 = 800,000 per second. At this rate, location handling, not ride requests, is the dominant load.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 20 million per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 800,000 updates per second",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 80,000 per second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 8,000 per second",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "At rush hour in a dense city, greedy matching (each request immediately gets its nearest driver) produces long average pickups. What is a common improvement?",
+   "explanation_md": "Answer: C. Optimising a small batch jointly avoids greedy decisions that strand later riders far from available drivers, at the cost of a short wait.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Match each request to a random driver within 10 km, which spreads the load across the whole city",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Assign only one ride per minute per area",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Batch requests and drivers every 1-2 s per area, and solve the assignment to minimise total ETA",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Let riders pick their driver from a list",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "matching-recommendations"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where should the trip state (requested, matched, in progress, completed) live?",
+   "explanation_md": "Answer: C. Trips drive payments and support, so they must survive crashes and reject invalid or duplicate transitions from flaky mobile retries. Positions can be ephemeral, but trips cannot.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Only in the matching service's memory, which is the fastest place to read and update it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "On the rider's phone",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "In a durable, consistent store with conditional transitions",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "In the in-memory geo index with the locations",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A regional geo-index server crashes, losing all driver positions in its memory. How bad is this, and what makes recovery fast?",
+   "explanation_md": "Answer: B. Because positions are refreshed constantly, a replacement shard fills up within seconds of drivers re-registering or sending updates. Durable trip state lives elsewhere and is unaffected.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It requires restoring positions from last night's backup",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Mild: drivers resend positions every few seconds",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Drivers must reinstall the app",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Catastrophic: all trips in the region are lost permanently along with the positions",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should matching be partitioned so most requests stay local?",
+   "explanation_md": "Answer: A. Riders and drivers interact locally, so geographic partitioning keeps queries on one shard. Hashing by driver ID turns every geo query into a scatter-gather.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "By city or region, handling borders specially",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "By rider's first name",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "By driver ID hash, querying every partition for each ride request",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "By the hour of the day",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "sharding"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Surge pricing is computed per H3 cell every minute from ride requests and available drivers. A city has 20,000 active cells, and the platform covers 500 cities. How many cell aggregates are computed per minute, and what does that suggest?",
+   "explanation_md": "Answer: A. 20,000 × 500 = 10⁷ aggregates per minute, about 167,000 per second. A partitioned stream processor computing windowed counts per cell from the location and request streams fits naturally.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 10 million per minute, a job for a stream processor",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 1 million per minute, but only if each city runs its own database",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 10 billion per minute, which is infeasible",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 10,000 per minute, easily done by a single cron job querying the main database",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "counting-at-scale"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Two matching-service instances receive requests from two riders at the same moment, and both pick driver D, the nearest to both. Driver D receives two offers. What design flaw allowed this?",
+   "explanation_md": "Answer: C. Read-then-act on shared availability races. A compare-and-set (conditional update) or lease on the driver's state lets only one instance win, and the other moves to its next candidate.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The geo index returned the wrong driver to both instances",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Offers should be sent by SMS",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Driver selection read availability without an atomic conditional claim",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The two riders were too close together, which the matching algorithm should forbid",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "transactions-isolation"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "During a trip, the rider should see the car move smoothly, but the driver's phone only sends positions every 4 seconds. What is the usual approach?",
+   "explanation_md": "Answer: D. Pushing each update over the rider's realtime channel plus client-side interpolation gives smooth motion at a modest update rate. Polling at 100 ms multiplies load for no new information.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Make drivers send updates 100 times per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Have the rider's app poll the database every 100 ms for the driver's latest position",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Show the car only when it arrives",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Relay driver updates to the rider's client and interpolate positions along the route",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-ride-matching",
+    "realtime-transport"
+   ],
+   "primary_concept": "design-ride-matching",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should a video platform accept a 4 GB upload from a phone?",
+   "explanation_md": "Answer: D. Direct, resumable multipart uploads keep large bytes off the API tier and survive flaky mobile networks. The completion event starts the transcoding workflow.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Email the video to a processing address",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "POST the whole file to an API server, which stores it on its local disk",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Stream it into the metadata database as a BLOB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Pre-signed multipart upload straight to object storage",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-video-platform",
+    "media-upload-cdn"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 1,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which part of a large video platform's costs usually dominates?",
+   "explanation_md": "Answer: D. Viewers stream enormous volumes (exabytes per day at the largest scale), which is why CDN hit ratios, ISP caches and efficient codecs are central to the design.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Database storage for titles and descriptions",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "CPU for rendering video pages",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "DNS lookups, because every segment request starts with a fresh DNS query",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Egress bandwidth for streaming video to viewers",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where do video segments get served from during playback?",
+   "explanation_md": "Answer: B. Segments are static files, ideal for CDN caching close to viewers. Application servers only serve metadata and manifests (often cached as well).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The metadata database, which streams each segment to the player directly from its tables",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A CDN edge (falling back to regional caches or origin on a miss), fetched by the player",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The uploader's device",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The application servers that render the video page",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should view counts be maintained for videos watched millions of times per hour?",
+   "explanation_md": "Answer: C. Row-per-view updates create hot rows, and counting rows per page load is far too slow. Asynchronous aggregation scales and also lets you exclude invalid views.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "UPDATE videos SET views = views + 1 on every play, inside the playback request",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Estimate views from the number of comments",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Stream view events and aggregate them asynchronously",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Count rows in a views table on each page load",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform",
+    "counting-at-scale"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "300 hours of video are uploaded per minute. Each hour of video produces renditions totalling 4 GB. Roughly how much new rendition storage is needed per day, before replication?",
+   "explanation_md": "Answer: B. 300 × 1,440 minutes = 432,000 hours/day, × 4 GB ≈ 1.73 PB per day. That is why cold tiers, erasure coding and trimming ladders for unpopular videos matter.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 170 PB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 1.7 PB",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 17 TB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 72 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Viewers on slow mobile networks constantly see buffering, while viewers on fibre are fine. Each video is served as a single 6 Mbps file. What is missing?",
+   "explanation_md": "Answer: C. A single high bitrate exceeds slow links. ABR lets each player pick the rendition its bandwidth can sustain, segment by segment.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A longer cache TTL on the CDN",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "More API servers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Adaptive bitrate streaming: a ladder of renditions in segments, so players can step down",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "A larger file size, so that the video has more quality to fall back on when the network slows",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform",
+    "video-pipeline"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After upload, what processing workflow makes a video watchable quickly?",
+   "explanation_md": "Answer: A. Parallel chunked transcoding orchestrated as a DAG turns hours into minutes, and retries failed pieces individually. Publishing originals breaks playback on many devices.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A DAG with parallel chunked transcoding, then packaging",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Publish the original file immediately and transcode the video only if viewers complain",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Wait for a nightly batch job",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Transcode the whole file serially on the API server that received the upload request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform",
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Most uploads get very few views, but encoding every video into every codec (H.264, VP9, AV1) at 6 rungs is costly. What is a sensible policy?",
+   "explanation_md": "Answer: D. Efficient codecs pay off where egress is high, so spending encoding effort in proportion to demand cuts cost. AV1-only breaks older devices, and untranscoded originals break ABR.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use only AV1 for everything",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Skip transcoding for videos under 10 minutes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Encode every video into every codec at every rung, so that each video is ready for any audience",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Encode a basic H.264 ladder for all; add efficient codecs and rungs once a video gets popular",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A video is taken down for copyright reasons, but it keeps playing for hours because its segments are cached at CDN edges with long TTLs. What should the takedown flow include?",
+   "explanation_md": "Answer: A. Short-lived signed URLs or manifest checks stop new playback sessions immediately, and a CDN purge removes cached segments. Long TTLs alone make takedowns slow.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Revoke playback tokens and purge the CDN cache",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Delete the uploader's account and every other video they have ever uploaded",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Wait for the CDN TTLs to expire on their own",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Re-encode the video at a lower quality",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A platform streams 200 million hours of video per day at an average of 3 Mbps, and its CDN hit ratio is 95%. Roughly how much data per day does the origin serve?",
+   "explanation_md": "Answer: A. 3 Mbps × 3,600 s = 1.35 GB per hour. × 2 × 10⁸ hours = 270 PB/day in total, and 5% misses ≈ 13.5 PB/day from the origin. Each extra point of hit ratio saves petabytes per day.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 13.5 PB",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 270 PB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1.35 PB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 135 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Viewers complain that videos take 3 seconds to start. Which change most directly improves startup time?",
+   "explanation_md": "Answer: B. The first segment must arrive before playback starts, so small, low-bitrate initial segments start fast and ABR raises the quality as the buffer fills. Long or high-bitrate first segments delay the start.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Increase the segment length to 30 seconds",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Start at a lower bitrate with short first segments, prefetch the manifest, step up later",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Require viewers to download the full video first",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Always start at the highest rendition, so that viewers see the best quality from the first frame",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A creator's video goes viral: 50 million views in a few hours. Which part of the system needs special attention, and how?",
+   "explanation_md": "Answer: C. Segments are already CDN-friendly, but the single video's metadata row, view counter and comment threads become hot keys. Caching and sharded or batched counters protect them. Transcoding happens once per video, not per view.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The transcoding pipeline, which must re-encode the video for every new viewer who starts watching it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Nothing; one row update per view scales fine",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Its metadata and counters: cache the page and shard the counters",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The upload service",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-video-platform",
+    "distributed-cache"
+   ],
+   "primary_concept": "design-video-platform",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Where should uploaded photos be stored, and how should they be served?",
+   "explanation_md": "Answer: D. Object storage is durable and cheap for immutable blobs, and the CDN serves them near users. Database BLOBs bloat backups and replication, and local disks and caches are not durable shared storage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "In Redis",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "As BLOBs in the posts table of the relational database, next to each post's caption",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "On the app servers' local disks",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Originals and resized versions in object storage, served via a CDN under immutable URLs",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 1,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why might post IDs embed a **logical shard number** along with a timestamp?",
+   "explanation_md": "Answer: D. The Instagram-style layout of time bits, then shard bits, then a sequence lets you route requests without a lookup table and sort by creation time.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It encrypts the post content inside the ID, so that the post body never needs to be stored",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It prevents users from deleting posts",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It makes IDs shorter than auto-increment IDs",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Any service can find the right shard from the ID alone, and IDs stay time-sortable",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing",
+    "distributed-ids"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should likes be stored as individual rows (post_id, user_id) and not only as a counter?",
+   "explanation_md": "Answer: B. Individual rows with a unique key preserve who liked what, which is needed for per-user state and for unliking. A separate asynchronous counter serves the displayed number.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Counters cannot exceed one million",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To show \"you liked this\", support unlikes, and prevent duplicate likes",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Rows are cheaper to read than a single counter, even when a post has millions of likes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Likes are never counted",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing",
+    "social-graph-modeling"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which feed strategy fits a photo app where most users have hundreds of followers but some celebrities have hundreds of millions?",
+   "explanation_md": "Answer: C. Hybrid fan-out keeps reads cheap for the common case without triggering hundreds of millions of writes per celebrity post.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Pure push for everyone, including celebrities",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Pure pull for everyone, merging every followee's posts on every feed refresh",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Hybrid: push for regular accounts, pull celebrities at read time",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Show only posts from accounts with fewer than 1,000 followers",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing",
+    "feed-generation"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Users upload 80 million photos per day, storing about 2.5 MB per photo (original plus resized versions). Roughly how much new storage is needed per day, before replication?",
+   "explanation_md": "Answer: A. 8 × 10⁷ × 2.5 MB = 2 × 10⁸ MB = 200 TB/day, or about 73 PB per year before replication. That calls for object storage with lifecycle tiers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 200 TB",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 2 PB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 200 GB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 20 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Feeds generate 400,000 image views per second at an average of 120 KB each. What egress does that represent?",
+   "explanation_md": "Answer: A. 400,000 × 120 KB = 48 GB/s, and × 8 = 384 Gbit/s, which a CDN must serve. 48 Gbit/s forgets the conversion from bytes to bits.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 384 Gbit/s",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 48 Gbit/s",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 3.8 Tbit/s",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 4.8 Gbit/s",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "When should a new photo post appear in followers' feeds?",
+   "explanation_md": "Answer: C. Showing a post before its image exists gives broken tiles. Triggering fan-out after processing keeps feeds consistent, and asynchronous fan-out keeps the upload response fast.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Only when followers refresh their profile page",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Only after a nightly batch job",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Once its feed-size image is processed, by async fan-out of the post ID into timelines",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Immediately on upload start, even before the image bytes have finished arriving in storage",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user switches their account to private, but their photos still appear in non-followers' feeds and explore pages from cached timelines. What was missed?",
+   "explanation_md": "Answer: B. Cached timelines and indexes contain entries from before the change, so checking visibility (the viewer's permission) when hydrating closes the gap. CDN URLs for private media should also be signed.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Private accounts should be deleted and recreated, so that all of their cached copies disappear",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Privacy must be enforced at read time (hydration/filtering), not only at fan-out time",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The CDN TTL should be longer",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Private accounts cannot be supported in feed systems",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which key fits best for sharding the posts table?",
+   "explanation_md": "Answer: C. Profile queries (\"all posts by user X, newest first\") then hit a single shard, and post IDs with embedded shard bits route direct lookups. Random keys scatter profile reads, and mutable values like like counts cannot be partition keys.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A random value per row, unrelated to the user or the post, chosen to balance storage",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The like count",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Author user ID (or shard bits in the post ID), so profile grids read from one shard",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The post's caption text",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing",
+    "sharding"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A celebrity's photo receives 1 million likes in 10 minutes. Each like does `UPDATE posts SET like_count = like_count + 1`, and the post's shard slows for everyone on it. What is the fix?",
+   "explanation_md": "Answer: D. One hot row cannot absorb that rate of synchronous increments. Recording likes as rows, then aggregating counts in batches or across sharded counters, removes the contention. A bigger server only delays the problem.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Move the celebrity to a bigger database server",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Lock the post row for the duration of each like, so that the updates are serialised safely",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Disable likes on celebrity posts",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Insert like rows and update the count asynchronously (batched or sharded); cache the count",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing",
+    "counting-at-scale"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Photo originals older than 2 years are rarely viewed but take up most of the storage. What is a cost-effective policy?",
+   "explanation_md": "Answer: B. Storage tiers trade slower, cheaper access for rarely used data, while the sizes the feed actually shows stay fast via the CDN. Deleting or degrading user content breaks trust.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Delete all photos older than 2 years",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Lifecycle rules moving old originals to colder storage classes, keeping display sizes hot",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Keep everything on the highest-performance storage class, in case any old photo goes viral",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Recompress originals to very low quality",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Interview: you have 45 minutes for \"design Instagram\". After requirements and estimates, which deep dives give the most signal?",
+   "explanation_md": "Answer: A. These are the parts where scale forces real design decisions and trade-offs. UI details, language choice and reimplementing codecs do not show system design judgement.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Feed fan-out, the media pipeline and CDN, IDs and sharding",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Which programming language to use for each microservice",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The colour scheme of the app and the exact pixel layout of the profile page",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Implementing the image compression algorithm from scratch",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "design-photo-sharing"
+   ],
+   "primary_concept": "design-photo-sharing",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  }
+ ]
+}

@@ -1,0 +1,1621 @@
+{
+ "lessons": [
+  {
+   "concept": "queues-vs-streams",
+   "body_md": "# Task queues vs. event streams, delivery semantics and lag\n\nMoving work off the request path is the most common way to make a system faster and more resilient. Whether you want a **task queue** or an **event stream** depends on what the messages mean and who reads them.\n\n## Key ideas\n\n**Task queue** (RabbitMQ, SQS, Celery with Redis, Sidekiq): each message is a *job*. Workers compete for messages. Each message is processed by **one** worker and **deleted** once acknowledged.\n- Good for: \"resize this image\", \"send this email\", work distribution with retries.\n- Features: visibility timeouts (an unacknowledged message reappears for another worker), dead-letter queues (DLQ) for messages that keep failing, delayed delivery, per-message priority.\n- Ordering is weak across workers.\n\n**Event stream / log** (Kafka, Kinesis, Pulsar, Redis Streams): an append-only, **retained** log of *facts* (\"order 42 was placed\"). Many independent **consumer groups** each read the whole stream at their own position (offset). Messages are not deleted on read. Retention is by time or size.\n- Good for: event-driven architectures, feeding many downstream systems (search index, analytics, notifications) from one source, replaying history, change data capture.\n- Scale and order come from **partitions**: order is guaranteed only within a partition, and messages with the same key go to the same partition. Within a group, each partition is consumed by one consumer, so parallelism ≤ number of partitions.\n\n**Delivery semantics.**\n- *At most once*: acknowledge before processing. A crash loses the message.\n- *At least once*: acknowledge after processing. A crash causes redelivery, so **duplicates** happen. This is the practical default.\n- *Exactly once* end to end is achievable only within a closed system (for example, Kafka transactions from topic to topic) or by combining at-least-once delivery with **idempotent consumers** (dedupe by message ID, or upserts). \"Effectively once\" is what you design for.\n\n**Consumer lag** = latest offset − the consumer's committed offset (or queue depth for queues). It is the key health metric for async systems: growing lag means consumers cannot keep up. Respond by adding consumers (up to the partition count), batching, or fixing slow processing. Alert on lag measured in time (\"events are 5 minutes behind\"), not just in counts.\n\n**Event contracts.** Events are an API between teams. Version their schemas (Avro or Protobuf with a schema registry), make changes backward compatible (add optional fields only), and include an event ID, a type, a timestamp and the entity key. Decide between *thin events* (\"order 42 changed\", so consumers fetch the details) and *fat events* (the full new state included).\n\n## Example\n\nAn e-commerce checkout publishes `OrderPlaced` to a Kafka topic partitioned by `order_id`. Three consumer groups read it independently: the email service, the warehouse service, and the analytics loader. When the warehouse system is down for an hour, its group simply falls behind (lag grows) and catches up later. Nothing is lost, and the other consumers are unaffected. Separately, image thumbnails are generated through an SQS task queue with a DLQ after 5 failed attempts.\n\n## Tradeoffs\n\n| | Task queue | Event stream |\n|---|---|---|\n| Message meaning | a command / job | a fact that happened |\n| After consumption | deleted | retained, replayable |\n| Consumers | competing workers | many independent groups |\n| Ordering | weak | per partition |\n| Per-message features | retries, delays, DLQ built in | DIY on top of offsets |\n\n## Common mistakes\n\n- Assuming exactly-once delivery and writing non-idempotent consumers.\n- Using one partition (no parallelism), or partitioning by a hot key (one overloaded partition).\n- No DLQ, so one poison message blocks or loops forever.\n- Not monitoring lag.\n- Breaking event schemas without versioning.\n\n## In an interview\n\nSay which one and why: \"a queue for jobs with retries and a DLQ\" or \"a Kafka topic partitioned by user_id, so per-user order holds; consumers are idempotent because delivery is at least once.\" One-liner: *queues distribute jobs; streams retain facts for many readers; assume at-least-once and make consumers idempotent; watch lag.*\n"
+  },
+  {
+   "concept": "task-scheduling-workflows",
+   "body_md": "# Work queues, distributed schedulers and DAG workflows\n\nNot every async job needs a message broker. Many systems run background work from a database table, schedule jobs for the future, or orchestrate multi-step pipelines. This Concept covers those patterns.\n\n## Key ideas\n\n**Postgres as a queue with `SKIP LOCKED`.**\n```sql\n-- worker loop\nBEGIN;\nSELECT id, payload FROM jobs\n WHERE status = 'pending' AND run_at <= now()\n ORDER BY run_at\n FOR UPDATE SKIP LOCKED\n LIMIT 10;\n-- process, then:\nUPDATE jobs SET status = 'done' WHERE id = ANY(:ids);\nCOMMIT;\n```\n`FOR UPDATE` locks the selected rows. `SKIP LOCKED` makes other workers skip those rows instead of waiting, so many workers pull different jobs concurrently without double-processing. Benefits: no extra infrastructure, and jobs can be enqueued **in the same transaction** as the business write (no dual-write problem). Limits: suitable for hundreds to low thousands of jobs per second. Watch table bloat and index the `(status, run_at)` predicate.\n\nLong jobs should not hold a transaction open. Instead, claim the job by setting `status = 'running', locked_until = now() + 5 min` and commit. A *reaper* returns jobs whose lease expired (the worker died) to `pending`.\n\n**Distributed task scheduler** (\"run X at time T\", cron at scale):\n- Store jobs with their next run time in a durable store, indexed by `next_run_at`.\n- Scheduler nodes poll for due jobs (or use time-bucketed partitions), **lease** them so only one node dispatches each, and push them to a work queue for execution.\n- Recurring jobs compute the next run after each dispatch.\n- Guarantees: at-least-once execution (a lease can expire mid-run), so jobs must be idempotent. Missed runs during an outage need a policy: catch up, or skip to the next.\n- Use a leader (via etcd) or partition the job space across scheduler nodes to avoid double dispatch.\n\n**DAG workflow orchestration** (Airflow, Temporal, AWS Step Functions, Argo):\n- A workflow is a directed acyclic graph of tasks with dependencies (extract → transform → load; upload → transcode → thumbnail → publish).\n- The orchestrator stores **workflow state durably**: which tasks succeeded, are running or failed. It schedules a task only when its dependencies are done, retries failed tasks with backoff, and resumes after crashes without rerunning finished steps.\n- Tasks must be idempotent, because they can be retried.\n- *Orchestration* (a central coordinator knows the whole flow) vs. *choreography* (services react to each other's events). Orchestration is easier to observe and change. Choreography couples services less but makes the overall flow implicit.\n\n**Rule engines and triggers.** \"When event X happens and condition Y holds, do Z\" (for example, notify a user when a price drops below their alert). Events are matched against stored rules, ideally indexed by event type and key so each event is not checked against every rule.\n\n## Example\n\nA video pipeline as a DAG: `validate → transcode_1080p, transcode_720p, transcode_480p (in parallel) → generate_thumbnails → publish`. If `transcode_720p` fails, the orchestrator retries only that task 3 times. After a crash of the orchestrator itself, it reloads the state and continues from `publish`, without re-transcoding.\n\n## Tradeoffs\n\nA database queue is simple and transactional but limited in throughput. Brokers scale further but add infrastructure and dual-write concerns. Workflow engines give visibility, retries and durable state, at the cost of another platform to run and constraints on how tasks are written (determinism in Temporal workflows, for example).\n\n## Common mistakes\n\n- `SELECT ... FOR UPDATE` without `SKIP LOCKED`, so workers queue up behind each other.\n- Holding a database transaction open for a 10-minute job.\n- Schedulers where every node fires every cron job (no lease or leader).\n- Non-idempotent workflow tasks that double-charge on retry.\n- Building a homemade workflow engine out of cron jobs and status columns once the flow has many steps.\n\n## In an interview\n\nFor moderate background work: \"a jobs table with SKIP LOCKED, enqueued in the same transaction.\" For timed jobs: \"durable schedule plus leases, at-least-once, idempotent jobs.\" For multi-step pipelines: \"an orchestrator with durable state and per-task retries.\" One-liner: *claim work atomically, lease long jobs, make every task idempotent, and keep workflow state durable.*\n"
+  },
+  {
+   "concept": "fanout-patterns",
+   "body_md": "# Fan-out patterns, pub/sub and the transactional outbox\n\nFan-out means one event triggers work for many recipients or systems: a post goes to every follower's feed, an order notifies five services, a message reaches every member of a group. The pattern you choose decides where the cost lands.\n\n## Key ideas\n\n**Pub/sub.** Producers publish to a topic, and every subscriber (subscription or consumer group) gets its own copy. The producer does not know or wait for the consumers. Adding a new consumer means adding a subscription, with no change to the producer. Implementations: Kafka consumer groups, SNS → SQS fan-out, Google Pub/Sub, Redis Pub/Sub (fire-and-forget, with no retention).\n\n**Fan-out on write vs. fan-out on read** (for user-facing data):\n- *On write (push)*: when an event happens, write it to every recipient's inbox or timeline. Reads are cheap (each user reads one precomputed list). Writes are expensive, proportional to the number of recipients. A user with 50 million followers turns one post into 50 million writes.\n- *On read (pull)*: store the event once. At read time, gather from all sources (all followees) and merge. Writes are cheap; reads are expensive, and done on every request.\n- *Hybrid*: push for ordinary senders, pull for high-fan-out senders (celebrities), merged at read time.\n\n**Fan-out work should be async and chunked.** Never fan out to millions inside the request. Enqueue a fan-out job, split the recipients into batches (for example 1,000 per task), and process them in parallel with retries.\n\n**The dual-write problem.** A service writes to its database and then publishes an event to the broker. If it crashes between the two, the database has the change but no event was sent (or the reverse, if it publishes first). Retrying does not fix this, because the two systems cannot commit atomically together.\n\n**Transactional outbox.** In the same database transaction as the business change, insert the event into an `outbox` table. A separate relay process reads the outbox (by polling, or by tailing the database log with CDC, for example Debezium) and publishes to the broker, marking rows as sent. The business change and the event intent commit together, so nothing is lost. The relay may publish a message twice after a crash, so consumers dedupe by event ID.\n\n**Change data capture (CDC).** Instead of an explicit outbox, stream the database's own change log (the WAL or binlog) into Kafka. Good for feeding search indexes and caches. Less good as a public event contract, because it exposes table structure.\n\n## Example\n\n`POST /orders`:\n```sql\nBEGIN;\nINSERT INTO orders (...) VALUES (...);\nINSERT INTO outbox (id, topic, key, payload) VALUES (uuid, 'orders', :order_id, '{\"type\":\"OrderPlaced\",...}');\nCOMMIT;\n```\nThe relay publishes `OrderPlaced` to Kafka. Email, warehouse and analytics consumers each have their own consumer group. If the broker is down for 10 minutes, orders still succeed, the outbox grows, and events flow once the broker recovers.\n\n## Tradeoffs\n\nPush fan-out gives fast reads and wastes work on inactive recipients. Pull fan-out gives cheap writes and slow, expensive reads. The outbox adds a table and a relay process, and gives at-least-once delivery that stays consistent with the database. CDC avoids changing application code but couples consumers to the schema.\n\n## Common mistakes\n\n- Publishing the event, then committing the database (or the reverse) without an outbox.\n- Fanning out synchronously inside the user's request.\n- Pushing celebrity posts to tens of millions of timelines.\n- Using Redis Pub/Sub where messages must not be lost (offline subscribers miss everything).\n\n## In an interview\n\nWhen a write must trigger other systems: \"write plus outbox in one transaction, a relay publishes to a topic, each consumer has its own subscription and dedupes by event ID.\" When a write must reach many users: \"fan-out on write via async batched jobs, with a pull path for huge senders.\" One-liner: *publish once, subscribe many; push for small fan-out, pull for huge; outbox to avoid dual writes.*\n"
+  },
+  {
+   "concept": "inventory-contention",
+   "body_md": "# Flash sales and inventory contention\n\nA flash sale concentrates huge demand on a few items for a few minutes: 1,000 units, 500,000 people clicking \"buy\" at noon. The system must never oversell, must stay up, and should be fair. It is a contention problem first and a scaling problem second.\n\n## Key ideas\n\n**The invariant: never sell more than you have.** A read-then-write (\"check stock, then decrement\") races under concurrency. Correct options:\n- *Atomic conditional decrement*: `UPDATE inventory SET stock = stock - 1 WHERE sku = ? AND stock > 0`. Success if one row is updated. The database serialises updates to that row.\n- *Redis atomic operations*: `DECR` and check the result (re-increment if it went negative), or a Lua script that checks and decrements atomically. Very fast, with Redis as the gatekeeper. Reconcile with the database afterwards.\n- *Optimistic concurrency* with a version column: fine for low contention, and terrible for a flash sale (most attempts fail and retry).\n\n**Hot-row contention.** All buyers update the same row, so throughput is limited by how fast that one row can be locked, updated and committed: often a few hundred to a few thousand per second. Mitigations:\n- *Split the stock into shards*: 1,000 units as 10 rows of 100. Each buyer picks a random shard, and tries another if it is empty.\n- *Gate in memory*: an in-memory counter (Redis) admits only as many buyers as there are units. Everyone else gets \"sold out\" immediately, without touching the database.\n\n**Reservations with expiry.** Selling usually has two phases: reserve the item (hold it for 10 minutes while the user pays), then confirm or release. Store holds with an expiry time. A sweeper or delayed message returns expired holds to stock. Payment is confirmed idempotently.\n\n**Protect the system: queue and shed.**\n- A *waiting room* or virtual queue in front of the sale: users get a position and are admitted at a rate the backend can handle. It also gives fairness (first come, first served) and a better experience than errors.\n- *Rate limiting* per user and per IP to stop bots. Captcha or proof-of-work at entry.\n- *Static content at the edge*: the product page is served from the CDN, so only the \"buy\" call hits the backend.\n- *Shed early*: once stock is gone, answer \"sold out\" from a cached flag at the edge.\n\n**Asynchronous order processing.** Accept the purchase request into a queue after the inventory gate admits it, and process payment and order creation asynchronously, telling the user \"you got it, completing your order\".\n\n## Example\n\n1,000 consoles, 400,000 users at 12:00.\n1. A CDN serves the page. The buy button calls `/reserve`.\n2. A waiting room admits 5,000 users/s.\n3. `/reserve` runs a Redis Lua script: if `stock > 0`, decrement it and record the hold with a 10-minute TTL; otherwise return sold out. 1,000 holds succeed in well under a second.\n4. A \"sold out\" flag is pushed to the edge, so the remaining 399,000 requests never reach the backend.\n5. Payments complete within 10 minutes; expired holds return to stock and the flag is cleared if units become available again.\n\n## Tradeoffs\n\nA database-only design is simple and strongly consistent but limited by the hot row. A Redis gate is very fast but needs reconciliation and care on Redis failover (a lost decrement could oversell, so keep the database's conditional update as the final check). Waiting rooms add latency but keep the system alive and fair.\n\n## Common mistakes\n\n- Check-then-decrement in application code.\n- Letting all 400,000 requests reach the database.\n- Holding a database lock while calling the payment provider.\n- Reservations without expiry, so abandoned carts lock up stock forever.\n- No bot protection, so scripts buy everything in milliseconds.\n\n## In an interview\n\nState the invariant, the atomic decrement, and the traffic plan: \"conditional decrement (or Redis Lua) as the gate, holds with TTL, waiting room in front, sold-out answered at the edge.\" One-liner: *make the decrement atomic, keep the hot path tiny, admit only as many buyers as you have units, and let holds expire.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "What happens to a message in a classic **task queue** after a worker acknowledges it?",
+   "explanation_md": "Answer: D. Task queues distribute jobs among competing workers and remove each message once it is acknowledged. Retaining messages for independent consumer groups is what event streams do.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It is copied to every other worker",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It stays in the queue, so other consumer groups can read it later at their own pace",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It moves to the end of the queue for reprocessing",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It is deleted; each message is processed by one worker",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In Kafka, what is message ordering guaranteed across?",
+   "explanation_md": "Answer: B. Each partition is an ordered log. Messages in different partitions have no relative order, which is why related messages share a key: the same key goes to the same partition.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "No ordering at all",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Within a single partition only",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Across all topics in the cluster, by the time each message was produced",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Across the whole topic, regardless of partitions",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Under **at-least-once** delivery, what must consumers be prepared for?",
+   "explanation_md": "Answer: D. Acknowledging after processing means a crash between processing and acknowledging leads to redelivery. Consumers handle duplicates by being idempotent, for example deduplicating by message ID.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Messages arriving without payloads",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Receiving messages before they were produced, because of clock differences between brokers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Never receiving some messages",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Receiving the same message more than once",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **dead-letter queue** (DLQ) for?",
+   "explanation_md": "Answer: C. After a configured number of failed attempts, a \"poison\" message is moved aside for inspection, and the rest of the queue keeps flowing.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Archiving every successfully processed message",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Delivering high-priority messages first, ahead of all the normal messages already waiting in the queue",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Holding messages that failed processing repeatedly, so they don't block or loop forever",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Storing messages for consumers that have been shut down",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An \"order placed\" event must feed the email service, the warehouse system, the search index and analytics. A new consumer may be added next month and must be able to process recent history. Which mechanism fits?",
+   "explanation_md": "Answer: D. A retained log lets each consumer read every event independently at its own pace and lets a new consumer replay history. On a shared queue, each message goes to only one service. Synchronous calls couple checkout to every consumer, and Redis Pub/Sub drops messages for offline subscribers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A single task queue that all four services pull from",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Direct synchronous HTTP calls from checkout to all four services",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A Redis Pub/Sub channel",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A retained event stream with one consumer group per service",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Kafka topic has 12 partitions. A consumer group scales from 12 to 20 consumer instances. How many instances actively consume?",
+   "explanation_md": "Answer: B. Within a group, each partition is assigned to at most one consumer, so only 12 instances get partitions and 8 sit idle. More parallelism needs more partitions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "1",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "12",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "8",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "20",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A payment consumer processes a message, charges the card, then crashes before committing its offset. On restart, the message is redelivered and the card is charged again. What is the right fix?",
+   "explanation_md": "Answer: A. With at-least-once delivery, duplicates are expected, so the side effect must be safe to repeat: dedupe by message ID or use the processor's idempotency key. Committing before processing turns duplicates into lost payments, and partition count does not affect redelivery.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Make the consumer idempotent by recording processed message IDs",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Commit the offset before processing each message",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Switch the topic to a single partition so that messages are delivered exactly once",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Increase the consumer's session timeout",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams",
+    "retries-idempotency"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **consumer lag** measure in a stream?",
+   "explanation_md": "Answer: C. Lag is the backlog a consumer still has to process. Steadily growing lag means it cannot keep up and downstream data is getting staler. It is the key health metric for async pipelines.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The network latency between the producer and the broker",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The time since the consumer was last restarted",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "How far the committed position trails the newest message (in messages or time)",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "How long a consumer takes to process one message on average, measured from receipt to acknowledgement",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Events for each bank account must be processed in order (deposit before withdrawal), but different accounts can be processed in parallel. How should the stream be partitioned?",
+   "explanation_md": "Answer: A. Keying by account ID keeps each account's events ordered within one partition, while different accounts spread across partitions for parallelism. One partition removes all parallelism, random assignment breaks per-account order, and keying by event type separates related events.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use the account ID as the message key, so each account's events share a partition",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Use the event type (deposit or withdrawal) as the key",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use one partition for all events, guaranteeing a global order across all accounts",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Use random partition assignment for the best balance",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A topic is partitioned by `customer_id`. One enterprise customer generates 40% of all events. That partition's consumer lags by hours while the others are idle. What is the best fix that keeps per-customer ordering where it matters?",
+   "explanation_md": "Answer: C. All events with one key land in one partition, so extra consumers or partitions do not help that key. A finer-grained key spreads the hot customer while keeping order where it is actually needed (per account). Retention has nothing to do with throughput.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Increase the retention period of the topic",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Add more consumers to the group",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Key that customer's events more finely (customer + account)",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Add partitions; the hot customer's events will then automatically spread over the new ones",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams",
+    "sharding"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A producer team renames a field in the `OrderPlaced` event from `total` to `amount` and deploys. Two downstream consumers start failing, and their lag grows. How should event schemas be evolved?",
+   "explanation_md": "Answer: B. Events are a contract. Backward-compatible evolution (additive fields), enforced by a schema registry, lets consumers migrate at their own pace. A rename is a breaking change, whatever the consumers' parsing style.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Rename fields freely, since consumers should parse events defensively and ignore fields they do not know",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Add the new field alongside the old one, migrate consumers, then drop the old field",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Send both event versions to different random partitions",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Delete the topic and recreate it with the new schema",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A thumbnail service must process each uploaded image once, retry failures with backoff, delay retries by minutes, and park images that fail 5 times. There is one consumer type and no need for replay. What fits best?",
+   "explanation_md": "Answer: A. Per-message retries, delays and DLQs are built into task queues and awkward to build on a log, where one stuck message blocks its partition. Polling without locking double-processes jobs, and WebSockets provide no durability or retries.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A task queue with delayed retries and a dead-letter queue",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A Kafka topic with a consumer that tracks retries in memory",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A database table polled by every worker with no locking",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A WebSocket connection from the upload service to each worker",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "queues-vs-streams"
+   ],
+   "primary_concept": "queues-vs-streams",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does `FOR UPDATE SKIP LOCKED` do in a job-queue query?",
+   "explanation_md": "Answer: C. Each worker claims different pending rows without blocking on rows other workers hold, which gives concurrent dequeuing without duplicates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Reads rows without taking any lock",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Skips the WHERE clause for rows that are already locked by another transaction on the table",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Locks the selected rows and skips rows locked by other workers instead of waiting",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Locks the whole table so only one worker runs",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a key advantage of enqueuing background jobs in the **same database** as the business data?",
+   "explanation_md": "Answer: A. A transactional enqueue means the job exists if and only if the business change committed, so there is no dual-write problem. The throughput is lower than a dedicated broker, and workers still need idempotency.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The job can be inserted in the same transaction as the business change",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Databases can process more jobs per second than any message broker",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It removes the need for workers to be idempotent, because the database guarantees exactly-once processing",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Jobs never fail",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does a DAG workflow orchestrator store durably?",
+   "explanation_md": "Answer: D. Durable task state lets the orchestrator schedule tasks when their dependencies finish, retry only the failed tasks, and continue after a restart without redoing completed work.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Nothing; it recomputes the whole workflow from the beginning after every crash",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Only the final output of the workflow",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A copy of all the workers' source code for each run",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Each task's state, so it can resume after a crash",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why must tasks in a scheduler or workflow engine be **idempotent**?",
+   "explanation_md": "Answer: A. Practical schedulers give at-least-once execution. A worker can die after doing the work but before recording it, so the task runs again. Idempotency makes that repeat harmless.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "They can run more than once after retries or expired leases",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The scheduler can then skip running them entirely, because their result is already known in advance",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Idempotent tasks run faster",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It is required for the DAG to have no cycles",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Workers use `SELECT ... FROM jobs WHERE status='pending' LIMIT 1 FOR UPDATE` (without SKIP LOCKED). With 20 workers, throughput is no better than with 1. Why?",
+   "explanation_md": "Answer: C. Without SKIP LOCKED, every worker selects the same top row and blocks until the holder commits, so processing is serialised. SKIP LOCKED lets each worker take the next unlocked row.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "FOR UPDATE makes the query read from a replica",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Twenty workers exceed the database's maximum connection limit, so most of them are rejected",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "All workers try to lock the same first row, so they queue behind each other's locks",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The jobs table needs more indexes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A job takes up to 15 minutes. Holding a database transaction open that long causes bloat and lock problems. How should a worker claim it instead?",
+   "explanation_md": "Answer: B. A short transaction records the claim with a lease. If the worker dies, the lease expires and the job becomes available again. Long transactions block vacuum and hold locks, and deleting the row first loses the job if the worker crashes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Process the job without marking it, since only one worker will see it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Mark it running with a lease and commit; a reaper resets expired leases",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Delete the job row before starting and reinsert it if processing fails",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Keep the transaction open, but raise the database's statement timeout to 30 minutes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team runs the same cron configuration on all 4 app servers for redundancy. Customers start receiving each monthly invoice email 4 times. What is missing?",
+   "explanation_md": "Answer: D. Redundant schedulers must agree on who fires each run: leader election, or a unique lease per (job, scheduled time), for example an insert with a unique constraint. Otherwise every copy runs every job. Synchronised clocks would just make the duplicates simultaneous.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The email provider is resending messages that bounced, which multiplies deliveries",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The servers' clocks need to be synchronised",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The cron expressions on the four servers are slightly different",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Coordination, such as a leader or a per-run lease, so each run is dispatched once",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows",
+    "locks-leases-fencing"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A data pipeline has 12 steps with dependencies, some running in parallel. Steps fail occasionally and must be retried individually, and operators need to see where each run is stuck. What is the best approach?",
+   "explanation_md": "Answer: B. An orchestrator tracks dependencies, runs parallel branches, retries individual tasks and shows run status. Time-based cron chains break when a step runs late, and rerunning everything wastes work and can repeat side effects.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each step sends an email to trigger the next step manually",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A workflow orchestrator that models the steps as a DAG",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "One script running all steps in sequence, restarted from step 1 on any failure",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A chain of cron jobs, each starting a fixed time after the previous one",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A scheduler must fire 50 million reminder jobs per day, mostly spread evenly, with peaks of 5× the average. Roughly what peak dispatch rate must it sustain?",
+   "explanation_md": "Answer: D. 50M ÷ 86,400 ≈ 580/s on average, and × 5 ≈ 2,900/s at peak, so about 3,000. That is high for a single database polling loop but fine for a partitioned scheduler that pushes due jobs into a queue.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 600 per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 30,000 per second",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 50 per second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 3,000 per second",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You are designing a scheduler that must run millions of one-off jobs at specific future times. Polling `SELECT * FROM jobs WHERE run_at <= now()` on one huge table is getting slow. What is a scalable design?",
+   "explanation_md": "Answer: C. Time bucketing makes \"what is due now\" a lookup of a small set, sharding spreads the load, and leases ensure each bucket is processed by one node. Faster polling of one big table makes contention worse. A single machine is a single point of failure, and every node firing everything duplicates jobs.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Create one OS-level timer per job on a single scheduler machine",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Keep the single table and poll it more frequently, every 10 ms instead of every second",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Partition jobs by time bucket (e.g. per minute) and shard; nodes lease buckets as they come due",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Load every job into memory on all scheduler nodes, and have each node fire every job when it comes due",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An order flow spans 5 services (payment, inventory, shipping, email, loyalty). Today each service reacts to the previous one's events, and nobody can tell where a given order is stuck or change the flow safely. What change addresses this?",
+   "explanation_md": "Answer: B. With choreography, the flow is implicit across services. An orchestrator makes it explicit and observable, with retries and compensation in one place. Sharing a database or chaining synchronous calls couples the services more tightly without giving visibility.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Merge all five services into a single database so they can read each other's tables directly",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Move to orchestration: a workflow coordinator holding each order's state and calling services",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Add more events, so that each service also announces when it starts processing an order",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Replace the events with synchronous chained HTTP calls from each service to the next one",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A price-alert feature stores 20 million user rules (\"notify me if product P drops below X\"). On each price change, the service checks the new price against all 20 million rules, and alert latency is hours. What is the key redesign?",
+   "explanation_md": "Answer: A. A rule engine should match events only against relevant rules: an index on product_id, and a sorted threshold so \"price < X\" is a range lookup. More machines scale a fundamentally wasteful scan, and a daily batch makes latency worse.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Index rules by product, so a change checks only that product's rules",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Run the full check once a day instead of on every price change",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Cache the price list in Redis",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Check every rule in parallel on more machines",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "task-scheduling-workflows",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the **dual-write problem**?",
+   "explanation_md": "Answer: A. The database and the broker cannot commit atomically together, so a crash in between leaves a change with no event, or an event with no change. The transactional outbox solves it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A crash between the database write and the broker publish leaves them inconsistent",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Writing the same row twice in one transaction",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A broker delivering each message to two consumers",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Two services writing to the same database table at the same time, which causes lock contention",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does the **transactional outbox** pattern work?",
+   "explanation_md": "Answer: C. Committing the event row with the business change makes them atomic. A relay (polling, or CDC on the database log) publishes outbox rows to the broker, at least once.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The database and broker run a distributed transaction for each write",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Events are stored only in the broker, and the database reads them back",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The event goes into an outbox table in the same transaction; a relay later publishes it",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The service publishes the event first and writes to the database only after the broker confirms it",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In **fan-out on write** for a social feed, what happens when a user posts?",
+   "explanation_md": "Answer: B. Push fan-out precomputes each follower's timeline at write time, making reads cheap at the cost of one write per follower. Assembling feeds at read time is fan-out on read.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The post is sent only to followers who are currently online, and dropped for everyone else",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The post ID is written into each follower's timeline right away",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The post is stored once, and followers' feeds are assembled when they open the app",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Nothing until a follower searches for the author",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns",
+    "feed-generation"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is Redis Pub/Sub a poor choice for events that must not be lost?",
+   "explanation_md": "Answer: B. Redis Pub/Sub keeps no history and has no acknowledgements: if no subscriber is connected at that moment, the message is gone. Redis Streams or Kafka retain messages for later reading.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Redis Pub/Sub can only deliver to one subscriber per channel",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It is fire-and-forget; subscribers that are offline or disconnected miss the messages",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It stores every message forever, which eventually fills up all of the memory on the Redis server",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Messages are delivered in random order",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service commits an order to the database, then publishes `OrderPlaced` to Kafka. During a deploy, some pods are killed between the two steps. Later, a few paid orders never got shipped. What fixes the root cause?",
+   "explanation_md": "Answer: D. Killing a pod between the commit and the publish loses the event, and reversing the order creates events for orders that never committed. In-process retries die with the pod. The outbox makes the intent to publish part of the same commit as the order.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Increase Kafka's replication factor",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Publish to Kafka first, then commit the order to the database",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Retry the publish three times before returning to the client",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A transactional outbox committed together with the order",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user with 20 million followers posts once. With pure fan-out on write, and timeline inserts at 200,000 per second across the cluster, how long does delivering this one post take?",
+   "explanation_md": "Answer: C. 20,000,000 ÷ 200,000/s = 100 s, during which other users' posts queue behind it. That is why celebrity posts use fan-out on read (pull) in hybrid feed designs.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 1 hour",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 10 milliseconds",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 100 seconds",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 1 second",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns",
+    "feed-generation"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A group-chat message must be delivered to all 5,000 members of a large group. Where should the per-member fan-out happen?",
+   "explanation_md": "Answer: A. Storing the message once and then fanning out in batches through a queue keeps the sender's request fast and lets failures retry per batch. Looping inside the request makes latency grow with group size, and client-side fan-out is unreliable and abusable.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "In async workers that split the member list into batches, after the message is stored",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Inside the sender's HTTP request, looping over all 5,000 members before responding",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Nowhere; members poll the database every second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "In the sender's client, which sends 5,000 separate requests",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns",
+    "design-chat"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A search index must stay in sync with a product database, and the team does not want to change application code. Which approach fits best?",
+   "explanation_md": "Answer: D. CDC captures every committed change from the database log, in order, without touching the application, and it avoids dual-write inconsistencies. Nightly re-indexing is too stale, and querying the database per search defeats the purpose of a search index.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Dual-write: the application writes to the database and then to the search index",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Have the search engine query the database directly for every search",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A nightly full re-index only",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Change data capture from the database's log into the index",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "fanout-patterns",
+    "inverted-index"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An outbox relay publishes a batch of events, crashes before marking them as sent, restarts, and publishes them again. What must downstream consumers do?",
+   "explanation_md": "Answer: A. The outbox guarantees no event is lost, not that none is duplicated. Idempotent consumers, for example a processed-event table keyed by event ID, make redelivery harmless.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Deduplicate by event ID, since the outbox gives at-least-once delivery",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Nothing; the outbox guarantees exactly-once delivery to every consumer",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Reject any event older than one minute",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Ask the producer whether each event is a duplicate before processing it",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A social app has mostly users with a few hundred followers, but about 0.01% have millions. Feed reads are 100× more frequent than posts. Which fan-out design fits?",
+   "explanation_md": "Answer: D. Push makes the frequent reads cheap for the vast majority of posts, and pulling only the few celebrity accounts at read time avoids multi-million-write fan-outs. Pure push chokes on celebrities, pure pull makes every frequent read expensive, and the last option inverts the logic.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Push for celebrities and pull for normal users",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Pure fan-out on write for everyone",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Pure fan-out on read for everyone, merging all followees' posts on every feed request",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Hybrid: push for normal users, pull for high-follower accounts, merged at read time",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "fanout-patterns",
+    "feed-generation"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Five services subscribe to the same SNS topic through their own SQS queues. One service has a bug and stops consuming for 2 days. What happens to the other four, and to the stuck service's events?",
+   "explanation_md": "Answer: B. Each subscription is an independent queue, which is the point of pub/sub fan-out. A slow consumer only builds its own backlog, which must fit within the queue's retention period (SQS keeps messages for up to 14 days).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The producer blocks until every subscriber has consumed each event",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The others are unaffected; the stuck service's events wait in its queue until its retention period",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The topic deletes events after the first subscriber acknowledges them, so the stuck service loses them",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "All five services stop receiving events until the stuck one catches up",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An outbox table grows to hundreds of millions of rows, and the polling relay's `SELECT ... WHERE sent = false` gets slower every week. What should change?",
+   "explanation_md": "Answer: C. An outbox should stay small. Clean up published rows and index the unsent predicate, or use log-based CDC, which avoids polling entirely. Faster polling of a huge table makes it worse, and two relays on the same rows publish duplicates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Poll more frequently, every 10 ms",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Stop using an outbox and publish directly from the application again",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Delete sent rows promptly and index unsent ones, or relay via CDC",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Add a second relay that reads the same rows, to double the publishing throughput",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "fanout-patterns"
+   ],
+   "primary_concept": "fanout-patterns",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is \"read stock, check stock > 0, then write stock − 1\" unsafe under concurrency?",
+   "explanation_md": "Answer: D. The gap between the read and the write lets concurrent requests act on the same stale value. Making the check and the decrement one atomic operation closes the gap.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Reads are slower than writes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Databases cannot store negative numbers, so the second write fails with an error",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The check uses too much CPU",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Two requests can both read the last unit before either writes, so it sells twice",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "transactions-isolation"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which SQL statement safely decrements stock without overselling?",
+   "explanation_md": "Answer: D. The condition and the decrement run atomically in one statement. If no row was updated, the item is sold out. Writing a value read earlier reintroduces the race.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "UPDATE inventory SET stock = :value_read_earlier - 1 WHERE sku = ?",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "DELETE FROM inventory WHERE sku = ? AND stock = 0",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "SELECT stock FROM inventory WHERE sku = ? then INSERT INTO orders",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "UPDATE ... SET stock = stock - 1 WHERE sku = ? AND stock > 0",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "inventory-contention"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the purpose of a **virtual waiting room** in front of a flash sale?",
+   "explanation_md": "Answer: C. A waiting room turns a spike of hundreds of thousands into a controlled flow, which protects the backend and gives first-come-first-served fairness instead of random errors.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To let users reserve items before the sale officially starts, so stock is allocated in advance",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To cache product images",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "To admit users at a rate the backend can handle, in fair arrival order",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "To replace the payment provider",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do reservations (\"holds\") during checkout need an **expiry**?",
+   "explanation_md": "Answer: D. Without expiry, abandoned holds lock stock forever. A TTL plus a sweeper (or a delayed message) releases holds that were not confirmed in time.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Because holds use a lot of memory",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To make the payment step faster for users who do complete checkout within the time limit",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Because databases cannot store reservations for long",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "So stock held by users who abandon checkout returns for others",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "inventory-contention"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A flash sale of one item runs a conditional UPDATE on a single inventory row. The database keeps up with only about 800 purchases/s while 20,000 requests/s arrive, and latency explodes. What is the bottleneck, and what helps?",
+   "explanation_md": "Answer: B. Every request serialises on the same row lock, so throughput is capped by one row's lock-update-commit cycle. An in-memory gate rejects excess demand early, and stock sharding spreads the locks. More app servers only add waiters.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Network bandwidth; compress the purchase requests before they are sent to the database",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Hot-row lock contention; gate demand in memory (e.g. Redis) and/or split stock across rows",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The inventory table needs another index",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Too few app servers; add more of them",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "1,000 units go on sale and 300,000 users click \"buy\" in the first 10 seconds. If the system admits only as many purchase attempts as there are units and answers everyone else \"sold out\" at the edge, roughly what fraction of requests touch the inventory store?",
+   "explanation_md": "Answer: B. 1,000 ÷ 300,000 ≈ 0.33%. Gating on remaining stock keeps the hot path tiny, and the other 99.7% are rejected cheaply from a cached sold-out flag.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 30%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 0.3%",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "100%",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 3%",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Stock for a hot item is 10,000 units. Contention on one row limits throughput. Which design keeps exact accounting while raising throughput?",
+   "explanation_md": "Answer: A. Sharding the counter spreads lock contention over 20 rows, and the total stays exact. Optimistic retries under heavy contention mostly fail and retry. Overselling breaks the invariant, and stale replica reads cannot enforce it.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Split stock into 20 rows of 500; decrement a random one, trying others if empty",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Allow selling past zero and refund the extra buyers later",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Keep one row, but use optimistic locking with automatic retries on every version conflict",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Read stock from a replica to reduce load on the primary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "counting-at-scale"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "During checkout, the service locks the inventory row with SELECT ... FOR UPDATE, calls the payment provider (2-5 seconds), then commits. Under sale traffic, requests time out en masse. What is the design error?",
+   "explanation_md": "Answer: A. Holding a hot lock for seconds serialises all buyers behind the payment latency. A short atomic reservation, then payment, then confirm or release keeps lock time in milliseconds. A plain SELECT reintroduces overselling.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A row lock is held across a slow call; reserve first, pay outside it",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "SELECT ... FOR UPDATE should be replaced by a plain SELECT",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The payment provider should be called twice in parallel to reduce latency",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The inventory table should use a larger page size so that more rows fit in memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "transactions-isolation"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Bots buy out limited sneaker drops in milliseconds. Which combination best improves fairness for humans?",
+   "explanation_md": "Answer: A. Fairness is an abuse problem: limit attempts per identity, challenge automated clients, and randomise admission so speed alone does not win. More capacity just lets bots buy faster.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Per-account and per-IP rate limits, bot challenges at entry, and a randomised waiting room",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Raising the stock count so that bots and humans can both buy as many pairs as they want",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Removing the waiting room so humans can click faster",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Moving the sale to a bigger database server",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "rate-limiting"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A sale uses a Redis counter as the inventory gate (DECR, reject if negative). Redis fails over to an async replica that missed the last 200 decrements, and 200 extra units are sold. How should the design prevent overselling?",
+   "explanation_md": "Answer: B. Async replication can lose writes on failover, so Redis is a fast filter, not the source of truth. The durable conditional update decides the final allocation, and the rare purchase that passed the gate but fails the database check is told \"sold out\".",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use a longer TTL on the Redis key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Keep a durable conditional decrement as the final check",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Run DECR twice per purchase",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Disable Redis replication, so that failovers can never happen in the first place",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "replication"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You are designing a concert ticket sale: 50,000 seats, 2 million users at 10:00, users pick specific seats, and payment takes up to 5 minutes. Which design element is most essential to avoid double-selling a seat while users pay?",
+   "explanation_md": "Answer: C. A held state with expiry reserves the seat without long database locks, and only one user's conditional transition from available to held succeeds. A cached seat map is fine for display, but letting payments race double-charges. Five-minute locks block everyone, and pay-first breaks seat choice.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Show seat availability from a CDN-cached seat map and let payment success decide who gets each seat",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Let users pay first, then assign seats in payment order",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "An atomic seat hold (state available → held, with an expiry) before payment, and confirm after",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Lock the seat row with SELECT ... FOR UPDATE for the full 5 minutes of payment",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "design-booking-payments"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After stock reaches zero, the backend still receives 50,000 \"buy\" requests per second, each hitting the inventory service just to learn it is sold out. What is the cheapest effective change?",
+   "explanation_md": "Answer: C. Once the answer is the same for everyone, it can be served from the edge with no backend cost. Scaling for useless requests wastes money, and 500 errors or timeouts trigger client retries that increase load.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Keep the sale page up and let requests time out",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Scale the inventory service horizontally to absorb the sold-out requests",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Publish a sold-out flag to the edge and answer there",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Return a 500 error so clients stop retrying",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "inventory-contention",
+    "overload-control"
+   ],
+   "primary_concept": "inventory-contention",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  }
+ ]
+}

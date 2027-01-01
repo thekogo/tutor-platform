@@ -1,0 +1,33 @@
+type: calculator
+title: "ลองปรับ: NPV เปลี่ยนตามอัตราคิดลด"
+description: >-
+  กราฟ NPV ตามอัตราคิดลดของเครื่องบรรจุภัณฑ์ในตัวอย่าง ปรับอัตราคิดลด กระแสเงินสดต่อปี และเลือกว่าจะนับเงินทุนหมุนเวียนหรือไม่
+  จุดที่เส้นตัดศูนย์คือ IRR
+config:
+  inputs:
+    - {id: k, kind: range, label: อัตราคิดลด, min: 2, max: 20, step: 0.5, default: 10, unit: "%"}
+    - {id: cash, kind: range, label: กระแสเงินสดดำเนินงานต่อปี, min: 1000, max: 2000, step: 50, default: 1400, unit: " พันบาท"}
+    - {id: wc, kind: toggle, label: "นับเงินทุนหมุนเวียน 500 พันบาท (จ่ายปี 0 ได้คืนปี 5)", default: true}
+  values:
+    - {id: nwc, formula: 500 * wc}
+    - {id: outlay, label: จ่ายปีที่ 0, formula: 5000 + nwc, unit: " พันบาท"}
+    - {id: npv, label: NPV, formula: "-outlay + sum(t, 1, 5, cash / (1 + k / 100)^t) + nwc / (1 + k / 100)^5", unit: " พันบาท"}
+    - {id: irr, label: IRR, formula: "100 * root(r, -0.5, 1, -outlay + sum(t, 1, 5, cash / (1 + r)^t) + nwc / (1 + r)^5)", digits: 1, unit: "%"}
+    - {id: payback, label: Payback, formula: "if(cash * 5 >= outlay, outlay / cash, 0 / 0)", digits: 2, unit: " ปี", none: ไม่คืนทุนใน 5 ปี}
+  chart:
+    kind: line
+    x: {label: อัตราคิดลด, unit: "%", digits: 1, min: 0, max: 20}
+    y: {label: NPV, unit: " พันบาท", min: -3000, max: 5000}
+    series:
+      - {label: NPV, formula: "-outlay + sum(t, 1, 5, cash / (1 + x / 100)^t) + nwc / (1 + x / 100)^5"}
+    marks:
+      - {x: irr, y: 0, label: IRR}
+      - {x: k, label: อัตราคิดลด}
+  messages:
+    - {when: npv > 300, tone: ok, text: "NPV {{npv}} เป็นบวกชัดเจน IRR {{irr}} สูงกว่าอัตราคิดลด {{k}}"}
+    - {when: npv >= 0, tone: info, text: "NPV {{npv}} ผ่านแต่บาง อัตราคิดลดหรือกระแสเงินสดขยับเพียงเล็กน้อยก็พลิกได้"}
+    - {tone: error, text: "NPV {{npv}} ติดลบ เพราะ IRR {{irr}} ต่ำกว่าผลตอบแทนที่ต้องการ {{k}} แม้จะคืนทุนได้ก็ไม่ควรรับ"}
+cases:
+  - {values: {npv: 118, irr: 10.8, payback: 3.93, outlay: 5500}, tone: info}
+  - {with: {wc: false}, values: {npv: 307}}
+  - {with: {k: 12}, values: {npv: -170}, tone: error}

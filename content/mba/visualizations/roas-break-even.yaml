@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับ: โฆษณานี้กำไรจริงไหม"
+description: >-
+  จากเงินโฆษณา 200,000 บาทที่ได้ 2 ล้าน impressions ไปถึงกำไร ปรับ CTR CVR ค่าสั่งซื้อเฉลี่ย และ gross margin แล้วเทียบ ROAS กับจุดคุ้มทุน
+config:
+  inputs:
+    - {id: ctr, kind: range, label: CTR, min: 0.5, max: 4, step: 0.1, default: 1.5, unit: "%"}
+    - {id: cvr, kind: range, label: CVR, min: 0.5, max: 5, step: 0.1, default: 2, unit: "%"}
+    - {id: aov, kind: range, label: ค่าสั่งซื้อเฉลี่ย, min: 300, max: 2000, step: 100, default: 900, unit: " บาท"}
+    - {id: gm, kind: range, label: gross margin, min: 10, max: 80, step: 5, default: 40, unit: "%"}
+  values:
+    - {id: clicks, label: คลิก, formula: 20000 * ctr}
+    - {id: orders, label: คำสั่งซื้อ, formula: clicks * cvr / 100}
+    - {id: cac, label: CAC, formula: 200000 / orders, unit: " บาท"}
+    - {id: roas, label: ROAS, formula: orders * aov / 200000, digits: 2}
+    - {id: be, label: ROAS คุ้มทุน, formula: 100 / gm, digits: 2}
+    - {id: profit, label: กำไรหลังโฆษณา, formula: orders * aov * gm / 100 - 200000, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: CVR, unit: "%", digits: 1, min: 0.5, max: 5}
+    y: {label: ROAS, digits: 2, min: 0, max: 10}
+    series: [{label: ROAS, formula: 20000 * ctr * x / 100 * aov / 200000}]
+    marks: [{x: cvr, y: roas, label: ตอนนี้}]
+    references: [{at: be, label: คุ้มทุน}]
+  messages:
+    - {when: profit < 0 and roas > 1, tone: error, text: "ROAS {{roas}} ดูเหมือนได้เงินคืนมากกว่าที่จ่าย แต่ margin แค่ {{gm}} ต้องได้ {{be}} จึงคุ้ม ตอนนี้ขาดทุน {{profit}}"}
+    - {when: profit < 0, tone: error, text: "ขายได้ไม่ถึงค่าโฆษณาด้วยซ้ำ"}
+    - {when: profit < 40000, tone: info, text: "กำไรบาง {{profit}} CTR หรือ CVR ตกนิดเดียวก็ขาดทุน เว้นแต่ลูกค้าจะกลับมาซื้อซ้ำ"}
+    - {tone: ok, text: "กำไรหลังโฆษณา {{profit}} ลองเพิ่ม CTR กับ CVR ในสัดส่วนเท่ากันดู ผลต่อคำสั่งซื้อเท่ากัน เลือกทำอันที่แก้ถูกกว่า"}
+cases:
+  - {values: {clicks: 30000, orders: 600, cac: 333, roas: 2.7, be: 2.5, profit: 16000}, tone: info}
+  - {with: {gm: 30}, values: {be: 3.33, profit: -38000}, tone: error}

@@ -1,0 +1,37 @@
+type: calculator
+title: "ลองซื้อเครื่องเพิ่ม: คอขวดย้ายไปไหน"
+description: >-
+  กำลังผลิตของสายน้ำพริกสี่ขั้นตอนเทียบกับความต้องการ ปรับกำลังผลิตแต่ละขั้น แล้วดูคอขวด output ของทั้งสาย และ utilization ของคอขวด
+config:
+  inputs:
+    - {id: a, kind: range, label: เตรียมวัตถุดิบ, min: 50, max: 150, step: 5, default: 120, unit: " กล่อง/ชม."}
+    - {id: b, kind: range, label: ผสม, min: 50, max: 150, step: 5, default: 90, unit: " กล่อง/ชม."}
+    - {id: c, kind: range, label: บรรจุ, min: 50, max: 150, step: 5, default: 75, unit: " กล่อง/ชม."}
+    - {id: d, kind: range, label: ติดฉลาก, min: 50, max: 150, step: 5, default: 100, unit: " กล่อง/ชม."}
+    - {id: dem, kind: range, label: ความต้องการ, min: 50, max: 150, step: 5, default: 80, unit: " กล่อง/ชม."}
+  values:
+    - {id: cap, label: กำลังผลิตของทั้งสาย, formula: "min(a, b, c, d)", unit: " กล่อง/ชม."}
+    - {id: out, label: output จริง, formula: "min(cap, dem)", unit: " กล่อง/ชม."}
+    - {id: util, label: utilization ของคอขวด, formula: out / cap * 100, digits: 1, unit: "%"}
+    - {id: short, label: ความต้องการที่ตอบไม่ได้, formula: dem - out, unit: " กล่อง/ชม."}
+  chart:
+    kind: bar
+    label: กำลังผลิตของแต่ละขั้น
+    unit: " กล่อง/ชม."
+    min: 0
+    max: 150
+    highlight: คอขวด
+    references: [{at: dem, label: ความต้องการ}]
+    bars:
+      - {label: เตรียมวัตถุดิบ, to: a, highlight: a == cap}
+      - {label: ผสม, to: b, highlight: b == cap}
+      - {label: บรรจุ, to: c, highlight: c == cap}
+      - {label: ติดฉลาก, to: d, highlight: d == cap}
+  messages:
+    - {when: short > 0, tone: error, text: "ทั้งสายได้แค่ {{cap}} ตามขั้นที่ช้าที่สุด เพิ่มเครื่องในขั้นอื่นไม่ช่วยเลย และเมื่อแก้คอขวดแล้ว มันจะย้ายไปขั้นที่ช้ารองลงมา"}
+    - {when: util > 90, tone: info, text: "ตอบความต้องการได้พอดี แต่คอขวดทำงาน {{util}} ของเวลา ความผันผวนเล็กน้อยก็ทำให้งานค้าง"}
+    - {tone: ok, text: "กำลังผลิตเหลือพอ ตอนนี้สิ่งที่จำกัด output คือความต้องการ ไม่ใช่เครื่องจักร"}
+cases:
+  - {values: {cap: 75, out: 75, util: 100, short: 5}, tone: error}
+  - {with: {c: 95, dem: 100}, values: {cap: 90, out: 90}}
+  - {with: {d: 130}, values: {out: 75}}

@@ -1,0 +1,29 @@
+type: calculator
+title: "ลองปรับ: retention มีค่าแค่ไหน"
+description: >-
+  มูลค่าตลอดอายุลูกค้า (CLV) ของแอปฟิตดีตามอัตรารักษาลูกค้า ปรับอัตรารักษา margin ต่อปี อัตราคิดลด และต้นทุนหาลูกค้า (CAC)
+config:
+  inputs:
+    - {id: r, kind: range, label: อัตรารักษา, min: 40, max: 95, step: 1, default: 80, unit: "%"}
+    - {id: m, kind: range, label: margin ต่อปี, min: 300, max: 1200, step: 50, default: 600, unit: " บาท"}
+    - {id: k, kind: range, label: อัตราคิดลด, min: 5, max: 20, step: 1, default: 10, unit: "%"}
+    - {id: cac, kind: range, label: CAC, min: 300, max: 3000, step: 100, default: 1500, unit: " บาท"}
+  values:
+    - {id: clv, label: CLV, formula: m / (1 + k / 100 - r / 100), unit: " บาท"}
+    - {id: net, label: CLV − CAC, formula: clv - cac, unit: " บาท"}
+    - {id: ratio, label: CLV/CAC, formula: clv / cac, digits: 2, unit: " เท่า"}
+  chart:
+    kind: line
+    x: {label: อัตรารักษา, unit: "%", digits: 1, min: 40, max: 95}
+    y: {label: CLV, unit: " บาท", min: 0, max: 8000}
+    series: [{label: CLV, formula: m / (1 + k / 100 - x / 100)}]
+    marks: [{x: r, y: clv, label: ตอนนี้}]
+    references: [{at: cac, label: CAC}, {at: 3 * cac, label: 3 เท่าของ CAC}]
+  messages:
+    - {when: net < 0, tone: error, text: "หาลูกค้ามาหนึ่งคนขาดทุน {{net}} ยิ่งโตยิ่งเสียเงิน ต้องแก้ retention หรือ CAC ก่อนเพิ่มงบ"}
+    - {when: ratio < 3, tone: info, text: "CLV/CAC {{ratio}} คุ้มแต่บางกว่าเกณฑ์ 3 เท่า ลองเพิ่มอัตรารักษาทีละ 5 จุด แต่ละครั้งได้ CLV เพิ่มมากกว่าครั้งก่อน"}
+    - {tone: ok, text: "CLV/CAC {{ratio}} ผ่านเกณฑ์ 3 เท่า มีที่ให้ลงทุนหาลูกค้าเพิ่ม"}
+cases:
+  - {values: {clv: 2000, net: 500, ratio: 1.33}, tone: info}
+  - {with: {r: 85}, values: {clv: 2400}}
+  - {with: {cac: 1200}, values: {ratio: 1.67}}

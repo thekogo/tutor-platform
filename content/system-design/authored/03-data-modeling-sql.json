@@ -1,0 +1,1617 @@
+{
+ "lessons": [
+  {
+   "concept": "relational-modeling",
+   "body_md": "# Relational data modeling, schema evolution and soft delete\n\nThe data model outlives the code that uses it. A good relational model makes invariants enforceable by the database and the main queries cheap.\n\n## Key ideas\n\n**Entities and relationships.** Start from the nouns in the requirements (user, link, click) and how they relate:\n- *1:N*: a foreign key on the \"many\" side (`links.owner_id → users.id`).\n- *N:M*: a join table (`follows(follower_id, followee_id)` with a composite primary key).\n- *1:1*: same table, or a separate table when one side is optional or large.\n\n**Keys and constraints.** Every table needs a primary key. Use `UNIQUE`, `NOT NULL`, `CHECK` and foreign keys to make invalid states unrepresentable. A unique constraint is the cheapest way to enforce \"no duplicate alias\" under concurrency.\n\n**Normalisation.** Store each fact once (roughly third normal form), so an update changes one row and cannot leave copies inconsistent. Then **denormalise deliberately** for hot read paths, for example a `comment_count` column on posts or a precomputed timeline. Every copy is something you must keep in sync (transactionally, via triggers, or asynchronously).\n\n**Schema evolution.** Production schemas change while traffic flows. Safe changes are *additive*: add a nullable column or a new table. Unsafe changes (renaming or dropping a column, changing a type) use **expand-contract**:\n1. Expand: add the new column; write to both old and new.\n2. Backfill old rows in batches.\n3. Switch reads to the new column.\n4. Contract: stop writing the old column, then drop it.\n\n**Soft delete.** Mark rows with `deleted_at` instead of removing them, so mistakes are reversible and history is auditable. Costs: every query must filter `deleted_at IS NULL` (easy to forget), unique constraints must account for deleted rows (use a partial unique index `WHERE deleted_at IS NULL`), tables grow, and privacy laws may require real deletion eventually.\n\n## Example\n\n```sql\nCREATE TABLE users  (id BIGINT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created_at TIMESTAMPTZ NOT NULL);\nCREATE TABLE links  (code TEXT PRIMARY KEY, owner_id BIGINT NOT NULL REFERENCES users(id),\n                     url TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, deleted_at TIMESTAMPTZ);\nCREATE INDEX links_owner ON links(owner_id, created_at DESC);\nCREATE TABLE tags (id BIGINT PRIMARY KEY, name TEXT NOT NULL UNIQUE);\nCREATE TABLE link_tags (code TEXT REFERENCES links(code), tag_id BIGINT REFERENCES tags(id),\n                        PRIMARY KEY (code, tag_id));\n```\n\nThe primary key on `code` enforces uniqueness. The index supports \"my links, newest first\". The join table models N:M tags.\n\n## Tradeoffs\n\nNormalised schemas are easy to keep correct but may need joins on reads. Denormalised schemas read fast but need write-time work to stay consistent. Soft delete buys safety at the cost of query discipline and storage.\n\n## Common mistakes\n\n- Storing lists in a comma-separated column instead of a join table.\n- Relying on application checks instead of constraints for uniqueness.\n- Renaming a column in one deploy while old code still reads it.\n- Soft delete without partial unique indexes, so a deleted user's email blocks re-registration.\n\n## In an interview\n\nWrite the 3-5 core tables with primary keys, key columns and the indexes for the main queries. Point out which constraint enforces which invariant. One-liner: *model entities and relationships, let constraints enforce invariants, denormalise only for a measured read path, and evolve schemas expand-then-contract.*\n"
+  },
+  {
+   "concept": "indexing-btree",
+   "body_md": "# Indexes, B-trees, query planning and keyset pagination\n\nAn index turns \"scan every row\" into \"walk a few pages\". Knowing how B-tree indexes work lets you predict which queries are fast and which will melt the database.\n\n## Key ideas\n\n**B-trees.** A B-tree is a balanced tree of fixed-size pages (often 8-16 KB). Each internal page holds hundreds of keys and child pointers, so the tree is shallow: with a fan-out of ~500, three or four levels index billions of rows. A lookup reads one page per level, and the top levels are usually cached in memory. Leaves are linked in key order, so **range scans** (`BETWEEN`, `ORDER BY ... LIMIT`) are efficient.\n\n**Composite indexes.** An index on `(a, b, c)` is sorted by a, then b, then c. It serves queries that filter on a *prefix*: `a`, or `a, b`, or `a, b, c`. It cannot efficiently serve a filter on `b` alone. Put **equality columns first, then the range or sort column**: for `WHERE user_id = ? AND created_at > ? ORDER BY created_at`, use `(user_id, created_at)`.\n\n**Covering indexes.** If the index contains every column the query needs, the database can answer from the index without visiting the table (an \"index-only scan\").\n\n**Costs of indexes.** Each index must be updated on every insert, update and delete of the indexed columns, and takes space. Index what your queries need, not every column.\n\n**Query planning.** The planner estimates the cost of alternatives (sequential scan, index scan, join orders and algorithms) from table statistics. `EXPLAIN ANALYZE` shows the chosen plan and actual row counts. Red flags: a sequential scan on a large table for a selective filter, or estimated rows wildly different from actual rows (stale statistics). Low-selectivity filters (`status = 'active'` matching 90% of rows) often correctly use a scan.\n\n**Keyset pagination.** `OFFSET 100000 LIMIT 20` still reads and discards 100,000 rows, and results shift when rows are inserted. Keyset (cursor) pagination remembers the last row's sort key and seeks:\n\n```sql\nSELECT * FROM posts WHERE (created_at, id) < (:last_created_at, :last_id)\nORDER BY created_at DESC, id DESC LIMIT 20;\n```\n\nWith an index on `(created_at, id)`, every page costs the same. The `id` tie-breaker makes the order unique.\n\n## Example\n\nA `clicks` table has 2 billion rows. The query `SELECT count(*) FROM clicks WHERE link_code = 'abc' AND ts >= now() - interval '7 days'` takes 40 s with a sequential scan. An index on `(link_code, ts)` lets the database seek to `('abc', 7 days ago)` and scan only that link's recent entries: milliseconds. An index on `(ts, link_code)` would be much worse, because it would scan all clicks of the last 7 days and filter by link.\n\n## Tradeoffs\n\nMore indexes mean faster reads and slower writes plus more storage. B-trees are excellent for point and range reads, and they suffer under very heavy random write loads (see LSM trees).\n\n## Common mistakes\n\n- Composite index columns in the wrong order (range column first).\n- Wrapping the indexed column in a function (`WHERE lower(email) = ?` cannot use a plain index on `email`; use an expression index).\n- OFFSET pagination for infinite scroll.\n- Adding an index for every column \"just in case\".\n\n## In an interview\n\nFor each main query in your design, name the index that serves it. Mention cursor pagination for feeds and lists. One-liner: *equality columns first, then range; one index per real query; seek with a cursor instead of skipping with OFFSET.*\n"
+  },
+  {
+   "concept": "transactions-isolation",
+   "body_md": "# Transactions, isolation levels, locking and MVCC\n\nTransactions let a group of reads and writes behave as one unit: all or nothing (atomicity), and isolated from concurrent transactions to a degree you choose. Choosing that degree means knowing which anomalies you need to prevent.\n\n## Key ideas\n\n**ACID.** Atomicity (all or nothing), Consistency (constraints hold), Isolation (concurrent transactions do not interfere, to some level), Durability (committed data survives crashes, via the WAL).\n\n**Anomalies.**\n- *Dirty read*: seeing another transaction's uncommitted write.\n- *Non-repeatable read*: reading the same row twice and getting different values.\n- *Lost update*: two read-modify-write cycles overlap; one overwrites the other (`balance = 100 + 10` and `balance = 100 + 20` → 120 instead of 130).\n- *Write skew*: two transactions read overlapping data, each makes a decision, and each writes a *different* row. Example: two on-call doctors both see \"2 on call\", both go off call, and now nobody is on call.\n- *Phantom*: a query's result set changes because another transaction inserted matching rows.\n\n**Isolation levels** (SQL standard names; engines differ):\n- *Read committed* (PostgreSQL default): no dirty reads; lost updates and write skew are possible.\n- *Repeatable read / snapshot isolation*: each transaction sees a consistent snapshot. PostgreSQL detects some lost updates at this level; write skew is still possible.\n- *Serializable*: the result equals some serial order. It prevents everything, at the cost of aborts (retry needed) or locking.\n\n**Tools for read-modify-write.**\n- Atomic updates: `UPDATE accounts SET balance = balance + 10 WHERE id = 1`. This is the simplest fix for lost updates.\n- Pessimistic locking: `SELECT ... FOR UPDATE` locks the rows you read until commit.\n- Optimistic concurrency: a `version` column; `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`. If 0 rows are updated, someone else won, so re-read and retry. Good when conflicts are rare.\n- Conditional updates: `UPDATE seats SET holder = ? WHERE id = ? AND holder IS NULL`.\n\n**MVCC.** Multi-version concurrency control keeps several versions of a row. Readers see the version that matches their snapshot, so **readers do not block writers and writers do not block readers**. Old versions must be cleaned up later (vacuum in PostgreSQL). Long-running transactions hold back that cleanup and cause table bloat.\n\n**Deadlocks.** Two transactions each hold a lock the other wants. Databases detect this and abort one. Lock rows in a consistent order to avoid it, and keep transactions short.\n\n## Example\n\nSelling the last ticket under read committed:\n```\nT1: SELECT stock FROM items WHERE id=7;  -- 1\nT2: SELECT stock FROM items WHERE id=7;  -- 1\nT1: UPDATE items SET stock = 0 WHERE id=7; COMMIT;\nT2: UPDATE items SET stock = 0 WHERE id=7; COMMIT;   -- sold twice\n```\nFix: `UPDATE items SET stock = stock - 1 WHERE id = 7 AND stock > 0` and check that one row was affected. The check and the write become one atomic statement.\n\n## Tradeoffs\n\nStronger isolation means fewer bugs but more contention, aborts and retries. Pessimistic locks suit high-conflict hot rows. Optimistic concurrency suits low-conflict workloads and long user think-time (never hold a lock while a user edits a form).\n\n## Common mistakes\n\n- Read-then-write in application code without a lock, condition or version check.\n- Assuming \"transaction\" means serializable. Most defaults are read committed.\n- Holding transactions open across network calls or user interaction.\n- Not retrying serialization failures.\n\n## In an interview\n\nWhen two users can touch the same data (inventory, balances, seats), name the anomaly and the fix: atomic conditional update, `FOR UPDATE`, or version check. One-liner: *name the anomaly, then pick the cheapest mechanism that prevents it, and keep transactions short.*\n"
+  },
+  {
+   "concept": "relational-scaling",
+   "body_md": "# Scaling a relational database: replicas, ticket servers and online changes\n\nA single well-tuned relational database goes a long way, often to tens of thousands of queries per second and terabytes of data. When it is not enough, scale in a deliberate order.\n\n## Key ideas\n\n**1. Optimise first.** Add the right indexes, fix N+1 query patterns, use connection pooling (a pooler such as PgBouncer in front of PostgreSQL), and cache hot reads. These are cheaper than any distributed setup.\n\n**2. Vertical scaling.** More RAM, so the working set fits in the buffer cache, and faster NVMe disks.\n\n**3. Read replicas.** The primary streams its write-ahead log to replicas, which serve reads. This scales read throughput and provides failover candidates. The catch is **replication lag** (usually milliseconds, sometimes seconds under load). A user who writes and then immediately reads from a replica may not see their own write. Fixes:\n- *Read-your-writes*: read from the primary for a short time after a user writes, or for that user's own data.\n- Track the replication position (LSN) written by the user and read from a replica only once it has caught up.\n\n**4. Functional partitioning.** Move unrelated tables (for example, analytics, sessions) into separate databases.\n\n**5. Sharding.** Split rows of one table across databases by a partition key. This scales writes and storage, but cross-shard joins and transactions become hard (see the sharding Concept).\n\n**ID generation without one global sequence.** Auto-increment does not work across shards. Options:\n- A **ticket server**: a dedicated database whose only job is handing out IDs (Flickr's approach used two MySQL servers, one issuing odd and one issuing even numbers, for redundancy).\n- Fetching **ID blocks** (a service hands each app server a range of 1,000 IDs at a time).\n- Decentralised schemes such as Snowflake or UUIDs (see distributed IDs).\n\n**Online schema and index changes.** On a large table, a plain `CREATE INDEX` or `ALTER TABLE` may lock writes for minutes or hours. Use online methods: `CREATE INDEX CONCURRENTLY` in PostgreSQL, online DDL or tools like gh-ost/pt-online-schema-change for MySQL (which copy into a shadow table and swap), and expand-contract for column changes. Backfills run in small batches with throttling so replicas do not fall behind.\n\n## Example\n\nA forum database is at 85% CPU with 20k reads/s and 800 writes/s. Steps: add two missing indexes (CPU falls to 50%), add a Redis cache for thread pages (reads to the DB fall to 6k/s), add two replicas for search and listing pages. Posting a reply reads the thread back from the primary for 5 seconds after a write, so users always see their own reply. Sharding is not needed: the writes are low.\n\n## Tradeoffs\n\nReplicas are cheap read scaling but bring lag and failover complexity. Ticket servers are simple but a central dependency (make them redundant). Online DDL tools are safe but slow, and need disk space for a table copy.\n\n## Common mistakes\n\n- Sharding before using indexes, caching and replicas.\n- Reading from replicas right after a write and showing users stale data.\n- Running a blocking `ALTER TABLE` on a big table during business hours.\n- Backfilling millions of rows in one transaction.\n- Using too many direct connections (each PostgreSQL connection is a process) instead of a pooler.\n\n## In an interview\n\nSay the order: \"index and cache, then scale up, then replicas for reads with read-your-writes handling, then shard if writes or size demand it.\" One-liner: *optimise, scale up, replicate reads, shard last, and change schemas online.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "Users can follow many users, and each user can be followed by many users. How should this be modeled in a relational database?",
+   "explanation_md": "Answer: A. A many-to-many relationship needs a join table. The composite primary key stops duplicate follows, and indexes on both columns serve \"who do I follow\" and \"who follows me\". Comma-separated lists cannot be indexed or constrained properly, and a table per user is unmanageable.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A join table follows(follower_id, followee_id) with a composite primary key",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A followers column on users storing a comma-separated list of user IDs",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A single followee_id column on the users table pointing at one other user",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A separate table per user, created on sign-up, listing everyone that user follows",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 1,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the main purpose of **normalisation**?",
+   "explanation_md": "Answer: B. Normalisation removes redundancy and the update anomalies it causes. It often adds joins rather than making every query faster, and it does not mean splitting tables per column.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Making every query faster by avoiding indexes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Storing each fact once, so updates cannot leave inconsistent copies",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Converting all text columns to numeric codes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Splitting every table into one table per column so that each column can be cached and scaled independently",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which database feature is the most reliable way to guarantee that no two users register the same email address?",
+   "explanation_md": "Answer: D. A unique constraint is enforced atomically by the database, even under concurrent inserts. An application check has a race window between the read and the insert, and a nightly cleanup lets duplicates exist for hours.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A check in application code that searches for the email before inserting",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "An index on the email column without any uniqueness constraint",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A nightly job that finds duplicate emails and deletes the newer account",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A UNIQUE constraint on the email column",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a typical benefit of **soft delete** (a deleted_at column instead of DELETE)?",
+   "explanation_md": "Answer: C. Soft delete keeps rows so mistakes are reversible and history is auditable. It makes queries more complex (every query must filter deleted rows), grows tables, and does not satisfy erasure laws on its own.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Queries become simpler because they no longer need any WHERE clause to exclude data",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Tables shrink over time",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Deleted rows can be restored and remain available for audit",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It satisfies every legal requirement to erase personal data on request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An app uses soft delete on users and has a UNIQUE constraint on email. A user deletes their account and later tries to sign up again with the same email, which fails. What is the best fix?",
+   "explanation_md": "Answer: D. A partial unique index enforces uniqueness among live rows only, so a deleted row no longer blocks the email. Dropping the constraint allows real duplicates. Special-casing hard deletes complicates the model and loses the audit trail.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Change soft delete to a hard delete only for users who want to re-register later",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Drop the unique constraint on email entirely",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Ask the user to choose a different email address when they sign up again, since the old one stays reserved",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Replace the constraint with a partial unique index on email WHERE deleted_at IS NULL",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A blog's post list shows each post's comment count, and listing queries run 5,000 times/s. Counting comments with a JOIN and GROUP BY on every request is slow. What is the most reasonable change?",
+   "explanation_md": "Answer: C. A deliberately denormalised counter makes the hot read a single-row lookup, and the update cost lands on the much rarer comment writes. JSON arrays make comments hard to query and update, and dropping the foreign key does not speed up counting.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Remove comment counts from the list page, since counting comments is always too expensive at any scale",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Move comments into a JSON array inside each post row",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Add a denormalised comment_count column updated when comments change",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Drop the foreign key from comments to posts to speed up the join",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You must rename the column `fullname` to `display_name` on a busy table with zero downtime, while old and new app versions run side by side during the deploy. What is the right first step?",
+   "explanation_md": "Answer: A. Expand-contract starts by adding the new column and dual-writing, so old code (reading fullname) and new code both work. After a backfill and a read switch, the old column is dropped. An in-place rename breaks whichever code version is still running.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add display_name, and have the new code write both columns",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Deploy code that reads only display_name, then add the column afterwards once all the servers have switched",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Run ALTER TABLE ... RENAME COLUMN and deploy the new code at the same moment",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Drop fullname and add display_name in a single transaction during low traffic",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling",
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An e-commerce site stores the product price on each order line instead of only referencing the product's current price. Why is this duplication correct?",
+   "explanation_md": "Answer: D. The price at the time of purchase is a different fact from the current price, so storing it is not redundancy but historical correctness. It is not about join speed, and it uses slightly more storage, not less.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It avoids a join, which is always too slow in relational databases",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It saves storage compared with storing only the product ID and reading the price later",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Normalisation rules require every table to have a price column",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The order must record the price paid then, which must not change when the product price changes",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team adds soft delete to their `projects` table. A month later, users report that deleted projects still appear in search results and in a billing report. What went wrong?",
+   "explanation_md": "Answer: B. Soft delete makes every query responsible for excluding deleted rows, and forgetting one is the classic failure. Views, default scopes or row-level policies help. Vacuum and unique constraints are unrelated.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The deleted_at column was added with the wrong data type, so the timestamps are not compared correctly",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Some queries do not filter on deleted_at IS NULL, so deleted rows leak into results",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The search index needs a UNIQUE constraint",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Soft delete only takes effect after a vacuum runs",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A link-shortener schema has `links(code PK, owner_id, url, created_at)`. The main queries are \"redirect by code\" (very hot) and \"list my links, newest first, 50 per page\". Which additional index best serves the second query?",
+   "explanation_md": "Answer: B. The query filters on owner_id (equality) and sorts by created_at, so (owner_id, created_at) lets the database seek to the owner and read rows already in order. Putting created_at first would scan everyone's recent links, and the primary key on code does not help an owner-based query.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "An index on url, since owners usually remember the destination of each link better than its code",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "An index on (owner_id, created_at DESC)",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "No index; the primary key on code already makes every lookup fast",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "An index on (created_at, owner_id)",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling",
+    "indexing-btree"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A post's like count is shown on every view (50,000 views/s) and likes arrive at 2,000/s, with a few viral posts receiving most of them. The exact count may be a few seconds stale. Which design is best?",
+   "explanation_md": "Answer: A. Like rows preserve \"who liked\" and prevent double likes, and an asynchronously batched counter gives cheap reads without a hot row taking thousands of updates per second. Counting on every view is too expensive, synchronous increments contend on viral posts, and count-only loses the data needed to unlike or dedupe.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Store likes as rows, and update a denormalised count asynchronously in batches",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "COUNT(*) the likes table on every view, since the count is then always exactly correct",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Store only the count and no like rows, since individual likes are rarely queried",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Increment a like_count column on the post row synchronously inside each like request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling",
+    "counting-at-scale"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A table stores a `tags` column as a comma-separated string such as \"go,databases,sql\". A new feature must list all posts tagged \"sql\", and rename the tag \"golang\" to \"go\" everywhere. Why is this schema the problem?",
+   "explanation_md": "Answer: C. Searching inside a delimited string needs pattern matching that cannot use a normal index, and renaming means rewriting every matching string. A tags table plus a post_tags join table makes \"posts with tag X\" an index lookup and a rename a one-row update. A full-text index helps search but not the rename.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Comma-separated strings use too much storage compared with a join table, which slows down every query",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The tags should be stored in uppercase, so comparisons are faster",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Tags inside a string cannot be indexed or updated as individual values; a join table fixes both",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The column needs a full-text index; with one, both the lookup and the rename are efficient",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-modeling"
+   ],
+   "primary_concept": "relational-modeling",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why can a B-tree index find one row among a billion with only a few page reads?",
+   "explanation_md": "Answer: A. High fan-out (hundreds of keys per page) keeps a B-tree very shallow: 500⁴ is about 62 billion. A lookup reads one page per level, and the upper levels are usually cached. B-trees are ordered trees, not hash tables, and they do not keep every row in memory.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each page holds hundreds of keys, so the tree is only 3-4 levels deep",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The rows are compressed so that a billion of them fit in one page",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The index keeps every row in RAM at all times",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "B-trees hash the key directly to the row's disk address, so a lookup needs only one read whatever the table size",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A table has a composite index on (country, city, street). Which filter **cannot** use this index efficiently?",
+   "explanation_md": "Answer: B. A composite index is sorted by its leftmost column first, so it only serves filters on a prefix of its columns. Filtering on city alone skips country, so the index cannot seek to the matching rows.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "WHERE country = 'FR' AND city = 'Lyon' AND street = 'Rue X'",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "WHERE city = 'Lyon'",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "WHERE country = 'FR' AND city = 'Lyon'",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "WHERE country = 'FR'",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a cost of adding an index to a table?",
+   "explanation_md": "Answer: A. Indexes speed reads but add write work and storage. That is why you index for real queries rather than every column. They do not make reads slower or block queries.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Every insert, delete and update of indexed columns must also update the index",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Each index doubles the size of every row stored in the table itself",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Reads that use the index become slower than a full table scan",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The table can no longer be queried while the index exists",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does a **covering index** allow?",
+   "explanation_md": "Answer: C. When the index contains every column the query needs, the database performs an index-only scan and skips the table lookups. It does not span tables or index columns automatically.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Indexing every column of a table automatically whenever a new column is added",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Locking the whole table during reads",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Answering a query from the index alone, without reading the table rows",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Covering several tables with one index",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A query runs often: `SELECT * FROM orders WHERE customer_id = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 20`. Which index fits best?",
+   "explanation_md": "Answer: D. Equality column first, then the range/sort column: the database seeks to the customer and reads their orders already sorted by date, stopping after 20. With created_at first it must scan everyone's recent orders. Two single-column indexes cannot give a sorted, seek-only access path.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "(created_at, customer_id)",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "(created_at) alone, since the date filter and the ORDER BY both use that column and the customer filter is cheap",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Two separate indexes, one on customer_id and one on created_at",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "(customer_id, created_at)",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An infinite-scroll API uses `ORDER BY id LIMIT 20 OFFSET :n`. Page 1 is fast, but at page 5,000 each request takes 2 seconds, and users sometimes see duplicate items. What is the best fix?",
+   "explanation_md": "Answer: C. OFFSET still reads and discards all skipped rows, and inserts shift the window, causing duplicates. Seeking from the last seen key uses the index directly, so every page costs the same and the order is stable. id is already the primary key, so another index adds nothing.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add an index on id, since OFFSET queries ignore the primary key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Cache every page of results",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Keyset pagination with WHERE id < :last_id ORDER BY id DESC LIMIT 20",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Increase the page size to 500, so that users reach deep pages in far fewer requests and the database works less",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A table has an index on `email`, but `SELECT * FROM users WHERE lower(email) = 'ann@x.com'` does a full table scan. Why?",
+   "explanation_md": "Answer: D. The index stores raw email values, not lower(email), so the planner cannot seek with it. An expression index on lower(email), or normalising emails on write, fixes it. Text columns are indexed normally.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The planner always prefers full scans for queries that return only a single row from the table",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Indexes are never used for text columns, only for numeric ones",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The index must be rebuilt every time a new row is inserted",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The filter applies a function to the column, so the plain index on email does not match",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "`EXPLAIN ANALYZE` shows the planner estimated 10 rows for a filter that actually returned 2 million, and it chose a nested-loop join that ran for minutes. What is the most likely cause?",
+   "explanation_md": "Answer: C. The planner picks plans from row estimates. A 200,000× misestimate points to outdated statistics (run ANALYZE) or correlated columns it cannot model. Nested loops are excellent for small inputs, which is exactly why a bad estimate leads the planner to choose them.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Nested-loop joins are always the slowest algorithm and should be disabled in production",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The table has too many indexes, which confuses the planner into picking nested loops",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Stale or missing table statistics",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The query is too short for the planner to optimise",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A `tasks` table has 50 million rows, and 95% have status = 'done'. Queries mostly look for the few 'pending' tasks. Which index is most efficient?",
+   "explanation_md": "Answer: B. A partial index contains only the rare pending rows, so it is tiny, cheap to maintain and fast to search. A full index on status would mostly index 'done' rows that queries never ask for, and a full scan reads 50 million rows to find a few.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "An index on every column of the table, so that whatever filter the queries use there is always an index ready for it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A partial index on created_at WHERE status = 'pending'",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "No index; full scans are fine because most rows are done",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A plain index on status",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A B-tree index has 16 KB pages and each internal page holds about 1,000 keys. Roughly how many levels are needed to index **1 billion** rows (counting the leaf level)?",
+   "explanation_md": "Answer: A. Each level multiplies reachable entries by about 1,000, and 1,000³ = 10⁹, so about 3 levels suffice. Thirty levels would be a binary tree (log₂ 10⁹ ≈ 30). High fan-out is why B-tree lookups need so few page reads.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 3 levels",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 10 levels",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1 level",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 30 levels",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A feed is sorted by created_at DESC. Many posts share the same created_at value (to the second), and cursor pagination using only created_at sometimes skips or repeats posts. What is the correct cursor design?",
+   "explanation_md": "Answer: B. A cursor needs a unique, total order. Adding the id as a tie-breaker makes the sort deterministic, so \"after (t, id)\" never skips or repeats. Rounding creates more ties, and a page number reintroduces OFFSET's problems.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Store the page number in the cursor instead of a key",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Sort by (created_at, id) and use both as the cursor, with an index on (created_at, id)",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Use OFFSET, but only for posts that share the same created_at value",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Round created_at to the minute so that the ties are grouped together more predictably for clients",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "indexing-btree"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A write-heavy events table (30,000 inserts/s) has 9 secondary indexes added over time \"for reporting\". Insert latency has tripled and disk I/O is saturated, while most reports run once a day. What is the best fix?",
+   "explanation_md": "Answer: D. Each secondary index adds write I/O to every insert. Indexes serving only daily reports cost far more than they return on the OLTP primary. Moving reporting to a replica or warehouse keeps those indexes off the hot write path. More or wider indexes make inserts even slower.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add a tenth index on the insert timestamp so inserts can find their position faster",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Convert every index to a covering index",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Increase the page size so each index stores more keys and needs fewer updates per insert overall",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Drop indexes that no frequent query uses, and run the reports on a replica or warehouse with its own indexes",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "indexing-btree",
+    "relational-scaling"
+   ],
+   "primary_concept": "indexing-btree",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **lost update**?",
+   "explanation_md": "Answer: C. Two transactions read the same value, both compute a new value, and the second write discards the first. Rollbacks and crash loss are different failures.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "An update that fails because the target row was deleted first",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A write that is rolled back because the transaction hit a constraint violation",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Two overlapping read-modify-write cycles, where one silently overwrites the other's change",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "A committed write that disappears after a crash because the disk was full",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the main benefit of **MVCC** (multi-version concurrency control)?",
+   "explanation_md": "Answer: D. MVCC keeps row versions so a reader can see a consistent snapshot while writers create new versions. Concurrent writers to the same row still conflict, old versions are cleaned up (for example by vacuum), and the default isolation is usually not serializable.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It removes the need for any locks when two transactions update the same row at once",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It stores every version forever",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It makes every transaction serializable by default, so that application code never needs to retry",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Readers see a snapshot without blocking writers, and writers do not block readers",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **atomicity** in ACID guarantee?",
+   "explanation_md": "Answer: A. Atomicity means no partial transaction is ever visible. If any step fails, everything rolls back. Surviving crashes is durability, and running one at a time is a form of isolation.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "All of a transaction's writes take effect, or none of them do",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Committed data survives a crash of the database server, because it is written to disk before the commit returns",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Every value is stored as one indivisible machine word",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Transactions always run one at a time in order",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the default isolation level in PostgreSQL?",
+   "explanation_md": "Answer: A. PostgreSQL defaults to read committed, which prevents dirty reads but allows lost updates and write skew unless the application uses atomic updates, locks or a stronger level.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Read committed",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Repeatable read",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Serializable",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Read uncommitted",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Two requests add credits to the same account at the same time. The code does `SELECT balance`, adds the amount in the application, then `UPDATE accounts SET balance = :new`. Credits are sometimes lost. What is the simplest correct fix?",
+   "explanation_md": "Answer: D. Letting the database compute balance + amount in one statement makes the read-modify-write atomic, so concurrent increments cannot overwrite each other. Replicas and caching make staleness worse, and re-reading does not close the race window.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Run the SELECT twice and use the larger of the two values before writing the new balance",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Cache the balance in Redis and write it back to the database every minute in a batch",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Add a read replica so the SELECT runs on a separate machine",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Use an atomic update such as UPDATE accounts SET balance = balance + :amount WHERE id = :id",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Users edit a long wiki page in a form for several minutes before saving. Two people may occasionally edit the same page. Which concurrency control is most appropriate?",
+   "explanation_md": "Answer: A. Conflicts are rare and think-time is long, so the save checks the version, and if someone saved first the user is asked to merge. Holding a database lock for minutes blocks others and leaks locks when users walk away. Last write wins silently loses edits.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Optimistic concurrency with a version column, rejecting a save whose version is stale",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Serializable isolation for the form's read query only",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Last write wins, which is simple and always acceptable for user-generated content",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "SELECT ... FOR UPDATE when the edit form opens, holding the lock until the user saves the form",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Two transactions each move money between the same two accounts in opposite directions. Each locks its source account first, then its destination. Occasionally both hang until one is aborted. What is happening, and how should it be prevented?",
+   "explanation_md": "Answer: B. T1 holds A and waits for B while T2 holds B and waits for A: a deadlock, which the database breaks by aborting one. Acquiring locks in a global order (lowest ID first) removes the cycle.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Replication lag; send both transactions to the primary database",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A deadlock; always lock the accounts in a consistent order, such as by ascending account ID",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A dirty read; add a version column to the accounts table and check it on update",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A lost update; switch both transactions to read uncommitted isolation",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A seat may be held by at most one customer. Which single SQL statement claims seat 42 safely under read committed isolation?",
+   "explanation_md": "Answer: C. A conditional update combines the check and the write atomically, so only the first claimant matches holder IS NULL and later ones update zero rows. A separate SELECT leaves a race window. An unconditional update overwrites another holder. An insert with no unique constraint allows duplicate claims.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "UPDATE seats SET holder = :me WHERE id = 42",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "SELECT holder FROM seats WHERE id = 42, then UPDATE seats SET holder = :me WHERE id = 42 if it was empty",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "UPDATE seats SET holder = :me WHERE id = 42 AND holder IS NULL, then check one row was updated",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "INSERT INTO seat_claims VALUES (42, :me)",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation",
+    "inventory-contention"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A PostgreSQL table keeps growing in size although the row count is stable, and queries get slower. Monitoring shows an analytics session that has kept a transaction open for 3 days. What is the connection?",
+   "explanation_md": "Answer: D. Under MVCC, versions that an old snapshot might still need cannot be cleaned up, so updates and deletes leave dead versions behind (bloat). Ending long transactions lets vacuum reclaim them.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Open transactions lock the whole table, so new rows are written to a separate overflow file instead",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Long transactions disable all indexes on the table until they finish",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The analytics session duplicates every row it reads into its own temporary storage area on disk",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The long transaction's snapshot stops vacuum from removing old row versions, so dead tuples accumulate",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A rule says at least one doctor must be on call. Two doctors on call both click \"go off call\" at the same moment. Each transaction checks \"on-call count ≥ 2\" under snapshot isolation, sees 2, and sets its own row to off-call. Now nobody is on call. What anomaly is this?",
+   "explanation_md": "Answer: C. Each transaction read the same data, made a decision based on it, and wrote a different row, so no row-level conflict was detected. That is write skew. Preventing it takes serializable isolation, or explicitly locking the rows that the check reads (SELECT ... FOR UPDATE on all on-call doctors).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Dirty read",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Lost update, because both transactions wrote to the same doctor's row at the same moment",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Write skew",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Deadlock",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team switches their booking transactions to SERIALIZABLE isolation. Correctness bugs disappear, but under load some requests fail with \"could not serialize access\". What must the application do?",
+   "explanation_md": "Answer: B. Serializable isolation aborts transactions that would otherwise produce a non-serial result, and the expected response is to retry the transaction from the start. The error does not mean overload or success, and replicas do not run write transactions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Switch back to read committed, because serialization failures mean the database is overloaded",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Retry the whole transaction when it gets a serialization failure",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Ignore the error, since the transaction was committed anyway",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Add more read replicas so the transactions no longer conflict with each other on the primary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A single \"global counter\" row is incremented by 3,000 transactions per second, each using `UPDATE counters SET n = n + 1`. Latency is high because every transaction waits on that row's lock. The exact value is only read once a minute. Which redesign is best?",
+   "explanation_md": "Answer: B. Sharding the hot row spreads lock contention over N rows, and the rare read sums them. Explicit locking or serializable isolation does not remove the single-row bottleneck. Read-modify-write in the application reintroduces lost updates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Read the counter into the application, add one, and write it back to avoid the database lock",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Split the counter into N shard rows, increment a random one, and sum them when reading",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Use SELECT ... FOR UPDATE before each increment to make the locking explicit",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Raise the isolation level to serializable so the increments run in parallel safely",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "transactions-isolation",
+    "counting-at-scale"
+   ],
+   "primary_concept": "transactions-isolation",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What do **read replicas** scale?",
+   "explanation_md": "Answer: B. Replicas hold full copies and replay the primary's writes, so they add read capacity and failover candidates. Writes still all go to the primary, and each replica stores everything.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Storage capacity, because each replica holds a different part of the data",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Read throughput",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The number of tables the database can contain",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Write throughput, because each replica accepts a share of the writes and forwards them to the primary",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why is a connection pooler such as PgBouncer commonly placed in front of PostgreSQL?",
+   "explanation_md": "Answer: C. PostgreSQL uses a process per connection, so thousands of direct connections waste memory and CPU. A pooler multiplexes many client connections onto few server connections. It does not cache results, shard or replicate.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It caches query results so the database is not queried for repeated reads",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It replicates writes to standby servers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Each connection is costly to the server, so many clients share a small set of connections",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It shards data across multiple PostgreSQL servers automatically, based on the primary key of each table",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **ticket server** used for?",
+   "explanation_md": "Answer: A. A ticket server is a dedicated sequence generator, for example a small database with an auto-increment table. Several of them with different offsets give redundancy. It is a way to keep unique IDs when one database's auto-increment no longer covers all writes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Handing out unique IDs from one dedicated service, so many shards or app servers get non-colliding IDs",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Queueing slow database queries so they are executed later",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Holding read locks on behalf of long transactions so that writers on the primary are not blocked by them",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Selling event tickets with strong consistency",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling",
+    "distributed-ids"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In what order should you usually try to scale a relational database that is overloaded by reads?",
+   "explanation_md": "Answer: C. Cheap, low-risk fixes come first. Indexes and caching often remove most of the load, and sharding adds the most complexity, so it is the last resort for write or size limits.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Rewrite the application in another language, then add indexes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Replicas first, then indexes once the replicas are also overloaded and adding more no longer helps at all",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Indexes and queries, then caching, then a bigger machine, then replicas, and shard last",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Shard first, since it is the only approach that scales without limit",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After a user updates their profile, the page reloads and shows the old values; a refresh a second later shows the new ones. Reads go to replicas, writes to the primary. What is the cause and a standard fix?",
+   "explanation_md": "Answer: D. The replica had not yet applied the write when the page read from it. Read-your-writes consistency is the fix: route the writer's reads to the primary for a short window, or wait until the replica reaches the write's log position.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The browser is caching the old page; add a timestamp query parameter to the URL so the browser cannot cache it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A cache bug; disable all caching for profile pages permanently",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A lost update; use SELECT ... FOR UPDATE on profile reads",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Replication lag; read the user's own data from the primary for a short time after they write",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "relational-scaling",
+    "consistency-cap"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An engineer runs `CREATE INDEX ON orders(customer_id)` on a 400 GB PostgreSQL table at noon. Checkout requests start timing out. Why?",
+   "explanation_md": "Answer: A. A non-concurrent index build takes a lock that blocks inserts, updates and deletes on the table for the whole build, which can take a long time on 400 GB. CREATE INDEX CONCURRENTLY builds without blocking writes, at the cost of a slower build.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A plain CREATE INDEX blocks writes to the table until the build finishes; CONCURRENTLY avoids this",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Creating an index deletes and reinserts every row",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Index creation is always instant; the timeouts must be unrelated",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The new index is used immediately, before it is complete, so the queries that use it return wrong results",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling",
+    "safe-deploys-migrations"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A database handles 25,000 reads/s and 400 writes/s and is CPU-bound on reads. Data is 300 GB. Which step is the best next move?",
+   "explanation_md": "Answer: D. The load is read-dominated and the writes are small, so replicas multiply read capacity with little change. Sharding solves write or size limits that do not exist here, and batching writes does little when writes are 2% of traffic.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Shard the database across 8 nodes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Increase write batch sizes so that the write path takes less CPU and leaves more headroom for all the reads",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Move all data to a key-value store",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Add read replicas for the read traffic, keeping writes on one primary",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You must backfill a new column for 200 million rows on a live primary with streaming replicas. What is the safest way?",
+   "explanation_md": "Answer: B. Small, throttled batches keep locks short, transactions small and replication lag bounded. One giant transaction holds locks for a long time, bloats the table and floods replicas, and you cannot write to a read-only replica.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Run the backfill on a replica first, then promote it",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Update in small batches (for example, 5,000 rows) with pauses, watching replica lag",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Stop the replicas during the backfill, then rebuild them from a fresh copy once the backfill is complete",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "One UPDATE statement for all 200 million rows inside a single transaction",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An app server needs a unique ID for every new order across 4 database shards, and each server makes about 50 orders/s. Which approach avoids a central round trip on almost every insert?",
+   "explanation_md": "Answer: A. Block allocation needs one central call per 1,000 IDs and stays unique across shards. Per-order calls add latency and a hard dependency on every insert. Auto-increment per shard collides across shards, and max + 1 races between servers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each server fetches a block of 1,000 IDs from a ticket service and allocates locally",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Take the maximum ID across all shards with a query, add one, and use the result as the new order ID",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use each shard's auto-increment",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Each server calls the ticket service for every single new order",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling",
+    "distributed-ids"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Reads are spread over 3 async replicas. During a nightly batch job, one replica falls 20 minutes behind. Users intermittently see orders \"disappear\" and reappear. What is the best mitigation?",
+   "explanation_md": "Answer: D. Lag-aware routing keeps users off replicas that are too stale while they catch up. A fourth replica only dilutes the problem. Synchronous replication to every replica makes the primary's writes depend on the slowest one, and running extra work on the lagging replica slows it further.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add a fourth replica so that the lagging replica receives a smaller share of the read traffic",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Switch all replicas to synchronous replication so they can never lag at all",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Run the batch job on the lagging replica so it catches up faster",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Make the router drop replicas whose lag exceeds a threshold (say 5 s) until they catch up",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A single PostgreSQL primary handles 9,000 writes/s at 90% CPU after all query tuning, the dataset grows 2 TB per month, and write traffic is doubling yearly. Reads are already served by replicas and a cache. What is the appropriate next step?",
+   "explanation_md": "Answer: C. Writes and data size are now the limit, and only partitioning spreads writes and storage across machines. Replicas and caches help reads, which are already handled, and a network card does not fix CPU-bound writes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add more read replicas",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Increase the cache TTL so that fewer queries reach the primary and its CPU usage falls below the threshold",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Shard the write-heavy tables by a partition key matching the main access pattern",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Move the primary to a server with a faster network card",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling",
+    "sharding"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A service has 200 app servers, each with a connection pool of 50 connections to PostgreSQL. Each server connection costs about 10 MB of memory. How much memory do the connections need if all are open, and what does that suggest?",
+   "explanation_md": "Answer: B. 200 × 50 = 10,000 connections × 10 MB = 100 GB, a large share of the server's memory spent on idle processes. A transaction-level pooler lets those clients share a few hundred real connections. Sharding to spread connections is a much bigger change than the problem requires.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 10 TB; the database must be sharded immediately to spread the connections over more machines",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 100 GB; use a pooler so few real connections serve many clients",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 1 GB; connection overhead is negligible",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 10 GB, which fits easily, so no action is needed",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "relational-scaling"
+   ],
+   "primary_concept": "relational-scaling",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  }
+ ]
+}

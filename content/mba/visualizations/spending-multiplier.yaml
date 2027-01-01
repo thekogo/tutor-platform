@@ -1,0 +1,24 @@
+type: calculator
+title: "ลองปรับ: เงินรัฐหมุนต่อกี่รอบ"
+description: >-
+  ผลสะสมต่อ GDP เมื่อรัฐใช้จ่ายเพิ่ม แต่ละรอบคนใช้ต่อเท่ากับ MPC ส่วนที่เหลือออมไว้ ปรับ MPC และเงินที่รัฐใช้เพิ่ม แบบจำลองง่ายที่ไม่มีภาษีและการนำเข้า
+config:
+  inputs:
+    - {id: mpc, kind: range, label: MPC, min: 0.3, max: 0.9, step: 0.05, default: 0.75}
+    - {id: g, kind: range, label: รัฐใช้จ่ายเพิ่ม, min: 50, max: 200, step: 10, default: 100, unit: " หน่วย"}
+  values:
+    - {id: m, label: ตัวคูณ, formula: 1 / (1 - mpc), digits: 2, unit: " เท่า"}
+    - {id: total, label: GDP เพิ่มสูงสุด, formula: g * m, unit: " หน่วย"}
+    - {id: five, label: ผลหลัง 5 รอบ, formula: g * (1 - mpc^5) / (1 - mpc), unit: " หน่วย"}
+  chart:
+    kind: line
+    x: {label: รอบการใช้จ่าย, min: 1, max: 20, whole: true}
+    y: {label: GDP ที่เพิ่มสะสม, unit: " หน่วย"}
+    series: [{label: GDP ที่เพิ่มสะสม, formula: g * (1 - mpc^x) / (1 - mpc)}]
+    references: [{at: total, label: เพดาน}]
+  messages:
+    - {when: mpc >= 0.7, tone: info, text: "คนใช้ต่อมาก เงินจึงหมุนได้หลายรอบ ตัวคูณ {{m}} แต่ผลส่วนใหญ่ต้องใช้เวลาหลายรอบกว่าจะเห็น"}
+    - {tone: info, text: "คนออมมาก เงินรั่วออกเร็ว ตัวคูณแค่ {{m}} หลัง 5 รอบก็แทบถึงเพดานแล้ว"}
+cases:
+  - {values: {m: 4, total: 400, five: 305}}
+  - {with: {mpc: 0.5}, values: {m: 2, total: 200}}

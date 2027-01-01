@@ -1,0 +1,533 @@
+# MBA Core — knowledge graph (draft v0.1)
+#
+# Seed content for the Content Admin agent to import.
+# - topics: the core subject areas shared by MBA programs, plus an
+#   integrative capstone Topic
+# - concepts: graph nodes; `prerequisites` lists Concepts that must come first
+# - question_formats: presentation styles, NOT graph nodes
+# - `# technique:` above each Concept = what the Lesson and Questions for that
+#   Concept must teach and exercise (for content authors).
+#
+# Goal: there is no certifying exam. The Course gives a self-study Learner the
+# knowledge in an MBA core (the first year of a two-year MBA, or the required
+# courses of a Thai MBA): read the three statements, value a project, price a
+# product, fix a process, lead a team, and pick and defend a strategy.
+#
+# Research (2026-12-21): see research.md. Curriculum pages of 8 programs read
+# directly: HBS Required Curriculum, Stanford GSB core, Wharton fixed/flexible
+# core + majors, INSEAD 14 core courses, LBS Business Fundamentals + tailored
+# core, Sasin (Chula) 11 required courses, NIDA International MBA (42 cr),
+# Thammasat MBA (BA 601-702), and the AACSB 2026 Global Standards. The
+# research was drafted by an outside model (GLM, through opencode) over three
+# rounds with two review passes. The reviewer checked key claims against the
+# live pages.
+#
+# Sourced vs. inferred:
+# - Sourced: the Topic list. Accounting, finance, marketing, OB/leadership,
+#   economics and statistics/analytics are core in 8/8 programs; strategy
+#   and operations in 7/8; ethics/governance/ESG in 7/8; an integrative
+#   capstone/simulation/project in 5/8; entrepreneurship 2/8 (HBS, Sasin);
+#   digital transformation is required at Sasin and a core option at
+#   LBS/Wharton; HBS added Data Science & AI for Leaders. Two prerequisite
+#   edges are printed by Thammasat: BA 610 accounting -> BA 620 finance, and
+#   BA 640 operations -> BA 701 strategy / BA 702 simulation. The general
+#   order (foundations -> functional core -> strategy -> capstone) follows
+#   term placement at all 8 schools.
+# - Inferred: the split into Concepts, every other prerequisite edge, every
+#   `# technique:` note, exam_weight, and the Thai-context additions (Thai
+#   Financial Reporting Standards/TFRS, SEC 56-1 One Report, PDPA, family
+#   business, which Sasin offers as a concentration).
+#
+# exam_weight: there is no exam. Weights follow how central each area is to
+# the MBA core (inferred): finance and strategy 1.5; accounting, statistics,
+# marketing, operations and OB 1.25; the rest 0.75-1.0.
+
+course:
+  id: mba
+  name: MBA Core — แก่นหลักสูตรบริหารธุรกิจมหาบัณฑิต
+  goal: เข้าใจและใช้ความรู้แก่นของหลักสูตร MBA (บัญชี การเงิน การตลาด การดำเนินงาน พฤติกรรมองค์การ เศรษฐศาสตร์ สถิติ กลยุทธ์) เพื่อวิเคราะห์และตัดสินใจทางธุรกิจได้อย่างมีหลักการ
+
+question_formats:
+  - id: concept-check
+    name: ทดสอบความเข้าใจแนวคิด นิยาม และสมมติฐานของเครื่องมือ
+  - id: calculation
+    name: คำนวณตัวเลขธุรกิจ (NPV, จุดคุ้มทุน, EOQ, WACC, อัตราส่วนทางการเงิน ฯลฯ) แล้วตีความ
+  - id: framework-application
+    name: เลือกกรอบคิด (Framework) ที่ใช้ได้กับสถานการณ์ และใช้ให้ถูก
+  - id: data-interpretation
+    name: อ่านตาราง งบการเงิน หรือผลวิเคราะห์ แล้วสรุปให้ถูกต้อง
+  - id: case-decision
+    name: กรณีศึกษาสั้น — เลือกการตัดสินใจหรือขั้นตอนถัดไปที่ดีที่สุดพร้อมเหตุผล
+
+topics:
+  - { id: foundations,           name: พื้นฐานการจัดการและการคิดเชิงธุรกิจ,                 exam_weight: 0.75 }
+  - { id: quant-analytics,       name: สถิติและการวิเคราะห์ข้อมูลเพื่อการตัดสินใจ,            exam_weight: 1.25 }
+  - { id: economics,             name: เศรษฐศาสตร์สำหรับผู้บริหาร,                         exam_weight: 1.0 }
+  - { id: financial-accounting,  name: การบัญชีการเงินและการอ่านงบการเงิน,                  exam_weight: 1.25 }
+  - { id: managerial-accounting, name: การบัญชีบริหารและการควบคุม,                        exam_weight: 1.0 }
+  - { id: corporate-finance,     name: การเงินธุรกิจและการประเมินมูลค่า,                     exam_weight: 1.5 }
+  - { id: marketing,             name: การจัดการการตลาด,                                exam_weight: 1.25 }
+  - { id: operations,            name: การจัดการการดำเนินงานและซัพพลายเชน,               exam_weight: 1.25 }
+  - { id: org-behavior,          name: พฤติกรรมองค์การ ภาวะผู้นำ และการบริหารคน,           exam_weight: 1.25 }
+  - { id: decisions-negotiation, name: "การตัดสินใจ การเจรจาต่อรอง และการสื่อสาร",          exam_weight: 0.75 }
+  - { id: strategy,              name: การจัดการเชิงกลยุทธ์,                              exam_weight: 1.5 }
+  - { id: digital-innovation,    name: "นวัตกรรม เทคโนโลยีดิจิทัล และ AI",                 exam_weight: 1.0 }
+  - { id: entrepreneurship,      name: การเป็นผู้ประกอบการและธุรกิจครอบครัว,               exam_weight: 0.75 }
+  - { id: ethics-governance,     name: "จริยธรรม ธรรมาภิบาล ESG และกฎหมายธุรกิจ",          exam_weight: 1.0 }
+  - { id: capstone,              name: กรณีศึกษาเชิงบูรณาการ (Capstone),                 exam_weight: 1.0 }
+
+concepts:
+  # ── พื้นฐานการจัดการและการคิดเชิงธุรกิจ ───────────────────────────
+  # technique: A business creates value (willingness to pay − cost) and captures part of it (price − cost); map any company onto the nine blocks of the Business Model Canvas and say where its profit comes from.
+  - id: business-model-basics
+    topic: foundations
+    name: "ธุรกิจสร้างและเก็บเกี่ยวมูลค่าอย่างไร (Value Creation และ Business Model Canvas)"
+    prerequisites: []
+  # technique: Planning, organizing, leading, controlling (POLC); sole proprietorship vs. partnership vs. limited company vs. public company (Thai บริษัทจำกัด / บริษัทมหาชนจำกัด) and what limited liability changes.
+  - id: management-functions
+    topic: foundations
+    name: "หน้าที่การจัดการ (POLC) และรูปแบบองค์กรธุรกิจ"
+    prerequisites: []
+  # technique: Percent vs. percentage-point change, growth rates and CAGR = (end/start)^(1/n) − 1, compounding, weighted averages, index numbers; sanity-check every number by rounding.
+  - id: business-math-toolkit
+    topic: foundations
+    name: "คณิตศาสตร์ธุรกิจที่ใช้ทุกวัน (เปอร์เซ็นต์ อัตราการเติบโต CAGR ค่าเฉลี่ยถ่วงน้ำหนัก)"
+    prerequisites: []
+
+  # ── สถิติและการวิเคราะห์ข้อมูลเพื่อการตัดสินใจ ─────────────────────
+  # technique: Mean vs. median under skew, standard deviation, the normal 68/95/99.7 rule, basic probability (conditional probability, independence, Bayes for base rates), and choosing the right chart.
+  - id: descriptive-stats-probability
+    topic: quant-analytics
+    name: "สถิติเชิงพรรณนาและความน่าจะเป็นพื้นฐาน"
+    prerequisites: [business-math-toolkit]
+  # technique: Central limit theorem and standard error σ/√n; build a 95% CI (x̄ ± 1.96·SE); state H0, read a p-value correctly, Type I vs. Type II error; statistical vs. practical significance.
+  - id: sampling-inference
+    topic: quant-analytics
+    name: "การสุ่มตัวอย่าง ช่วงความเชื่อมั่น และการทดสอบสมมติฐาน"
+    prerequisites: [descriptive-stats-probability]
+  # technique: Interpret a coefficient "holding other variables constant", R², dummy variables; spot omitted-variable bias, multicollinearity and reverse causality; correlation is not causation.
+  - id: regression-analysis
+    topic: quant-analytics
+    name: "การวิเคราะห์การถดถอย (Simple และ Multiple Regression) สำหรับผู้บริหาร"
+    prerequisites: [sampling-inference]
+  # technique: Randomization removes confounding; design an A/B test (metric, sample size, duration), read the lift and its CI, and avoid peeking and multiple-comparison traps.
+  - id: experiments-ab-testing
+    topic: quant-analytics
+    name: "การทดลองและ A/B Testing"
+    prerequisites: [sampling-inference]
+  # technique: Expected value = Σ p·v; draw and roll back a decision tree; value of (perfect) information; risk attitude and when EV is not enough.
+  - id: decision-analysis
+    topic: quant-analytics
+    name: "การวิเคราะห์การตัดสินใจภายใต้ความไม่แน่นอน (Decision Tree และ Expected Value)"
+    prerequisites: [descriptive-stats-probability]
+  # technique: Formulate a linear program (decision variables, objective, constraints), read a shadow price and binding constraints from solver output; Monte Carlo simulation to get a distribution of outcomes instead of one number.
+  - id: optimization-simulation
+    topic: quant-analytics
+    name: "Optimization (Linear Programming) และ Monte Carlo Simulation"
+    prerequisites: [decision-analysis]
+
+  # ── เศรษฐศาสตร์สำหรับผู้บริหาร ────────────────────────────────────
+  # technique: Shift vs. movement along a curve, equilibrium, price elasticity ε = %ΔQ/%ΔP and its effect on revenue (revenue peaks where |ε| = 1); cross and income elasticity.
+  - id: supply-demand-elasticity
+    topic: economics
+    name: "อุปสงค์ อุปทาน และความยืดหยุ่น (Elasticity)"
+    prerequisites: [business-math-toolkit]
+  # technique: Fixed vs. variable vs. marginal cost, economies of scale and scope, the learning curve; sunk costs never enter a forward-looking decision.
+  - id: costs-production
+    topic: economics
+    name: "ต้นทุนการผลิต ต้นทุนส่วนเพิ่ม และการประหยัดจากขนาด"
+    prerequisites: [supply-demand-elasticity]
+  # technique: Perfect competition (P = MC) vs. monopoly (MR = MC, markup by elasticity) vs. oligopoly; price discrimination (first/second/third degree), versioning and bundling to capture surplus.
+  - id: market-structures-pricing
+    topic: economics
+    name: "โครงสร้างตลาดและการตั้งราคาเมื่อมีอำนาจตลาด (Price Discrimination และ Bundling)"
+    prerequisites: [costs-production]
+  # technique: Payoff matrix, dominant strategy, Nash equilibrium, prisoner's dilemma behind price wars; sequential games, credible commitment and entry deterrence.
+  - id: game-theory
+    topic: economics
+    name: "ทฤษฎีเกมและการตัดสินใจเชิงกลยุทธ์ระหว่างคู่แข่ง"
+    prerequisites: [market-structures-pricing]
+  # technique: Externalities and public goods, why regulation, taxes, subsidies and carbon pricing exist, and how a policy change shifts a firm's costs and demand.
+  - id: market-failure-policy
+    topic: economics
+    name: "ความล้มเหลวของตลาดและบทบาทของรัฐ"
+    prerequisites: [market-structures-pricing]
+  # technique: GDP = C + I + G + NX, real vs. nominal, inflation, the policy interest rate (Bank of Thailand's MPC) and fiscal policy; trace how a rate hike reaches a firm's demand and cost of debt.
+  - id: macro-economy
+    topic: economics
+    name: "เศรษฐศาสตร์มหภาค: GDP เงินเฟ้อ ดอกเบี้ย และนโยบายการเงินการคลัง"
+    prerequisites: [supply-demand-elasticity]
+  # technique: Purchasing-power and interest-rate parity as anchors, how a weaker baht hits exporters vs. importers, comparative advantage, tariffs and deadweight loss.
+  - id: exchange-rates-trade
+    topic: economics
+    name: "อัตราแลกเปลี่ยนและการค้าระหว่างประเทศ"
+    prerequisites: [macro-economy]
+
+  # ── การบัญชีการเงินและการอ่านงบการเงิน ────────────────────────────
+  # technique: Assets = Liabilities + Equity; record transactions with double entry; accrual vs. cash basis and the matching principle; why profit ≠ cash.
+  - id: accounting-equation-accrual
+    topic: financial-accounting
+    name: "สมการบัญชี การบันทึกบัญชีคู่ และเกณฑ์คงค้าง (Accrual Basis)"
+    prerequisites: [business-model-basics]
+  # technique: Build and link the income statement, balance sheet and cash-flow statement (operating/investing/financing); net income -> retained earnings; ending cash ties to the balance sheet.
+  - id: three-statements
+    topic: financial-accounting
+    name: "งบการเงินหลัก 3 งบและความเชื่อมโยง"
+    prerequisites: [accounting-equation-accrual]
+  # technique: Revenue recognition (TFRS 15 five steps), inventory (FIFO vs. weighted average), depreciation methods, leases on the balance sheet (TFRS 16), provisions; trace each choice to profit and assets.
+  - id: recognition-measurement
+    topic: financial-accounting
+    name: "การรับรู้รายได้ สินค้าคงเหลือ ค่าเสื่อมราคา และสัญญาเช่า (TFRS)"
+    prerequisites: [three-statements]
+  # technique: Liquidity, leverage, efficiency and profitability ratios; DuPont ROE = margin × asset turnover × equity multiplier; compare across time and peers, never one ratio alone.
+  - id: ratio-analysis
+    topic: financial-accounting
+    name: "การวิเคราะห์อัตราส่วนทางการเงินและ DuPont"
+    prerequisites: [three-statements]
+  # technique: Compare operating cash flow with net income, rising receivables/inventory days, one-off gains, aggressive capitalization; red flags of earnings management.
+  - id: earnings-quality
+    topic: financial-accounting
+    name: "คุณภาพกำไรและสัญญาณเตือนในงบการเงิน"
+    prerequisites: [ratio-analysis, recognition-measurement]
+
+  # ── การบัญชีบริหารและการควบคุม ───────────────────────────────────
+  # technique: Fixed vs. variable cost, contribution margin, break-even units = fixed cost ÷ (price − variable cost), target profit, margin of safety, operating leverage.
+  - id: cost-behavior-cvp
+    topic: managerial-accounting
+    name: "พฤติกรรมต้นทุนและการวิเคราะห์ต้นทุน-ปริมาณ-กำไร (CVP / จุดคุ้มทุน)"
+    prerequisites: [accounting-equation-accrual, business-math-toolkit]
+  # technique: Job vs. process costing, overhead allocation with a predetermined rate, activity-based costing and how traditional allocation over-costs high-volume products.
+  - id: product-costing-abc
+    topic: managerial-accounting
+    name: "การคำนวณต้นทุนผลิตภัณฑ์และ Activity-Based Costing"
+    prerequisites: [cost-behavior-cvp]
+  # technique: Only future, differential costs and revenues matter: special orders, make-or-buy, drop a product line, constrained resources (contribution per bottleneck unit); opportunity cost.
+  - id: relevant-costing
+    topic: managerial-accounting
+    name: "ต้นทุนที่เกี่ยวข้องกับการตัดสินใจระยะสั้น (Relevant Cost)"
+    prerequisites: [cost-behavior-cvp, costs-production]
+  # technique: Master budget flow (sales -> production -> cash), flexible budgets, price and volume variances, and asking why a variance happened.
+  - id: budgeting-variance
+    topic: managerial-accounting
+    name: "การจัดทำงบประมาณและการวิเคราะห์ผลต่าง (Variance Analysis)"
+    prerequisites: [cost-behavior-cvp]
+  # technique: Cost/revenue/profit/investment centers, ROI vs. residual income, transfer pricing between divisions, and how a performance measure can drive bad decisions.
+  - id: performance-control
+    topic: managerial-accounting
+    name: "ศูนย์ความรับผิดชอบ การวัดผลการดำเนินงาน และราคาโอน"
+    prerequisites: [budgeting-variance]
+
+  # ── การเงินธุรกิจและการประเมินมูลค่า ───────────────────────────────
+  # technique: PV = FV/(1+r)^t, annuities and perpetuities (with growth), effective vs. nominal rates; build a loan schedule.
+  - id: time-value-money
+    topic: corporate-finance
+    name: "มูลค่าเงินตามเวลา (Time Value of Money)"
+    prerequisites: [business-math-toolkit]
+  # technique: Bond price as PV of coupons and face value, yield to maturity, price-rate inverse relation; stock value with the dividend growth model P = D1/(r − g).
+  - id: bond-stock-valuation
+    topic: corporate-finance
+    name: "การประเมินมูลค่าหุ้นกู้และหุ้นสามัญ"
+    prerequisites: [time-value-money]
+  # technique: Forecast incremental free cash flows (ignore sunk cost, include working capital and opportunity cost), NPV = Σ CF/(1+r)^t − I0; IRR and payback and where they mislead (scale, timing, multiple IRRs).
+  - id: capital-budgeting
+    topic: corporate-finance
+    name: "การจัดงบลงทุน: กระแสเงินสดส่วนเพิ่ม NPV และ IRR"
+    prerequisites: [time-value-money, three-statements]
+  # technique: Diversification removes unsystematic risk; beta and CAPM E(R) = Rf + β(E(Rm) − Rf); market efficiency and what it implies for managers.
+  - id: risk-return-capm
+    topic: corporate-finance
+    name: "ความเสี่ยง ผลตอบแทน การกระจายความเสี่ยง และ CAPM"
+    prerequisites: [bond-stock-valuation, descriptive-stats-probability]
+  # technique: WACC = wE·rE + wD·rD·(1 − t) at market weights; use a project-specific rate, not the company WACC, when risk differs; country risk for Thai/ASEAN projects.
+  - id: cost-of-capital
+    topic: corporate-finance
+    name: "ต้นทุนเงินทุน (WACC) และอัตราคิดลดของโครงการ"
+    prerequisites: [risk-return-capm, capital-budgeting]
+  # technique: MM irrelevance, then the trade-off of debt tax shield vs. distress costs, pecking order; dividends vs. buybacks and their signaling.
+  - id: capital-structure-payout
+    topic: corporate-finance
+    name: "โครงสร้างเงินทุนและนโยบายจ่ายผลตอบแทนผู้ถือหุ้น"
+    prerequisites: [cost-of-capital]
+  # technique: Enterprise value = PV(FCFF) + terminal value; equity = EV − net debt; cross-check with EV/EBITDA and P/E of true peers; sensitivity to g and WACC.
+  - id: valuation-dcf-multiples
+    topic: corporate-finance
+    name: "การประเมินมูลค่ากิจการด้วย DCF และ Multiples"
+    prerequisites: [cost-of-capital, ratio-analysis]
+  # technique: Cash conversion cycle = DIO + DSO − DPO, short-term financing, a simple cash-flow forecast; why fast-growing profitable firms run out of cash.
+  - id: working-capital
+    topic: corporate-finance
+    name: "การบริหารเงินทุนหมุนเวียนและการพยากรณ์กระแสเงินสด"
+    prerequisites: [ratio-analysis, time-value-money]
+
+  # ── การจัดการการตลาด ────────────────────────────────────────────
+  # technique: Qualitative vs. quantitative research, jobs-to-be-done, survey bias, conjoint part-worths; turn research into a customer insight that can change a decision.
+  - id: customer-insight-research
+    topic: marketing
+    name: "การวิจัยตลาดและ Customer Insight"
+    prerequisites: [descriptive-stats-probability]
+  # technique: Segment on needs and behaviour, pick targets by attractiveness × fit, write a positioning statement and check it on a perceptual map.
+  - id: stp-positioning
+    topic: marketing
+    name: "การแบ่งส่วนตลาด การเลือกตลาดเป้าหมาย และการวางตำแหน่ง (STP)"
+    prerequisites: [customer-insight-research]
+  # technique: 4P (and the 7P service mix) as one consistent system that follows from positioning; product life cycle; channel conflict.
+  - id: marketing-mix
+    topic: marketing
+    name: "ส่วนประสมทางการตลาด (4P/7P) และวงจรชีวิตผลิตภัณฑ์"
+    prerequisites: [stp-positioning]
+  # technique: Value-based vs. cost-plus vs. competitive pricing, the economic value to the customer, price elasticity in practice, promotions and their hidden margin cost.
+  - id: pricing-strategy
+    topic: marketing
+    name: "กลยุทธ์การตั้งราคา"
+    prerequisites: [marketing-mix, market-structures-pricing]
+  # technique: Brand equity (awareness, associations, perceived quality, loyalty), brand architecture, extensions that stretch vs. dilute.
+  - id: brand-equity
+    topic: marketing
+    name: "การสร้างและบริหารแบรนด์ (Brand Equity)"
+    prerequisites: [stp-positioning]
+  # technique: CLV = Σ margin × retentionᵗ / (1+d)ᵗ, acquisition only while CLV > CAC, cohort retention curves, churn.
+  - id: customer-lifetime-value
+    topic: marketing
+    name: "มูลค่าลูกค้าตลอดอายุ (CLV) การรักษาลูกค้า และ CAC"
+    prerequisites: [marketing-mix, time-value-money]
+  # technique: Funnel metrics (reach -> conversion -> retention), channel CAC and ROAS, attribution pitfalls, testing creative and offers with A/B tests.
+  - id: digital-marketing
+    topic: marketing
+    name: "การตลาดดิจิทัล Funnel และการวัดผลช่องทาง"
+    prerequisites: [customer-lifetime-value, experiments-ab-testing]
+
+  # ── การจัดการการดำเนินงานและซัพพลายเชน ────────────────────────────
+  # technique: Process flow diagram, capacity, the bottleneck sets output, utilization; Little's law L = λW; waiting time explodes as utilization nears 100%.
+  - id: process-analysis
+    topic: operations
+    name: "การวิเคราะห์กระบวนการ คอขวด และ Little's Law"
+    prerequisites: [business-math-toolkit]
+  # technique: Moving average and exponential smoothing, forecast error (MAD/MAPE), aggregate vs. item forecasts, S&OP.
+  - id: demand-forecasting
+    topic: operations
+    name: "การพยากรณ์ความต้องการและการวางแผน (S&OP)"
+    prerequisites: [descriptive-stats-probability]
+  # technique: EOQ = √(2DS/H), reorder point and safety stock for a service level, newsvendor critical ratio = underage ÷ (underage + overage).
+  - id: inventory-management
+    topic: operations
+    name: "การบริหารสินค้าคงคลัง (EOQ Safety Stock Newsvendor)"
+    prerequisites: [process-analysis, demand-forecasting]
+  # technique: SPC control charts, Six Sigma DMAIC, cost of quality, lean's seven wastes, pull/kanban and takt time.
+  - id: quality-lean
+    topic: operations
+    name: "การจัดการคุณภาพ Six Sigma และ Lean"
+    prerequisites: [process-analysis]
+  # technique: The bullwhip effect and its fixes, sourcing (make vs. buy, single vs. dual), supply-chain risk and resilience, matching a fast vs. efficient supply chain to the product.
+  - id: supply-chain
+    topic: operations
+    name: "การจัดการซัพพลายเชนและความเสี่ยงในซัพพลายเชน"
+    prerequisites: [inventory-management]
+  # technique: Critical path method, slack, crashing at least cost; when agile/Scrum fits better than plan-driven projects.
+  - id: project-management
+    topic: operations
+    name: "การบริหารโครงการ (Critical Path) และ Agile"
+    prerequisites: [process-analysis]
+
+  # ── พฤติกรรมองค์การ ภาวะผู้นำ และการบริหารคน ─────────────────────────
+  # technique: Expectancy theory, goal setting, intrinsic vs. extrinsic motivation, Herzberg; diagnose why a capable person is not performing.
+  - id: motivation-performance
+    topic: org-behavior
+    name: "แรงจูงใจและผลการปฏิบัติงาน"
+    prerequisites: [management-functions]
+  # technique: Team composition, stages of team development, psychological safety, groupthink and how to run a decision meeting.
+  - id: teams-psych-safety
+    topic: org-behavior
+    name: "การทำงานเป็นทีมและความปลอดภัยทางจิตใจ (Psychological Safety)"
+    prerequisites: [motivation-performance]
+  # technique: Transformational vs. transactional, situational leadership, giving feedback (SBI), leading peers and former peers.
+  - id: leadership-styles
+    topic: org-behavior
+    name: "ภาวะผู้นำและรูปแบบการนำ"
+    prerequisites: [motivation-performance]
+  # technique: Five bases of power, influence tactics, networks; getting things done without formal authority.
+  - id: power-influence
+    topic: org-behavior
+    name: "อำนาจ อิทธิพล และการเมืองในองค์การ"
+    prerequisites: [leadership-styles]
+  # technique: Schein's three levels of culture; structure follows strategy (functional, divisional, matrix); span of control and centralization trade-offs.
+  - id: culture-org-design
+    topic: org-behavior
+    name: "วัฒนธรรมองค์การและการออกแบบโครงสร้างองค์การ"
+    prerequisites: [management-functions]
+  # technique: Kotter's eight steps, Lewin unfreeze-change-refreeze, sources of resistance and how to address each.
+  - id: leading-change
+    topic: org-behavior
+    name: "การนำการเปลี่ยนแปลงในองค์การ"
+    prerequisites: [leadership-styles, culture-org-design]
+  # technique: The HR cycle (job design -> recruit -> select -> develop -> appraise -> reward -> retain), performance management, pay structure; Thai labour-law basics that constrain these choices.
+  - id: hrm-talent
+    topic: org-behavior
+    name: "การบริหารทรัพยากรมนุษย์และการจัดการคนเก่ง"
+    prerequisites: [motivation-performance, culture-org-design]
+  # technique: Turnover and engagement metrics, predicting attrition with regression, pay-equity analysis, Goodhart's law, employee-data privacy (PDPA).
+  - id: people-analytics
+    topic: org-behavior
+    name: "People Analytics"
+    prerequisites: [hrm-talent, regression-analysis]
+
+  # ── การตัดสินใจ การเจรจาต่อรอง และการสื่อสาร ─────────────────────────
+  # technique: Anchoring, availability, overconfidence and the planning fallacy, confirmation bias, sunk cost, loss aversion and framing; debias with pre-mortems and reference-class forecasting.
+  - id: decision-biases
+    topic: decisions-negotiation
+    name: "อคติในการตัดสินใจและการลดอคติ (Behavioral Decision Making)"
+    prerequisites: [decision-analysis]
+  # technique: BATNA, reservation price, ZOPA, anchoring with the first offer, concessions; claim value without destroying the relationship.
+  - id: negotiation-fundamentals
+    topic: decisions-negotiation
+    name: "พื้นฐานการเจรจาต่อรอง (BATNA ZOPA และ Anchoring)"
+    prerequisites: [decision-biases]
+  # technique: Interests vs. positions, logrolling across issues valued differently, packaging offers, multi-party and cross-cultural negotiation.
+  - id: integrative-negotiation
+    topic: decisions-negotiation
+    name: "การเจรจาแบบสร้างมูลค่าร่วม (Integrative Negotiation)"
+    prerequisites: [negotiation-fundamentals]
+  # technique: Pyramid principle and BLUF, audience analysis, the situation-complication-resolution arc, one chart one message, handling Q&A.
+  - id: managerial-communication
+    topic: decisions-negotiation
+    name: "การสื่อสารเชิงบริหาร (Pyramid Principle และ Storytelling ด้วยข้อมูล)"
+    prerequisites: [management-functions]
+
+  # ── การจัดการเชิงกลยุทธ์ ─────────────────────────────────────────
+  # technique: Five forces drive industry profitability; PESTEL for the macro environment; define the industry correctly before scoring it.
+  - id: industry-analysis
+    topic: strategy
+    name: "การวิเคราะห์อุตสาหกรรม (Five Forces และ PESTEL)"
+    prerequisites: [market-structures-pricing]
+  # technique: Competitive advantage = a wider wedge between willingness to pay and cost; cost leadership vs. differentiation; the value chain and activity fit; "stuck in the middle".
+  - id: competitive-advantage
+    topic: strategy
+    name: "ความได้เปรียบทางการแข่งขัน กลยุทธ์ทั่วไป และห่วงโซ่คุณค่า"
+    prerequisites: [industry-analysis, cost-behavior-cvp, process-analysis]
+  # technique: Resource-based view and VRIO, core competences, dynamic capabilities; SWOT/TOWS to turn the analysis into options.
+  - id: resources-vrio
+    topic: strategy
+    name: "ทรัพยากร ความสามารถหลัก และ VRIO"
+    prerequisites: [competitive-advantage]
+  # technique: Apply game theory to price wars, capacity races and entry; first-mover advantage vs. fast follower; blue-ocean value curves.
+  - id: competitive-dynamics
+    topic: strategy
+    name: "พลวัตการแข่งขันและ Blue Ocean"
+    prerequisites: [game-theory, competitive-advantage]
+  # technique: Vertical integration and transaction costs, diversification that passes the better-off test, M&A logic and why most deals destroy acquirer value, alliances.
+  - id: corporate-strategy
+    topic: strategy
+    name: "กลยุทธ์ระดับองค์กร: การขยายขอบเขต การควบรวมกิจการ และพันธมิตร"
+    prerequisites: [resources-vrio, valuation-dcf-multiples]
+  # technique: CAGE distance, entry modes (export, licensing, JV, wholly owned), global integration vs. local responsiveness; expanding into ASEAN.
+  - id: global-strategy
+    topic: strategy
+    name: "กลยุทธ์ระดับโลกและการเข้าสู่ตลาดต่างประเทศ"
+    prerequisites: [corporate-strategy, exchange-rates-trade]
+  # technique: Cascade strategy into objectives with a balanced scorecard and OKRs, align structure and incentives, and review execution.
+  - id: strategy-execution
+    topic: strategy
+    name: "การนำกลยุทธ์ไปปฏิบัติ (Balanced Scorecard และ OKR)"
+    prerequisites: [competitive-advantage, performance-control, culture-org-design]
+
+  # ── นวัตกรรม เทคโนโลยีดิจิทัล และ AI ─────────────────────────────────
+  # technique: Sustaining vs. disruptive innovation, why good incumbents miss low-end and new-market footholds, the innovator's response options.
+  - id: disruptive-innovation
+    topic: digital-innovation
+    name: "นวัตกรรมแบบพลิกโฉม (Disruptive Innovation)"
+    prerequisites: [competitive-advantage]
+  # technique: Empathize-define-ideate-prototype-test; turn an observation into a testable prototype quickly.
+  - id: design-thinking
+    topic: digital-innovation
+    name: "Design Thinking"
+    prerequisites: [customer-insight-research]
+  # technique: Direct and indirect network effects, multi-sided pricing (subsidize one side), the chicken-and-egg problem, winner-take-most conditions and multi-homing.
+  - id: platforms-network-effects
+    topic: digital-innovation
+    name: "ธุรกิจแพลตฟอร์มและ Network Effects"
+    prerequisites: [competitive-advantage, customer-lifetime-value]
+  # technique: Digital transformation is business-model redesign, not an IT project; build vs. buy vs. partner; legacy and organizational barriers.
+  - id: digital-transformation
+    topic: digital-innovation
+    name: "การเปลี่ยนผ่านสู่ดิจิทัล (Digital Transformation)"
+    prerequisites: [disruptive-innovation, leading-change]
+  # technique: What ML and generative AI can and cannot do, framing a use case by value × feasibility, data as an asset, model risk, human judgment and AI governance.
+  - id: ai-for-managers
+    topic: digital-innovation
+    name: "AI และ Data Science สำหรับผู้บริหาร"
+    prerequisites: [regression-analysis, digital-transformation]
+
+  # ── การเป็นผู้ประกอบการและธุรกิจครอบครัว ───────────────────────────
+  # technique: Customer discovery, riskiest assumption first, MVP, build-measure-learn, pivot vs. persevere on evidence.
+  - id: lean-startup
+    topic: entrepreneurship
+    name: "การค้นหาโอกาสและ Lean Startup"
+    prerequisites: [business-model-basics, design-thinking, experiments-ab-testing]
+  # technique: Contribution per customer, LTV/CAC (~3x rule of thumb), CAC payback, burn rate and runway.
+  - id: unit-economics
+    topic: entrepreneurship
+    name: "Unit Economics, Burn Rate และ Runway"
+    prerequisites: [customer-lifetime-value, cost-behavior-cvp]
+  # technique: Pre- vs. post-money valuation, dilution across rounds, convertible notes and SAFEs, key term-sheet clauses (liquidation preference, anti-dilution).
+  - id: venture-financing
+    topic: entrepreneurship
+    name: "การระดมทุนสตาร์ทอัพและการคำนวณ Dilution"
+    prerequisites: [unit-economics, valuation-dcf-multiples]
+  # technique: The three-circle model (family, ownership, business), family constitutions, succession planning, professionalizing management in Thai family firms.
+  - id: family-business
+    topic: entrepreneurship
+    name: "การบริหารธุรกิจครอบครัวและการสืบทอดกิจการ"
+    prerequisites: [corporate-governance]
+
+  # ── จริยธรรม ธรรมาภิบาล ESG และกฎหมายธุรกิจ ─────────────────────────
+  # technique: Consequentialism, deontology and virtue ethics applied to a dilemma; quick tests (front-page, reversibility); pressure and incentives behind ethical lapses.
+  - id: ethical-frameworks
+    topic: ethics-governance
+    name: "กรอบคิดทางจริยธรรมและการตัดสินใจเชิงจริยธรรม"
+    prerequisites: [management-functions]
+  # technique: Separation of ownership and control, the agency problem, board roles and independence, directors' duty of care and loyalty, SEC/SET corporate governance principles.
+  - id: corporate-governance
+    topic: ethics-governance
+    name: "บรรษัทภิบาลและปัญหาตัวแทน (Agency Problem)"
+    prerequisites: [three-statements, ethical-frameworks]
+  # technique: Stakeholder vs. shareholder primacy, ESG metrics and materiality, reporting (ISSB/IFRS S1-S2, Thai 56-1 One Report), spotting greenwashing.
+  - id: stakeholders-esg
+    topic: ethics-governance
+    name: "ผู้มีส่วนได้ส่วนเสียและการรายงาน ESG"
+    prerequisites: [corporate-governance]
+  # technique: Creating shared value, climate risk (physical vs. transition), carbon pricing, and when sustainability is a source of advantage vs. a cost.
+  - id: sustainability-strategy
+    topic: ethics-governance
+    name: "ความยั่งยืนในฐานะกลยุทธ์ธุรกิจ"
+    prerequisites: [stakeholders-esg, competitive-advantage]
+  # technique: Contract essentials, company forms and limited liability, IP types, competition law, PDPA; recognise when to call a lawyer.
+  - id: business-law
+    topic: ethics-governance
+    name: "กฎหมายธุรกิจที่ผู้บริหารต้องรู้ (สัญญา บริษัท ทรัพย์สินทางปัญญา PDPA การแข่งขันทางการค้า)"
+    prerequisites: [management-functions]
+
+  # ── กรณีศึกษาเชิงบูรณาการ (Capstone) ─────────────────────────────────
+  # technique: Case method: find the decision and the decision-maker, separate symptoms from the core problem, analyse with the right tools, recommend with risks and an action plan.
+  - id: case-method
+    topic: capstone
+    name: "วิธีวิเคราะห์กรณีศึกษา (Case Method)"
+    prerequisites: [competitive-advantage, managerial-communication]
+  # technique: Build a three-statement model from drivers (volume, price, margin, capex, working capital), run scenarios and a sensitivity table, read the answer the model gives.
+  - id: financial-model
+    topic: capstone
+    name: "การสร้างแบบจำลองทางการเงินและแผนธุรกิจ"
+    prerequisites: [valuation-dcf-multiples, budgeting-variance, working-capital]
+  # technique: A Thai mid-size company expanding into an ASEAN market: size the market, choose the entry mode, value the project, plan the supply chain.
+  - id: case-growth
+    topic: capstone
+    name: "กรณีศึกษา: การขยายธุรกิจสู่ต่างประเทศ"
+    prerequisites: [case-method, global-strategy, capital-budgeting, supply-chain]
+  # technique: A company that is profitable but running out of cash: diagnose with the statements and ratios, fix working capital and operations, lead the people through the change.
+  - id: case-turnaround
+    topic: capstone
+    name: "กรณีศึกษา: การพลิกฟื้นกิจการ (Turnaround)"
+    prerequisites: [case-method, earnings-quality, working-capital, leading-change]
+  # technique: An incumbent facing a digital or platform entrant and ESG pressure at the same time: choose a response, fund it, and organize for it.
+  - id: case-disruption
+    topic: capstone
+    name: "กรณีศึกษา: ธุรกิจดั้งเดิมเผชิญคู่แข่งดิจิทัลและแรงกดดันด้าน ESG"
+    prerequisites: [case-method, digital-transformation, platforms-network-effects, sustainability-strategy]

@@ -1,0 +1,34 @@
+type: calculator
+title: "ลองปรับ: ควรรับงานพิเศษไหม"
+description: >-
+  ลูกค้าใหม่ขอซื้อกล่องอาหาร 2,000 หน่วย ปรับราคาที่เสนอและกำลังผลิตว่าง แล้วดูรายได้ส่วนเพิ่ม ต้นทุนส่วนเพิ่ม ค่าเสียโอกาส และกำไรส่วนเพิ่ม
+config:
+  inputs:
+    - {id: price, kind: range, label: ราคาที่เสนอ, min: 50, max: 120, step: 5, default: 80, unit: " บาท"}
+    - {id: spare, kind: range, label: กำลังผลิตว่าง, min: 0, max: 2000, step: 100, default: 2000, unit: " หน่วย"}
+    - {id: alloc, kind: range, label: โสหุ้ยคงที่ปันส่วนต่อหน่วย, min: 0, max: 60, step: 5, default: 30, unit: " บาท"}
+  values:
+    - {id: fullcost, label: ต้นทุนเต็มต่อหน่วย, formula: 70 + alloc, unit: " บาท"}
+    - {id: displaced, label: ขายปกติที่ต้องเบียดออก, formula: 2000 - spare, unit: " หน่วย"}
+    - {id: oppcost, label: ค่าเสียโอกาส, formula: 30 * displaced, unit: " บาท"}
+    - {id: gain, label: กำไรส่วนเพิ่ม, formula: (price - 70) * 2000 - oppcost, unit: " บาท"}
+    - {id: floor_price, label: ราคาต่ำสุดที่รับได้, formula: 70 + oppcost / 2000, digits: 1, unit: " บาท"}
+  chart:
+    kind: bar
+    label: เฉพาะสิ่งที่เปลี่ยนเมื่อรับงาน
+    unit: " บาท"
+    min: 0
+    max: 240000
+    highlight: ต้นทุนและค่าเสียโอกาส
+    bars:
+      - {label: รายได้ส่วนเพิ่ม, to: price * 2000}
+      - {label: ต้นทุนผันแปรส่วนเพิ่ม, to: 140000, highlight: 1}
+      - {label: ค่าเสียโอกาส, to: oppcost, highlight: 1}
+  messages:
+    - {when: gain < 0, tone: error, text: "ไม่ควรรับ กำไรลดลง ราคาต้องอย่างน้อย {{floor_price}} เพราะรวมกำไรจากลูกค้าเดิมที่ต้องเสียไปด้วย"}
+    - {when: gain == 0, tone: info, text: "เท่าทุนพอดี ให้ดูปัจจัยอื่น เช่น โอกาสได้ลูกค้าระยะยาว หรือผลต่อราคาลูกค้าเดิม"}
+    - {when: price < fullcost, tone: ok, text: "ควรรับ แม้ราคาต่ำกว่าต้นทุนเต็ม {{fullcost}} โสหุ้ยคงที่เกิดอยู่แล้วไม่ว่าจะรับหรือไม่ กำไรเพิ่ม {{gain}}"}
+    - {tone: ok, text: "ควรรับ กำไรเพิ่ม {{gain}} ลองเลื่อนโสหุ้ยปันส่วนดู กำไรส่วนเพิ่มไม่เปลี่ยนเลย"}
+cases:
+  - {values: {fullcost: 100, gain: 20000, floor_price: 70}, tone: ok}
+  - {with: {spare: 0}, values: {oppcost: 60000, gain: -40000, floor_price: 100}, tone: error}

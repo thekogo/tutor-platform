@@ -1,0 +1,48 @@
+type: flow-simulator
+title: "ลองประเมินทรัพยากร: ผ่านด่าน VRIO ถึงไหน"
+description: >-
+  ทรัพยากรหนึ่งอย่างผ่านคำถาม VRIO ทีละข้อ มีคุณค่า หายาก ลอกยาก และองค์กรพร้อมใช้ เลือกคำตอบแต่ละข้อแล้วดูว่าได้ความได้เปรียบแบบใด
+config:
+  inputs:
+    - {id: v, kind: toggle, label: "V: มีคุณค่าต่อลูกค้าหรือลดต้นทุน", default: true}
+    - {id: r, kind: toggle, label: "R: หายาก คู่แข่งส่วนใหญ่ไม่มี", default: true}
+    - {id: i, kind: toggle, label: "I: ลอกหรือหาทดแทนยาก"}
+    - {id: o, kind: toggle, label: "O: องค์กรพร้อมใช้ประโยชน์", default: true}
+  rows:
+    - [{id: res, label: ทรัพยากร}]
+    - [{id: qv, label: "มีคุณค่า?", note: V}, {id: bad, label: เสียเปรียบ}]
+    - [{id: qo, label: "องค์กรพร้อมใช้?", note: O}, {id: unused, label: ยังใช้ไม่ออก}]
+    - [{id: qr, label: "หายาก?", note: R}, {id: par, label: เสมอตัว}]
+    - [{id: qi, label: "ลอกยาก?", note: I}, {id: temp, label: ได้เปรียบชั่วคราว}]
+    - [{id: sus, label: ได้เปรียบยั่งยืน}]
+  edges: [[res, qv], [qv, bad], [qv, qo], [qo, unused], [qo, qr], [qr, par], [qr, qi], [qi, temp], [qi, sus]]
+  rules:
+    - {go: [qv]}
+    - when: {v: false}
+      go: [bad]
+      steps: [{problem: true, text: ไม่เพิ่มคุณค่าให้ลูกค้าและไม่ลดต้นทุน จึงเป็นภาระ}]
+      result: {status: เสียเปรียบ, tone: error, at: bad, summary: ควรเลิกหรือปรับ ไม่ว่าจะหายากหรือลอกยากแค่ไหน}
+    - {steps: [มีคุณค่า ผ่านข้อแรก], go: [qo]}
+    - when: {o: false}
+      go: [unused]
+      steps: [{problem: true, text: โครงสร้าง ระบบ หรือแรงจูงใจยังไม่เอื้อให้ใช้ทรัพยากรนี้}]
+      result: {status: ยังใช้ไม่ออก, tone: error, at: unused, summary: "แก้ที่องค์กร เช่น ระบบข้อมูลและรางวัล มักถูกกว่าการหาทรัพยากรใหม่"}
+    - {steps: [องค์กรพร้อมใช้ประโยชน์], go: [qr]}
+    - when: {r: false}
+      go: [par]
+      steps: [คู่แข่งก็มีเหมือนกัน]
+      result: {status: เสมอตัว, tone: info, summary: จำเป็นต้องมีเพื่อไม่ให้แพ้ แต่ไม่ได้ทำให้ชนะ}
+    - {steps: [คู่แข่งส่วนใหญ่ไม่มี], go: [qi]}
+    - when: {i: false}
+      go: [temp]
+      steps: [คู่แข่งซื้อหรือสร้างตามได้]
+      result: {status: ได้เปรียบชั่วคราว, tone: info, summary: รีบใช้ให้คุ้มก่อนคู่แข่งตามทัน และหาสิ่งที่ลอกยากมาต่อ}
+    - steps: [ลอกยาก เช่น เกิดจากประวัติเฉพาะหรือความสัมพันธ์ที่ซับซ้อน]
+      go: [sus]
+      result: {status: ได้เปรียบยั่งยืน, tone: ok, summary: ผ่านครบทั้งสี่ข้อ ปกป้องและลงทุนต่อ}
+cases:
+  - {with: {r: false}, status: เสมอตัว}
+  - {status: ได้เปรียบชั่วคราว}
+  - {with: {i: true}, status: ได้เปรียบยั่งยืน, reaches: sus}
+  - {with: {i: true, o: false}, status: ยังใช้ไม่ออก}
+  - {with: {v: false}, status: เสียเปรียบ}

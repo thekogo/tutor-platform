@@ -1,0 +1,27 @@
+type: calculator
+title: "ลองปรับ: ช่วงการควบคุมกับจำนวนหัวหน้า"
+description: >-
+  ฝ่ายผลิตของบ้านสวนมีคนงาน 96 คน ปรับจำนวนลูกน้องต่อหัวหน้า แล้วดูจำนวนหัวหน้า เงินเดือนรวม และเวลาที่หัวหน้าดูแลได้ต่อคน
+  โดยสมมติว่าหัวหน้ามีเวลาดูแลคนสัปดาห์ละ 20 ชั่วโมง
+config:
+  inputs:
+    - {id: span, kind: range, label: ลูกน้องต่อหัวหน้าหนึ่งคน, min: 4, max: 32, step: 2, default: 8, unit: " คน"}
+    - {id: pay, kind: range, label: เงินเดือนหัวหน้า, min: 25000, max: 60000, step: 5000, default: 40000, unit: " บาท"}
+  values:
+    - {id: heads, label: จำนวนหัวหน้า, formula: ceil(96 / span), unit: " คน"}
+    - {id: cost, label: เงินเดือนหัวหน้ารวม, formula: heads * pay * 12, unit: " บาทต่อปี"}
+    - {id: saved, label: ประหยัดเทียบกับช่วง 8 คน, formula: (12 - heads) * pay * 12, unit: " บาทต่อปี"}
+    - {id: minutes, label: เวลาดูแลต่อลูกน้อง, formula: 1200 / span, unit: " นาทีต่อสัปดาห์"}
+  chart:
+    kind: line
+    x: {label: ลูกน้องต่อหัวหน้า, unit: " คน", min: 4, max: 32, whole: true}
+    y: {label: จำนวนหัวหน้าที่ต้องใช้, unit: " คน", min: 0, max: 25}
+    series: [{label: จำนวนหัวหน้าที่ต้องใช้, formula: ceil(96 / x)}]
+    marks: [{x: span, y: heads, label: ที่เลือก}]
+  messages:
+    - {when: span > 16, tone: error, text: "ประหยัดเพิ่มได้น้อยลงเรื่อย ๆ แต่เหลือเวลาดูแลแค่ {{minutes}} เหมาะเฉพาะงานที่เหมือนกันและคนเชี่ยวชาญแล้ว"}
+    - {when: span > 8, tone: info, text: "ประหยัด {{saved}} แลกกับเวลาดูแลที่ลดเหลือ {{minutes}} ต้องดูของเสียและการลาออกว่ากินเงินที่ประหยัดไปหรือไม่"}
+    - {tone: info, text: "หัวหน้าใกล้ชิดลูกน้อง มีเวลาให้คนละ {{minutes}} เหมาะกับงานซับซ้อนหรือคนใหม่ แต่ต้องมีหัวหน้าถึง {{heads}}"}
+cases:
+  - {values: {heads: 12, cost: 5760000, saved: 0}}
+  - {with: {span: 16}, values: {heads: 6, saved: 2880000}, tone: info}

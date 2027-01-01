@@ -1,0 +1,1620 @@
+{
+ "lessons": [
+  {
+   "concept": "hunting-models",
+   "body_md": "# Hunting maturity, the hunting loop and TaHiTI\n\n## แนวคิดหลัก\n\n**Threat hunting (การล่าภัยคุกคาม)** คือการค้นหาร่องรอยผู้โจมตีในระบบเชิงรุกและทำซ้ำเป็นรอบ โดยมีสมมติฐานตั้งต้นว่า \"อาจมีบางอย่างที่หลุดรอดการตรวจจับอัตโนมัติไปแล้ว\" Sqrrl นิยามว่า hunting คือ \"การค้นหาเชิงรุกและวนซ้ำในเครือข่ายเพื่อตรวจจับและแยกภัยคุกคามขั้นสูงที่หลบเลี่ยงระบบที่ใช้ rule และ signature\" และย้ำว่า hunting ใช้เครื่องมือช่วยได้ แต่ต้องมีนักวิเคราะห์เป็นผู้ขับเคลื่อนเสมอ จึงไม่มีทางทำให้อัตโนมัติได้ทั้งหมด\n\nแยกสามกิจกรรมที่มักถูกปนกันให้ชัด:\n\n| กิจกรรม | จุดเริ่ม | ใครขับเคลื่อน | ผลลัพธ์ |\n|---|---|---|---|\n| Detection (การตรวจจับ) | rule หรือ signature ทำงานตรงกับข้อมูล | ระบบอัตโนมัติ (SIEM, EDR, IDS) | alert ที่ต้อง triage |\n| Incident response | มี incident ที่ยืนยันแล้วหรือสงสัยอยู่ | ทีม IR | ควบคุม กำจัด และกู้คืน |\n| Threat hunting | สมมติฐาน ข่าวกรอง หรือคำถามต่อข้อมูล | นักวิเคราะห์ | incident ใหม่ส่งต่อให้ IR, detection ใหม่, ช่องว่างของ visibility |\n\n**Hunting Maturity Model (HMM)** พัฒนาโดย David Bianco ขณะอยู่ที่ Sqrrl (บทความชุด Threat Hunting Reference Model ปี 2015) วัดความสามารถในการ hunt จากสามปัจจัย คือคุณภาพและปริมาณข้อมูลที่เก็บ เครื่องมือที่ใช้เข้าถึงและวิเคราะห์ข้อมูล และทักษะของนักวิเคราะห์ แบ่งเป็นห้าระดับ:\n\n- **HM0 – Initial**: พึ่ง alert อัตโนมัติ (IDS, SIEM, antivirus) เป็นหลัก เก็บข้อมูลจากระบบน้อยหรือแทบไม่เก็บ แรงงานคนหมดไปกับการปิด alert องค์กรระดับนี้ *ยังไม่ถือว่า hunt ได้*\n- **HM1 – Minimal**: ยังพึ่ง alert เป็นหลัก แต่เก็บข้อมูลบางประเภทเข้าศูนย์กลางเป็นประจำ เมื่อมีรายงานภัยคุกคามใหม่ ก็ดึง indicator มาค้นย้อนในข้อมูลเก่าได้ จึงเป็น*ระดับแรกที่เกิด hunting*\n- **HM2 – Procedural**: นำ hunting procedure ที่ผู้อื่นเผยแพร่มาใช้อย่างสม่ำเสมอ ปรับเล็กน้อยได้ แต่ยังสร้าง procedure ใหม่เองไม่ได้ procedure ส่วนใหญ่อาศัย least-frequency analysis จึงต้องเก็บข้อมูลปริมาณมาก Sqrrl ระบุว่าเป็นระดับที่พบมากที่สุดในองค์กรที่มีโปรแกรม hunting\n- **HM3 – Innovative**: มี hunter ที่เข้าใจเทคนิควิเคราะห์ข้อมูลหลากหลายและสร้าง procedure ใหม่เองได้ ปัญหาที่ตามมาคือ scalability เพราะจำนวน procedure ที่ต้องรันเพิ่มเร็วกว่าจำนวนคน\n- **HM4 – Leading**: เหมือน HM3 แต่ hunt ที่สำเร็จจะถูก *operationalize* เป็น automated detection นักวิเคราะห์จึงมีเวลาไปสร้าง hunt ใหม่\n\nHM0 และ HM4 ต่างก็พูดถึง automation แต่คนละความหมาย HM0 นั่งรอ alert จากระบบอัตโนมัติ ส่วน HM4 ใช้ automation เก็บผลของ hunt ที่ได้ผลแล้ว\n\n**Sqrrl hunting loop** มีสี่ขั้นที่วนต่อกัน:\n\n1. **Create Hypotheses**: ตั้งข้อสันนิษฐานจากข่าวกรองภัยคุกคาม (threat intelligence) และความรู้เกี่ยวกับระบบตัวเอง (friendly intelligence)\n2. **Investigate via Tools & Techniques**: สืบด้วยเครื่องมือและเทคนิค เช่น linked data analysis, visualization, stack counting, clustering\n3. **Uncover New Patterns & TTPs**: พบรูปแบบอันตรายหรือ TTP ใหม่ Sqrrl เรียกขั้นนี้ว่าเกณฑ์ความสำเร็จของ hunt\n4. **Inform & Enrich Analytics**: นำผลไปปรับ SIEM rule, signature, threat intel และ friendly intelligence (แผนผังเครือข่าย, software inventory) เพื่อไม่ต้องรัน hunt เดิมซ้ำด้วยมือ\n\n**TaHiTI** (Targeted Hunting integrating Threat Intelligence) เป็นระเบียบวิธีที่กลุ่มสถาบันการเงินเนเธอร์แลนด์ร่วมกันเขียนและเผยแพร่ในปี 2018 จัดเป็น *structured hunting* คือขับเคลื่อนด้วยสมมติฐาน ตรงข้ามกับ unstructured hunting ที่ขุดข้อมูลหาความผิดปกติโดยไม่มีสมมติฐาน TaHiTI เน้นสามชั้นบนของ Pyramid of Pain ซึ่งชั้นที่สำคัญที่สุดคือ TTP มี 3 phase รวม 6 step:\n\n- **Initiate**: (1) Trigger hunt (2) Create investigation abstract แล้วเก็บไว้ใน **hunting backlog**\n- **Hunt**: (3) Define/refine โดยเติมรายละเอียดให้ abstract กำหนด hypothesis, data sources และ analysis techniques (4) Execute คือดึงข้อมูล วิเคราะห์ และ validate hypothesis\n- **Finalize**: (5) Document findings (6) Handover ให้ security incident response, security monitoring, threat intelligence, vulnerability management และกระบวนการอื่น\n\ntrigger มาได้จาก threat intelligence, hunt ครั้งก่อน, use case ของ security monitoring ที่ยังไม่ครบ, incident ในอดีต, red teaming, crown jewel analysis, domain expertise และ MITRE ATT&CK\n\n## ตัวอย่าง\n\nบริษัท สยามโลจิสติกส์ จำกัด ได้รายงาน threat intelligence ว่ากลุ่มผู้โจมตีที่เล็งภาคขนส่งใช้ scheduled task ปลอมชื่อเป็นตัวอัปเดตซอฟต์แวร์ ทีมทำตาม TaHiTI ดังนี้:\n\n1. **Initiate**: เขียน abstract สั้น ๆ ว่ามาจาก trigger อะไร เกี่ยวกับ TTP ใด ลงวันที่ แล้วใส่ backlog\n2. **Define/refine**: เลือก abstract นี้ขึ้นมาเพราะตรงกับภาคธุรกิจ เขียน hypothesis ว่า \"ถ้ามีการสร้าง scheduled task ปลอมบน server กลุ่ม logistics จะเห็น Event ID 4698 และไฟล์ task ที่ชี้ไปยัง binary ใน path ที่ผู้ใช้เขียนได้\" แล้วระบุ data source คือ Security log และ Sysmon และเทคนิคที่ใช้คือ stacking ชื่อ task\n3. **Execute**: รัน query พบว่า server หลายเครื่องไม่ได้เปิด audit \"Other Object Access Events\" จึงย้อนกลับไป refine scope ให้เหลือเครื่องที่มี log\n4. **Finalize**: บันทึกว่าไม่พบ task ปลอมบนเครื่องที่มีข้อมูล ส่วนเครื่องที่ไม่มี log ยังสรุปไม่ได้ จากนั้น handover ข้อเสนอเปิด audit ให้ทีม monitoring และส่ง TTP ให้ทีม TI\n\n## สมมติฐานและการตรวจสอบ\n\nTaHiTI แยกผลของการ validate hypothesis ไว้สามแบบ คือ **proven** (พบกิจกรรมอันตรายและเริ่ม incident response) **disproven** (ไม่พบ) และ **inconclusive** (ให้วนกลับไป define/refine) ถ้าไม่มีข้อมูลที่จำเป็นเลย hunt นั้นถือว่า *failed* แต่ยังให้บทเรียนได้ HMM ช่วยประเมินว่า hypothesis แบบไหนที่ทีมทดสอบได้จริง ทีม HM1 ทดสอบได้แค่ \"IOC นี้เคยปรากฏไหม\" ส่วนทีม HM3 ทดสอบ hypothesis เชิงพฤติกรรมได้ จุดบอดที่ต้องจำคือการที่ hunt ไม่พบอะไรมีความหมายเฉพาะใน scope, ช่วงเวลา และ data source ที่ค้นจริงเท่านั้น\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เรียกการไล่ปิด alert ใน SIEM ว่า \"hunting\" ซึ่งยังเป็นงาน HM0\n- คิดว่าซื้อเครื่องมือ ML แล้วจะเป็น HM4 ทั้งที่ HM4 วัดจากการแปลง hunt ที่สำเร็จเป็น detection\n- พบหลักฐาน compromise กลาง hunt แล้วเก็บไว้รอปิด hunt ก่อน แทนที่จะส่งต่อให้ IR ทันที\n- สรุปว่า \"disproven\" ทั้งที่ข้อมูลไม่ครอบคลุม ซึ่งที่ถูกคือ inconclusive หรือ failed\n- ข้าม abstract และ backlog จนทีมไล่ตามข่าวล่าสุดโดยไม่ได้จัดลำดับความสำคัญ\n\n## ในงานจริง\n\nทีมใช้ HMM ประเมินตัวเองและมองหาระดับถัดไป ใช้ hunting loop เป็นภาพรวมว่าทุก hunt ต้องจบที่การปรับ analytics และใช้ TaHiTI เป็นแบบฟอร์มทำงาน backlog เก็บใน Jira หรือ SharePoint ได้ ส่วน trigger ผูกกับ ATT&CK และรายงาน TI สรุปสั้น ๆ คือ **hunt เริ่มจากสมมติฐาน จบที่การส่งต่อ และวัดความโตจากการเปลี่ยน hunt เป็น detection**\n"
+  },
+  {
+   "concept": "peak-framework",
+   "body_md": "# PEAK: hypothesis-driven, baseline and model-assisted hunts\n\n## แนวคิดหลัก\n\n**PEAK** (Prepare, Execute, Act with Knowledge) เป็น threat hunting framework ที่ David Bianco และทีม SURGe ของ Splunk เผยแพร่ในปี 2023 เพื่อแทน Sqrrl reference model และ TaHiTI ที่ผู้เขียนมองว่าเริ่มล้าสมัย ทุก hunt มีสาม phase และมี **Knowledge** แทรกอยู่ทุก phase ได้แก่ความรู้ด้านธุรกิจขององค์กร threat intelligence ประสบการณ์ของ hunter และสิ่งที่พบใน hunt ปัจจุบัน ผู้ใช้ข้าม สลับลำดับ หรือเพิ่ม step ได้ตามงาน\n\nPEAK แบ่ง hunt เป็นสามประเภท:\n\n1. **Hypothesis-driven hunt**: ตั้งข้อสันนิษฐานเรื่องภัยคุกคามหนึ่งเรื่องแล้วใช้ข้อมูลยืนยันหรือหักล้าง\n2. **Baseline hunt** หรือ **Exploratory Data Analysis (EDA)**: สร้างภาพของ \"ปกติ\" ของ data source หนึ่ง แล้วหาสิ่งที่เบี่ยงออกไป\n3. **Model-Assisted Threat Hunt (M-ATH)**: ใช้ machine learning สร้างโมเดลของพฤติกรรมที่รู้ว่าดีหรือรู้ว่าร้าย แล้วหาสิ่งที่เบี่ยงจากโมเดลหรือเข้ากับโมเดล เช่น โมเดลจำแนกโดเมนที่สร้างด้วย DGA\n\nStep ของ **hypothesis-driven hunt**:\n\n| Phase | Steps |\n|---|---|\n| Prepare | Select topic → Research topic → Generate hypothesis → Scope hunt → Plan |\n| Execute | Gather data → Pre-process data → Analyze → Refine hypothesis → **Escalate critical findings** |\n| Act | Preserve hunt → Document findings → Create detections → Re-add topic to backlog → Communicate findings |\n\nStep ของ **baseline hunt**: Prepare คือ Select data source, Research data source, Scope hunt, Plan ส่วน Execute คือ Gather data, Create data dictionary, Review distributions, Investigate outliers, Gap analysis, Identify relationships และ Act คือ Preserve hunt, Document baseline, Create detections, Communicate findings ผลลัพธ์ของ baseline คือ data dictionary, statistical description ของ field สำคัญ (ค่าที่พบบ่อยและ cardinality) และความสัมพันธ์ระหว่าง field ซึ่ง Splunk แนะนำให้ใช้เป็นจุดตั้งต้นของ hypothesis-driven hunt หรือ M-ATH ต่อไป\n\n**ABLE** เป็นโครงของ hypothesis ใน PEAK:\n\n- **A**ctor: ผู้โจมตีหรือประเภทผู้โจมตี (ใส่หรือไม่ใส่ก็ได้ แต่ช่วยเพิ่มบริบท)\n- **B**ehavior: พฤติกรรมหรือ TTP ที่จะหา โดยเลือกเพียงหนึ่งหรือสองพฤติกรรม ไม่ใช่ทั้ง kill chain\n- **L**ocation: ส่วนของเครือข่ายที่พฤติกรรมนั้นน่าจะเกิด ใช้จำกัด scope\n- **E**vidence: data source ที่ต้องดูและหน้าตาของพฤติกรรมในข้อมูลนั้น\n\n## ตัวอย่าง\n\nทีม hunt ของบริษัท สยามโลจิสติกส์ จำกัด เลือก topic เรื่อง \"exfiltration ผ่าน DNS\" จาก backlog และเขียน hypothesis แบบ ABLE:\n\n| Element | เนื้อหา |\n|---|---|\n| Actor | ผู้โจมตีทั่วไปที่หวังขโมยข้อมูลการเงิน (ไม่ระบุกลุ่ม) |\n| Behavior | ส่งข้อมูลออกโดยฝังใน subdomain ของ DNS query (DNS tunneling) |\n| Location | เครื่องใน VLAN ฝ่ายบัญชี 10.20.0.0/16 ที่ query ผ่าน resolver ภายใน |\n| Evidence | DNS log ของ resolver ภายใน: query ยาวผิดปกติ entropy สูง และ subdomain ไม่ซ้ำกันจำนวนมากไปยัง parent domain เดียว |\n\nช่วง Execute ทีมรวบ query ตาม parent domain แล้วนับ subdomain ที่ไม่ซ้ำ พบ `cdn-sync.example.net` จากเครื่อง 10.20.4.17 เพียงเครื่องเดียว ซึ่งเป็น critical finding ทีมจึง escalate ให้ IR ทันทีตามขั้น \"Escalate critical findings\" ไม่รอปิด hunt ใน phase Act ทีมเก็บ query และข้อมูลไว้ เขียน findings สร้าง detection เรื่องจำนวน subdomain ที่ไม่ซ้ำต่อ parent domain และนำ topic กลับเข้า backlog เพื่อ hunt ซ้ำเมื่อเพิ่ม log ของ DNS over HTTPS ได้แล้ว\n\n## สมมติฐานและการตรวจสอบ\n\nเลือกประเภท hunt จากคำถาม:\n\n- **รู้ว่ากำลังหาพฤติกรรมอะไร** (จากรายงาน TI หรือ ATT&CK) ใช้ hypothesis-driven\n- **ไม่รู้ว่าปกติของ data source หน้าตาอย่างไร** เช่น เพิ่งรับ log VPN หรือ log ระบบ cloud ใหม่ ใช้ baseline ก่อน เพราะถ้าไม่รู้ว่าอะไรปกติ ก็ตั้ง hypothesis ที่ทดสอบได้ยาก\n- **ข้อมูลมีปริมาณมากและรูปแบบซับซ้อนเกินจะเขียนเป็น rule** และมีทักษะ data science ใช้ M-ATH\n\nองค์ประกอบ E ใน ABLE บอกว่าหลักฐานแบบใดจะยืนยัน และการไม่พบหลักฐานนั้นใน data source ที่ครอบคลุม Location จริงจะหักล้าง hypothesis ได้ จุดบอดคือถ้า data source ไม่ครอบคลุม Location (เช่น DNS log มีแค่ forwarder ขาออกซึ่งเห็น IP ต้นทางเป็นของ resolver ทั้งหมด) การไม่พบไม่ได้หักล้างอะไร ต้องบันทึกเป็นช่องว่างของข้อมูล\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เขียน hypothesis กว้างจนทดสอบไม่ได้ เช่น \"อาจมีผู้โจมตีอยู่ในเครือข่าย\" โดยไม่มี Behavior, Location และ Evidence\n- ใส่ทั้ง kill chain ใน hypothesis เดียว แทนที่จะเลือกหนึ่งหรือสองพฤติกรรม\n- ตั้ง hypothesis กับ data source ที่ยังไม่รู้จักค่าปกติเลย ทั้งที่ควรทำ baseline ก่อน\n- พบ compromise จริงแล้วรอให้ hunt จบก่อนจึงแจ้ง IR\n- ข้าม phase Act ทำให้ query หาย ไม่มี detection ใหม่ และ hunt ครั้งถัดไปต้องเริ่มจากศูนย์\n\n## ในงานจริง\n\nHunter เก็บ hunt plan แบบ ABLE ไว้ใน repository หรือ wiki ใช้ Splunk, Elastic หรือ Jupyter notebook ใน Execute และใช้ Sigma หรือ SIEM rule ใน Act หลายทีมรัน baseline hunt เมื่อรับ data source ใหม่ทุกครั้ง แล้วนำ outlier ที่พบมาเป็น topic ของ hypothesis-driven hunt สรุปสั้น ๆ คือ **เลือกประเภท hunt ให้ตรงคำถาม เขียน hypothesis แบบ ABLE และอย่าข้าม Act**\n"
+  },
+  {
+   "concept": "hunting-techniques",
+   "body_md": "# Hunting techniques: stacking, long tail and beacon analysis\n\n## แนวคิดหลัก\n\nเทคนิค hunting ส่วนใหญ่ใช้ความจริงข้อเดียว คือในองค์กรที่เครื่องหน้าตาคล้ายกัน สิ่งที่ผู้โจมตีทำมักต่างจากสิ่งที่เครื่องส่วนใหญ่ทำ\n\n**Stacking** หรือ **frequency analysis / least frequency of occurrence**: นับว่าค่าหนึ่ง (ชื่อ service, path ของ autorun, คู่ parent-child, user agent) ปรากฏกี่ครั้งหรือบนกี่เครื่อง แล้วเรียงจากน้อยไปมาก ค่าที่อยู่ปลายรายการเรียกว่า **long tail** ซึ่งเป็น*ผู้ต้องสงสัย*ที่ต้องตรวจต่อ ยังไม่ใช่คำตัดสิน\n\n```\nindex=sysmon EventCode=1\n| stats count dc(host) AS hosts BY ParentImage Image\n| sort hosts\n```\n\n**Grouping**: รวมเหตุการณ์ที่เกิดใกล้กันหรือมีคุณสมบัติร่วมกัน เช่น คำสั่ง recon หลายคำสั่ง (`whoami`, `net group`, `nltest`) ที่รันจาก parent เดียวภายในไม่กี่นาที **Clustering** คือการจัดกลุ่มข้อมูลตามความคล้ายด้วยสถิติหรือ machine learning เพื่อหาข้อมูลที่ไม่เข้ากลุ่มใด\n\n**Rare parent-child pairs**: คู่ process ปกติ เช่น `services.exe` → `svchost.exe` หรือ `userinit.exe` → `explorer.exe` พบบนทุกเครื่อง ส่วนคู่อย่าง `WINWORD.EXE` → `powershell.exe` หรือ `w3wp.exe` → `cmd.exe` พบน้อย และมักเป็นสัญญาณของ macro หรือ web shell ข้อมูลมาจาก Sysmon Event ID 1 (field `ParentImage`, `Image`, `CommandLine`) หรือ Security Event ID 4688 ที่เปิดการเก็บ command line ไว้\n\n**Beacon analysis**: malware ที่ติดต่อ C2 มักเชื่อมต่อออกเป็นจังหวะ hunter ดูจาก\n\n- **interval** ระหว่าง connection ไปยังปลายทางเดียวกัน\n- **jitter** คือความสุ่มที่ใส่เพิ่มในช่วงห่าง เพื่อไม่ให้จังหวะตรงเป๊ะ การวัดจึงต้องดูการกระจายของ interval (median, ส่วนเบี่ยงเบน, histogram) ไม่ใช่หาค่าที่เท่ากันทุกครั้ง\n- **ขนาดข้อมูล** ที่สม่ำเสมอ (`orig_bytes`, `resp_bytes` ใกล้เคียงกันทุกครั้ง)\n- **ระยะเวลา** ที่สังเกต beacon จะเห็นชัดเมื่อดูข้อมูลหลายชั่วโมงหรือหลายวัน\n\nแหล่งข้อมูลหลักคือ Zeek `conn.log` หรือ firewall/proxy log ส่วนเครื่องมืออย่าง RITA ช่วยให้คะแนนความเป็น beacon จาก Zeek log\n\n## ตัวอย่าง\n\nทีมของบริษัท สยามโลจิสติกส์ จำกัด stack ค่า `ImagePath` ของ service ทุกเครื่อง (ข้อมูลจาก Velociraptor):\n\n| ImagePath | hosts |\n|---|---|\n| `C:\\Windows\\System32\\svchost.exe -k netsvcs` | 1,180 |\n| `C:\\Program Files\\Vendor\\agent.exe` | 1,176 |\n| `C:\\ProgramData\\Intel\\igfxupd.exe` | 1 |\n\nแถวสุดท้ายอยู่ใน long tail อยู่ใน path ที่ผู้ใช้ทั่วไปเขียนได้ และชื่อเลียนแบบไดรเวอร์ ทีมดึง Zeek `conn.log` ของเครื่องนั้นต่อ:\n\n```\nts              id.orig_h    id.resp_h     id.resp_p  orig_bytes  resp_bytes\n1766120412.10   10.10.5.23   203.0.113.77  443        312         1180\n1766120474.88   10.10.5.23   203.0.113.77  443        309         1180\n1766120529.41   10.10.5.23   203.0.113.77  443        315         1180\n1766120593.02   10.10.5.23   203.0.113.77  443        311         1180\n```\n\nช่วงห่างอยู่ราว 55-64 วินาที (beacon ราวหนึ่งนาทีที่มี jitter) และขนาดข้อมูลแทบคงที่ ทั้งสองข้อมูลชี้ไปทางเดียวกัน ขั้นถัดไปคือผูก connection เข้ากับ process ด้วย Sysmon Event ID 3 ของเครื่องนั้น\n\n## สมมติฐานและการตรวจสอบ\n\nเทคนิคเหล่านี้*สร้าง*สมมติฐาน แต่ยังไม่พิสูจน์สมมติฐาน\n\n- **ความหายากไม่เท่ากับความอันตราย**: ซอฟต์แวร์เฉพาะทางของฝ่ายเดียวก็อยู่ใน long tail ได้ ต้องดู signer, hash, เวลาสร้าง, ผู้ติดตั้ง\n- **ความแพร่หลายไม่เท่ากับความปลอดภัย**: ถ้าผู้โจมตีกระจาย payload ผ่าน GPO หรือระบบ software deployment ค่านั้นจะพบบนทุกเครื่อง stacking จะมองไม่เห็น\n- **beacon ไม่จำเป็นต้องเป็น C2**: ตัวอัปเดต, telemetry, NTP และ agent ต่าง ๆ ก็เชื่อมต่อเป็นจังหวะ ถ้าพบปลายทางเดียวกันจากทั้ง fleet ที่ลง agent เดียวกัน มักเป็นซอฟต์แวร์ที่ถูกต้อง ส่วนปลายทางที่เห็นจากเครื่องเดียวน่าสงสัยกว่า\n- หลักฐานที่ใช้ตัดสินคือการผูก process กับ network (Sysmon Event ID 3 ร่วมกับ `ProcessGuid`) และการวิเคราะห์ binary\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- stack ข้อมูลที่ยังไม่ normalize เช่น path ที่มีชื่อผู้ใช้หรือ GUID ทำให้ทุกค่าดูหายากหมด\n- stack รวมเครื่องทุกบทบาท (server, developer, บัญชี) ทำให้ long tail เต็มไปด้วยความต่างที่ชอบธรรม ควรจัดกลุ่มตามบทบาทก่อน\n- มองหา beacon ที่ interval เท่ากันพอดีจนพลาดตัวที่มี jitter\n- ตัดค่าที่พบทุกเครื่องทิ้งทันทีเพราะ \"พบทั่วไป\"\n- ถือว่าค่าใน long tail เป็น malware แล้วสั่ง containment ก่อนตรวจสอบ\n\n## ในงานจริง\n\nHunter ใช้ Velociraptor หรือ osquery เก็บ autoruns, service และ scheduled task จากทั้ง fleet มา stack ใช้ `stats` ใน Splunk หรือ aggregation ใน Elastic สำหรับคู่ parent-child และใช้ Zeek ร่วมกับ RITA หรือ notebook สำหรับ beacon สรุปสั้น ๆ คือ **นับ เรียง แล้วตรวจปลายหาง แต่ต้องจำว่าหายากไม่ได้แปลว่าร้าย และพบทั่วไปไม่ได้แปลว่าปลอดภัย**\n"
+  },
+  {
+   "concept": "hunt-to-detection",
+   "body_md": "# Turning hunts into detections\n\n## แนวคิดหลัก\n\nhunt ที่ไม่เหลืออะไรไว้หลังจบคือแรงงานที่สูญเปล่า ทั้ง Sqrrl hunting loop (ขั้น Inform & Enrich Analytics), HM4 ใน Hunting Maturity Model, phase Act ของ PEAK และ phase Finalize ของ TaHiTI ล้วนบอกตรงกันว่าผลของ hunt ต้องถูกส่งต่อ ผลที่ส่งต่อได้มีสี่แบบ:\n\n1. **Incident**: ถ้าพบกิจกรรมอันตราย ส่งให้ incident response ทันทีก่อนผลอื่นทั้งหมด\n2. **Detection**: แปลง query ของ hunt เป็น rule ที่รันอัตโนมัติ เพื่อไม่ต้องรัน hunt เดิมซ้ำด้วยมือ\n3. **Null result ที่บันทึกไว้**: การไม่พบก็เป็นผลลัพธ์ ถ้าเขียนขอบเขตไว้ชัด\n4. **Visibility gap**: data source ที่ขาด ทำให้ต้องเพิ่ม logging แล้วนำ topic กลับเข้า backlog\n\n**การแปลง hunt เป็น detection ที่ทนทาน**:\n\n- **เลือกระดับให้สูงใน Pyramid of Pain**: rule ที่จับพฤติกรรม (เช่น Office spawn PowerShell) ใช้ได้นานกว่า rule ที่จับ hash หรือ IP ของเหตุครั้งเดียว ส่วน IOC เหมาะกับการ block ระยะสั้น\n- **tune ด้วย baseline**: รัน query ย้อนกับข้อมูลเก่าเพื่อดูว่าจะเกิด alert วันละเท่าไร แล้วยกเว้นสิ่งที่ชอบธรรมอย่างเจาะจง เช่น path หรือ signer ของสคริปต์แอดมิน ไม่ใช่ยกเว้นทั้ง host\n- **ทดสอบกับ true positive**: จำลองเทคนิคในสภาพแวดล้อมทดสอบ (เช่นใช้ Atomic Red Team) แล้วยืนยันว่า alert เกิดจริงตั้งแต่ log จนถึง SIEM\n- **เขียน metadata**: ATT&CK technique, data source ที่ต้องมี, false positive ที่รู้, ขั้นตอน triage\n- **เก็บแบบ detection-as-code**: ใช้ version control และ review และเฝ้าดูสุขภาพของ rule เพราะ rule ที่ไม่เคย fire อาจแปลว่าไม่มีเหตุ หรือแปลว่า log หายก็ได้\n\nถ้า query ยังมี false positive มากเกินจะเป็น alert ให้คงไว้เป็น scheduled hunt หรือ dashboard ไปก่อน ไม่ควรฝืนเปิดเป็น alert ที่ทีม triage จะเริ่มเพิกเฉย\n\nตัวอย่าง rule ในรูปแบบ **Sigma** ซึ่งเป็นรูปแบบ signature กลางสำหรับ log ที่แปลงเป็น query ของ SIEM หลายยี่ห้อได้:\n\n```yaml\ntitle: Office Application Spawning PowerShell\nstatus: experimental\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    ParentImage|endswith:\n      - '\\WINWORD.EXE'\n      - '\\EXCEL.EXE'\n    Image|endswith: '\\powershell.exe'\n  condition: selection\nfalsepositives:\n  - Finance macro that launches a reporting script (exclude by path and signer)\nlevel: high\n```\n\nrule นี้ต้องมีข้อมูล `process_creation` ที่มี parent อยู่ด้วย (Sysmon Event ID 1 หรือ Security Event ID 4688 ที่เปิด command line) ถ้าไม่มี log นี้ rule ก็ไม่มีทาง fire\n\n## ตัวอย่าง\n\nทีมของบริษัท สยามโลจิสติกส์ จำกัด hunt หา Kerberoasting จาก Security Event ID 4769 ที่มี Ticket Encryption Type `0x17` (RC4) ไปยัง service account รายงานฉบับสุดท้ายเขียนแบบนี้:\n\n> **Hypothesis**: ผู้โจมตีขอ service ticket แบบ RC4 จำนวนมากเพื่อนำไป crack แบบ offline\n> **Scope**: DC01, DC02, DC03 ช่วง 1-30 พ.ย.\n> **Result**: ไม่พบรูปแบบดังกล่าวบน DC01 ส่วน DC02 และ DC03 *ไม่ได้เปิด* Audit Kerberos Service Ticket Operations จึงไม่มี 4769 ให้ตรวจ\n> **Conclusion**: disproven สำหรับ DC01 และ inconclusive สำหรับ DC02 กับ DC03\n> **Actions**: ขอเปิด audit บนทุก DC, สร้าง detection สำหรับ 4769 แบบ RC4 ไปยังบัญชีที่มี SPN, นำ topic กลับเข้า backlog\n\nรายงานนี้ไม่ได้เขียนว่า \"ไม่มี Kerberoasting ในองค์กร\" เพราะข้อมูลไม่รองรับข้อสรุปนั้น\n\n## สมมติฐานและการตรวจสอบ\n\ndetection ที่มาจาก hunt ก็คือ hypothesis ที่ถูกทำให้อัตโนมัติ คือ \"ถ้าพฤติกรรม X เกิด log Y จะมีรูปแบบ Z\" จึงต้องคอยทดสอบว่าเงื่อนไข \"log Y มาครบและมี field ที่ rule ใช้\" ยังเป็นจริงอยู่ เมื่อ rule เงียบไปนาน ให้แยกสองสมมติฐาน คือไม่มีเหตุการณ์ หรือ pipeline เสีย (agent หยุด, field ถูกเปลี่ยนชื่อ, parser เปลี่ยน) หลักฐานที่แยกสองข้อนี้ได้ชัดคือการจำลองเทคนิคแล้วดูว่า alert เกิดไหม และการตรวจว่า log ประเภทนั้นยังเข้ามาพร้อม field ที่ rule ใช้ สำหรับ null result ความสำคัญอยู่ที่ขอบเขต: ไม่พบใน scope ที่มีข้อมูลครบเป็นหลักฐานหักล้างที่ดี แต่ไม่พบเพราะไม่มีข้อมูลไม่ใช่หลักฐานอะไรเลย\n\n## ข้อผิดพลาดที่พบบ่อย\n\n- เปิด query ของ hunt เป็น alert ทันทีโดยไม่ tune จนทีม triage จมกับ false positive\n- เขียน rule จาก hash และ IP ของเหตุครั้งเดียว แล้วคิดว่าได้ detection ถาวร\n- ไม่บันทึก null result หรือบันทึกว่า \"ปลอดภัย\" โดยไม่ระบุ scope, ช่วงเวลา และ data source\n- ไม่ส่ง visibility gap ให้ทีมที่ดูแล logging ทำให้ hunt ครั้งหน้าเจอช่องว่างเดิม\n- deploy rule แล้วไม่เคยทดสอบว่ามัน fire ได้จริง\n\n## ในงานจริง\n\nทีมเก็บ rule เป็น Sigma ใน Git ผ่าน pull request ที่มีผล backtest และผลจำลองด้วย Atomic Red Team แนบไว้ แล้วแปลง rule เป็น query ของ Splunk, Elastic หรือ Microsoft Sentinel ตัวชี้วัดของโปรแกรม hunting ที่ TaHiTI เสนอ เช่น จำนวน use case ที่เพิ่มหรือปรับ, จำนวน incident ที่ hunt เป็นต้นเหตุ และ dwell time ของสิ่งที่พบ ช่วยแสดงว่า hunt สร้างคุณค่าอะไร สรุปสั้น ๆ คือ **ทุก hunt ต้องจบด้วยของที่ใช้ต่อได้ เช่น incident, rule ที่ทดสอบแล้ว, null result ที่มีขอบเขต หรือคำขอเพิ่ม log**\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "ตาม Hunting Maturity Model (HMM) ของ Sqrrl ระดับใดเป็นระดับแรกที่ถือว่าองค์กรเริ่มทำ threat hunting",
+   "explanation_md": "Answer: C. Sqrrl ระบุว่า HM1 เป็นระดับแรกที่มี hunting เกิดขึ้น แม้จะเป็นแบบน้อยที่สุด เพราะองค์กรเก็บข้อมูลเข้าศูนย์กลางเป็นประจำและค้นย้อนหา indicator จาก threat report ได้ ส่วน HM0 ที่พึ่ง alert อัตโนมัติอย่างเดียวถูกระบุชัดว่ายังไม่ถือว่า hunt ได้ แม้จะมี SIEM และมีคนปิด alert ทุกวันก็ตาม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "HM3 Innovative ซึ่งเป็นระดับแรกที่ทีมสร้าง procedure วิเคราะห์ข้อมูลของตัวเองขึ้นมาใช้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "HM2 Procedural ซึ่งนำ hunting procedure ที่ผู้อื่นเผยแพร่มาใช้งานอย่างสม่ำเสมอเป็นครั้งแรก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "HM1 Minimal ซึ่งเก็บข้อมูลเข้าศูนย์กลางและค้นย้อนหา indicator จากรายงานข่าวกรองได้",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "HM0 Initial ซึ่งมี SIEM และ antivirus ส่ง alert อัตโนมัติให้ทีมปิดทุกวัน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ลำดับขั้นของ Sqrrl threat hunting loop ข้อใดถูกต้อง",
+   "explanation_md": "Answer: D. hunting loop เริ่มจากการตั้ง hypothesis แล้วสืบด้วยเครื่องมือและเทคนิค จนพบรูปแบบหรือ TTP ใหม่ แล้วนำผลไปปรับ analytics อัตโนมัติ ก่อนวนกลับไปตั้ง hypothesis ใหม่ ลำดับที่มี Trigger, Abstract และ Handover เป็นหกขั้นของ TaHiTI ไม่ใช่ loop ของ Sqrrl",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Trigger Hunt → Create Investigation Abstract → Define / Refine → Execute → Document Findings → Handover",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Investigate via Tools & Techniques → Create Hypotheses → Inform & Enrich Analytics → Uncover New Patterns & TTPs",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Create Hypotheses → Uncover New Patterns & TTPs → Investigate via Tools & Techniques → Inform & Enrich Analytics",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Create Hypotheses → Investigate via Tools & Techniques → Uncover New Patterns & TTPs → Inform & Enrich Analytics",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "TaHiTI แบ่งกระบวนการ threat hunting ออกเป็น phase ใดบ้าง",
+   "explanation_md": "Answer: B. TaHiTI มี 3 phase คือ Initiate (trigger และ investigation abstract ที่เก็บใน backlog), Hunt (define/refine และ execute) และ Finalize (document findings และ handover) รวม 6 step ส่วน Prepare, Execute, Act เป็นของ PEAK ซึ่ง Splunk ออกมาภายหลัง และชุดที่มี Detection & Analysis เป็นวงจร incident response ของ NIST",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Prepare, Execute และ Act ซึ่งมี Knowledge อยู่ในทุกขั้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Initiate, Hunt และ Finalize รวมทั้งหมด 6 step",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Plan, Collect, Analyze และ Report",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Preparation, Detection & Analysis และ Post-Incident Activity",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ข้อใดอธิบายความต่างระหว่าง threat hunting กับ detection แบบอัตโนมัติได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: D. detection รอให้ rule ตรงกับข้อมูลแล้วจึงเกิด alert ส่วน hunting เริ่มจาก hypothesis ว่าอาจมีกิจกรรมที่ rule ปัจจุบันจับไม่ได้ และต้องมีนักวิเคราะห์ขับเคลื่อน การนำ IOC ใส่ SIEM ยังเป็นงานของระดับ HM0 ที่ป้อนข้อมูลให้ระบบอัตโนมัติ ส่วนการสืบหลังยืนยัน incident คือ incident response",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "hunting เริ่มหลังยืนยัน incident แล้ว เพื่อหาว่าผู้โจมตีเข้ามาทางไหนและทำอะไรบ้าง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "hunting คือการนำ IOC จาก feed มาใส่ SIEM ให้ระบบเตือนเมื่อพบค่าตรงกัน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "hunting คือการ triage alert จาก SIEM ให้เร็วขึ้นด้วยการเพิ่มคนและเพิ่มกะทำงาน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "hunting เป็นการค้นเชิงรุกโดยนักวิเคราะห์ หาสิ่งที่หลุดรอด detection ไปแล้ว",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม SOC ของบริษัท สยามโลจิสติกส์ จำกัด ใช้เวลาทั้งหมดไปกับการปิด alert จาก EDR และ IDS โดยรับเฉพาะ alert เข้า SIEM ไม่ได้เก็บ log ของ endpoint หรือ DNS ไว้เลย เมื่อมีรายงานภัยคุกคามใหม่ ทีมทำได้เพียงใส่ IOC ลงในอุปกรณ์ ถ้าต้องการขยับขึ้นอีกหนึ่งระดับตาม HMM ควรทำสิ่งใดก่อน",
+   "explanation_md": "Answer: C. ทีมนี้อยู่ HM0 คือพึ่ง alert อัตโนมัติและแทบไม่เก็บข้อมูล สิ่งที่แยก HM1 ออกจาก HM0 คือการเก็บข้อมูลจากระบบเข้าศูนย์กลางเป็นประจำจนค้นย้อนได้ การเพิ่ม feed แล้วป้อนเข้าอุปกรณ์ยังเป็นพฤติกรรมของ HM0 และการซื้อเครื่องมือก็ไม่ได้ทำให้ทีมเริ่ม hunt ส่วนการเขียน procedure เองต้องมีข้อมูลก่อนจึงจะทำได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ซื้อ EDR ที่มีโมเดล machine learning ระดับสูงขึ้นมาแทน เพื่อให้ระบบจับภัยใหม่ได้เองทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เพิ่ม feed ข่าวกรองอีกหลายแหล่ง แล้วป้อน IOC ทั้งหมดเข้าอุปกรณ์",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เก็บ log endpoint, DNS และ proxy เข้าศูนย์กลาง เพื่อค้นย้อนหา indicator ได้",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "เขียน hunting procedure ใหม่ของทีมเองตั้งแต่วันแรก เพื่อข้ามไปสู่ระดับ Innovative ได้เลย",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม hunt เก็บข้อมูล endpoint ปริมาณมากและรัน hunting procedure จาก repository สาธารณะทุกสัปดาห์ เช่น stacking ของ autoruns โดยปรับ query เล็กน้อยให้เข้ากับระบบ แต่ยังไม่เคยคิดเทคนิควิเคราะห์ใหม่ขึ้นเอง ทีมนี้อยู่ระดับใดของ HMM และต้องทำอะไรเพื่อขึ้นระดับถัดไป",
+   "explanation_md": "Answer: B. การนำ procedure ของผู้อื่นมาใช้อย่างสม่ำเสมอและปรับเล็กน้อย โดยยังสร้างใหม่เองไม่ได้ คือนิยามของ HM2 ซึ่งต้องเก็บข้อมูลมากเพราะ procedure ส่วนใหญ่ใช้ least-frequency analysis ระดับถัดไปคือ HM3 ซึ่งทีมสร้างและเผยแพร่ procedure เอง การรันตามรอบไม่ได้ทำให้เป็น HM4 เพราะ HM4 หมายถึงการเปลี่ยน hunt ที่สำเร็จเป็น detection อัตโนมัติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "HM1 Minimal และต้องเริ่มเก็บข้อมูล endpoint เข้า SIEM ก่อนจึงจะใช้ procedure ได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "HM2 Procedural และต้องสร้าง procedure วิเคราะห์ข้อมูลใหม่ขึ้นเองให้ได้",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "HM3 Innovative และต้องแปลง procedure ที่ใช้ได้ผลทั้งหมดเป็น automated detection",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "HM4 Leading เพราะรัน procedure ตามรอบอัตโนมัติทุกสัปดาห์อยู่แล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม hunt ที่ใช้ TaHiTI ได้รับรายงาน threat intelligence ว่ากลุ่มผู้โจมตีที่เล็งภาคขนส่งใช้ WMI event subscription เพื่อฝัง persistence ขณะนั้นทีมกำลังทำ hunt อื่นอยู่สองเรื่อง ตาม TaHiTI ควรทำอย่างไรกับรายงานนี้",
+   "explanation_md": "Answer: C. ใน phase Initiate ของ TaHiTI ทุก trigger จะถูกเขียนเป็น investigation abstract แล้วเก็บใน backlog เพื่อให้ทีมเลือก hunt ที่สำคัญที่สุดเป็นลำดับถัดไป รายงาน TI เป็นเพียง trigger ไม่ใช่หลักฐานว่าองค์กรถูกเจาะ จึงยังไม่ต้องเปิด incident และการ block IOC ไม่ได้ทดสอบว่ามี TTP นี้ฝังอยู่ในระบบแล้วหรือไม่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "นำ IOC จากรายงานใส่ firewall และ EDR แล้วปิดเรื่องว่าครอบคลุมแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เปิด incident ticket ให้ทีม IR เพราะรายงานข่าวกรองถือเป็นหลักฐานว่าองค์กรถูกโจมตีแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เขียน investigation abstract จากรายงานแล้วเก็บไว้ใน hunting backlog เพื่อจัดลำดับ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "หยุด hunt ที่ทำอยู่ทั้งหมดแล้วรัน query หา WMI subscription ทุกเครื่องทันทีโดยไม่ต้องวางแผน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "รายการต่อไปนี้มาจาก hunting backlog ของทีมที่ใช้ TaHiTI\n\n```\nID: HUNT-0142\nCreated: 2026-11-03\nTrigger: Threat intelligence report (sector: logistics)\nAbstract: Actor abuses scheduled tasks named like software updaters\n          for persistence on file servers.\nStatus: Selected for next hunt\n```\n\nก่อนเริ่มดึงข้อมูล ทีมต้องเพิ่มอะไรให้รายการนี้ตามขั้นถัดไปของ TaHiTI",
+   "explanation_md": "Answer: A. abstract เป็นเพียงคำอธิบายเบื้องต้นใน phase Initiate เมื่อถูกเลือกแล้ว ขั้น Define / refine จะเติมรายละเอียดเป็นการสืบที่ทำได้จริง คือกำหนด hypothesis ที่ขับเคลื่อน hunt, data source และเทคนิควิเคราะห์ การเขียน findings หรือสร้าง rule ก่อนดึงข้อมูลข้ามขั้น Execute ไปทั้งหมด และ TaHiTI ไม่ได้บังคับว่าต้องระบุตัวผู้โจมตีได้ก่อนจึงจะ hunt",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพิ่ม hypothesis, data sources และ analysis techniques ในขั้น Define / refine",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ส่งรายการกลับไปที่ทีม TI ให้หาข่าวกรองเพิ่มจนกว่าจะระบุชื่อกลุ่มผู้โจมตีได้แน่ชัด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เขียนรายงาน findings และส่ง handover ให้ทีม security monitoring ใน phase Finalize ทันที",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "สร้าง detection rule จาก abstract นี้แล้วเปิดใช้ก่อนเริ่มค้นข้อมูล",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt ตาม hypothesis \"ผู้โจมตีใช้ PowerShell แบบ encoded command บน file server\" ค้น PowerShell Script Block Log (Event ID 4104) ของ file server ทั้งหมด ผลคือไม่พบเหตุการณ์ใดเลย แต่ภายหลังพบว่า file server ส่วนใหญ่ไม่ได้เปิด Script Block Logging ไว้ ตาม TaHiTI ควรสรุปผลอย่างไร",
+   "explanation_md": "Answer: A. การไม่พบ 4104 บนเครื่องที่ไม่ได้เก็บ 4104 ไม่ใช่หลักฐานหักล้าง TaHiTI แยกผลเป็น proven, disproven และ inconclusive และระบุว่าถ้าไม่มีข้อมูลที่จำเป็น hunt นั้นถือว่า failed แต่ยังให้บทเรียน ซึ่งที่นี่คือข้อเสนอให้เปิด logging การสรุปว่า disproven คือการถือว่าไม่มีหลักฐานเท่ากับหลักฐานว่าไม่มี ส่วนการตีความว่า logging ที่ไม่ได้เปิดคือการลบร่องรอยเป็นการกระโดดข้ามหลักฐาน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "hypothesis ยังสรุปไม่ได้สำหรับเครื่องที่ไม่มี log และบันทึกช่องว่างนี้เป็นข้อเสนอด้าน logging",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ให้รัน query เดิมซ้ำกับช่วงเวลาที่ยาวขึ้น แล้วสรุปตามผลที่ได้โดยไม่ต้องบันทึกช่องว่าง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "hypothesis ได้รับการยืนยัน (proven) เพราะการปิด logging ไว้เป็นสัญญาณว่าผู้โจมตีลบร่องรอย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "hypothesis ถูกหักล้าง (disproven) เพราะไม่พบ Event ID 4104 ที่ผิดปกติแม้แต่รายการเดียว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "CISO ของบริษัทแห่งหนึ่งอ้างว่าองค์กรอยู่ระดับ HM4 Leading เพราะ EDR ที่ซื้อมาใช้ machine learning ตรวจจับภัยใหม่ได้เอง ข้อสังเกตใดหักล้างคำอ้างนี้ได้ตรงที่สุด",
+   "explanation_md": "Answer: B. HM4 ต่างจาก HM3 ตรงที่ hunt ที่สำเร็จถูก operationalize เป็น automated detection ส่วนองค์กรที่พึ่ง detection อัตโนมัติจากผู้ขายแล้วนั่งรอ alert คือ HM0 ไม่ว่าเครื่องมือจะซับซ้อนแค่ไหน Sqrrl เขียนไว้ว่าองค์กรซื้อทางไปสู่ HM4 ไม่ได้ HMM ไม่ได้กำหนดจำนวนนักวิเคราะห์ขั้นต่ำ และคุณภาพของ EDR หรือการต่อ TI feed ไม่ใช่เกณฑ์ที่แยกระดับ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "องค์กรมีนักวิเคราะห์เพียงสามคน ซึ่งน้อยกว่าที่ HMM กำหนดไว้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ทีมรอ alert จาก EDR แล้วปิดตามคิว และยังไม่เคยแปลงผล hunt ใดเป็น detection เลย",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "EDR ไม่ได้เชื่อมต่อกับ threat intelligence feed ภายนอกที่ทีม SOC ใช้งานอยู่ในปัจจุบัน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "EDR ตัวนี้มี false positive สูงกว่ายี่ห้ออื่นในตลาด จึงยังไม่น่าเชื่อถือพอสำหรับระดับ HM4",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม hunt ระดับ HM3 สร้าง procedure ของตัวเองไว้มากกว่าห้าสิบชุด และทุกชุดเคยพบกิจกรรมที่ต้องตรวจสอบ แต่ทีมมีคนจำกัดจนรันได้ไม่ครบตามรอบ และไม่มีเวลาคิด hunt ใหม่ ขั้นตอนใดตรงกับการขยับไป HM4",
+   "explanation_md": "Answer: D. Sqrrl อธิบายว่า HM3 จะเจอปัญหา scalability เมื่อจำนวน procedure โตเร็วกว่าจำนวนคน และสิ่งที่ทำให้เป็น HM4 คือการ operationalize hunt ที่สำเร็จเป็น automated detection เพื่อให้นักวิเคราะห์ไปทำ hunt ใหม่ การจ้างคนเพิ่มช่วยรันงานเดิมได้ แต่ยังเป็นงานมือแบบ HM3 การลดข้อมูลทำให้ hunt อ่อนลง และการตัด procedure ทิ้งทำให้ภัยเดิมกลับมาได้โดยไม่มีใครเห็น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตัด procedure ที่เคยพบกิจกรรมแล้วออกจากรอบ เพราะจัดการภัยนั้นไปแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ลดปริมาณข้อมูลที่เก็บลงครึ่งหนึ่ง เพื่อให้ query ของแต่ละ procedure รันเสร็จเร็วกว่าเดิม",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "จ้างนักวิเคราะห์เพิ่มให้พอรันทุก procedure ด้วยมือตามรอบ โดยไม่เปลี่ยนวิธีทำงานเดิมเลย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "แปลง procedure ที่ได้ผลแม่นยำเป็น detection อัตโนมัติ แล้วใช้เวลาสร้าง hunt ใหม่",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunting-models"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่างขั้น Execute ของ hunt ตาม TaHiTI ทีมพบว่าเครื่องบัญชีสองเครื่องรัน binary ที่ไม่มี signature จาก `C:\\ProgramData\\` และเชื่อมต่อออกไปยัง 203.0.113.77 เป็นจังหวะสม่ำเสมอ ข้อมูล TI ระบุว่าพฤติกรรมนี้ตรงกับ TTP ของกลุ่มที่เล็งภาคธุรกิจเดียวกัน และทีมยังเหลือ query อีกหลายชุดตามแผน ทีมควรทำอย่างไร",
+   "explanation_md": "Answer: A. TaHiTI ระบุว่า hypothesis ที่ถูกยืนยันคือพบกิจกรรมอันตรายและเริ่ม incident response และใช้ TI ช่วย pivot หา TTP ที่เกี่ยวข้องเพื่อขยาย scope การรอให้ hunt จบก่อนเปิดโอกาสให้ผู้โจมตีทำงานต่อ การลบ binary และ block IP เองเป็นการ contain ก่อนจะรู้ขอบเขต ซึ่งอาจทำให้ผู้โจมตีรู้ตัวและทำลายหลักฐาน ส่วนจำนวนเครื่องที่น้อยไม่ทำให้หลักฐานที่สอดคล้องกันหลายชิ้นกลายเป็น inconclusive",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ถือว่า hypothesis ถูกยืนยัน ส่งต่อให้ IR ทันที และใช้ TI pivot หา TTP ที่เกี่ยวข้องต่อ",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "บันทึกผลว่า inconclusive เพราะพบเพียงสองเครื่อง แล้วนำกลับเข้า backlog",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รัน query ที่เหลือให้ครบตามแผนก่อน แล้วจึงเขียนรายงาน findings ส่งให้ IR พร้อมกันในตอนท้าย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ลบ binary และ block IP ปลายทางบน firewall ทันทีด้วยตัวเอง แล้วบันทึกว่า hunt ปิดเรื่องแล้ว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-models",
+    "incident-scoping"
+   ],
+   "primary_concept": "hunting-models",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "PEAK threat hunting framework ของ Splunk SURGe แบ่งทุก hunt ออกเป็น phase ใด",
+   "explanation_md": "Answer: C. PEAK ย่อมาจาก Prepare, Execute, Act with Knowledge โดย Knowledge คือความรู้ด้านธุรกิจ, threat intelligence, ประสบการณ์ของ hunter และสิ่งที่พบใน hunt ปัจจุบัน ซึ่งแทรกอยู่ทุก phase ไม่ได้เป็น phase แยก ส่วน Initiate, Hunt, Finalize พร้อม backlog เป็นโครงของ TaHiTI",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Plan, Detect, Investigate และ Act ที่วนกลับไปเริ่มต้นใหม่ทุกรอบ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Initiate, Hunt และ Finalize โดยมี hunting backlog อยู่ตรงกลาง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Prepare, Execute และ Act โดยมี Knowledge อยู่ในทุก phase",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Preparation, Execution, Analysis และ Knowledge sharing ตามลำดับ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน PEAK ตัวย่อ ABLE ที่ใช้เขียน hunting hypothesis หมายถึงอะไร",
+   "explanation_md": "Answer: D. ABLE ประกอบด้วย Actor (ผู้โจมตีหรือประเภทผู้โจมตี), Behavior (พฤติกรรมหรือ TTP ที่จะหา), Location (ส่วนของเครือข่ายที่น่าจะเกิด) และ Evidence (data source และหน้าตาของพฤติกรรมในข้อมูลนั้น) ชุดที่มี Baseline ปนคำว่า baseline hunt เข้ามา ส่วนชุดที่มี Likelihood กับ Exposure เป็นคำของการประเมินความเสี่ยง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Attack, Behavior, Likelihood, Exposure",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Asset, Baseline, Log source, Escalation",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Actor, Baseline, Lateral movement, Exfiltration",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Actor, Behavior, Location, Evidence",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "baseline hunt ใน PEAK มีอีกชื่อหนึ่งว่าอะไร และมีเป้าหมายใด",
+   "explanation_md": "Answer: A. PEAK เรียก baseline hunt อีกชื่อว่า Exploratory Data Analysis โดยจะสร้าง data dictionary, ดูการกระจายของค่าใน field สำคัญ และสืบ outlier เพื่อให้รู้ว่าอะไรปกติแล้วหาสิ่งที่เบี่ยงออกไป M-ATH เป็น hunt อีกประเภทที่ใช้โมเดล machine learning ส่วน indicator sweep เป็นการค้น IOC ซึ่งไม่ได้สร้าง baseline",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Exploratory Data Analysis (EDA) ซึ่งสร้างภาพค่าปกติของ data source แล้วหาสิ่งที่เบี่ยงออกไป",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Indicator sweep ซึ่งค้นหา hash และ IP จาก threat feed ย้อนหลังในข้อมูลทุก data source",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Purple team exercise ซึ่งจำลองการโจมตีจริงเพื่อดูว่า detection ที่มีอยู่จับได้กี่รายการ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Model-Assisted Threat Hunting ซึ่งฝึก machine learning จากตัวอย่าง malware ที่ติดป้ายไว้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ใน ABLE องค์ประกอบใดที่ PEAK ระบุว่าใส่หรือไม่ใส่ก็ได้ แต่ช่วยเพิ่มบริบทให้ hypothesis",
+   "explanation_md": "Answer: B. PEAK ระบุว่า Actor ใส่หรือไม่ใส่ก็ได้ เพราะพฤติกรรมเดียวกันใช้กันได้หลายกลุ่ม และ hypothesis ยังทดสอบได้แม้ไม่รู้ชื่อกลุ่ม ส่วน Behavior, Location และ Evidence เป็นแกนที่ทำให้ hypothesis ทดสอบได้ คือบอกว่าจะหาอะไร หาที่ไหน และหาในข้อมูลใด ถ้าขาด Evidence ทีมก็ไม่รู้ว่าจะดึงข้อมูลอะไรมาวิเคราะห์",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Behavior",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Actor",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Evidence",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Location",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "บริษัท สยามโลจิสติกส์ จำกัด เพิ่งเริ่มส่ง log ของ VPN gateway เข้า SIEM เป็นครั้งแรก ไม่มีใครในทีมรู้ว่าแต่ละ field มีค่าแบบใด หรือรูปแบบการ login ปกติเป็นอย่างไร ผู้จัดการอยากให้ hunt ใน data source นี้ ควรเริ่มด้วย hunt ประเภทใดของ PEAK",
+   "explanation_md": "Answer: B. เมื่อยังไม่รู้ว่าค่าปกติของ data source หน้าตาอย่างไร baseline hunt (EDA) เป็นจุดเริ่มที่เหมาะที่สุด เพราะได้ data dictionary, การกระจายของค่า และ outlier ซึ่งใช้เป็นฐานของ hypothesis ต่อไปได้ ถ้าเริ่มจาก hypothesis-driven ทันที เกณฑ์ที่ตั้งล่วงหน้าจะเป็นการเดาเพราะไม่รู้ว่าปกติคือเท่าไร และการฝึกโมเดลกับข้อมูลที่ไม่เคยสำรวจก็เสี่ยงเรียนรู้สิ่งผิดปกติเป็นค่าปกติ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Model-assisted hunt ที่ฝึกโมเดล anomaly detection กับข้อมูลทั้งหมดที่ยังไม่เคยสำรวจทันที",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Baseline hunt เพื่อสร้าง data dictionary ดูการกระจายของค่าปกติ แล้วจึงสืบ outlier",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Indicator sweep ที่ค้น IP จาก threat feed ใน log VPN ย้อนหลังแล้วสรุปผลว่าปลอดภัย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Hypothesis-driven hunt เรื่อง credential stuffing ที่ตั้งเกณฑ์จำนวน login ล้มเหลวไว้ล่วงหน้า",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม hunt ต้องการ hypothesis เรื่องการขโมยข้อมูลผ่าน DNS ข้อใดเขียนตาม ABLE และทดสอบได้ดีที่สุด",
+   "explanation_md": "Answer: A. hypothesis ที่ดีตาม ABLE ต้องมี Behavior เดียวที่ชัด (DNS tunneling), Location ที่จำกัด scope (เครื่องฝ่ายบัญชี) และ Evidence ที่บอก data source และรูปแบบที่จะเห็น จึงรู้ว่าอะไรจะยืนยันหรือหักล้าง ข้อที่ไล่ทั้ง kill chain ผิดคำแนะนำของ PEAK ที่ให้เลือกหนึ่งหรือสองพฤติกรรม ข้อที่มีแค่ชื่อกลุ่มเป็นข้อกล่าวอ้างที่ไม่มี Behavior หรือ Evidence และข้อ \"หาความผิดปกติใด ๆ\" กว้างเกินจะหักล้างได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ผู้โจมตีอาจทำ DNS tunneling จากเครื่องฝ่ายบัญชี เห็นเป็น query ยาว entropy สูงไป parent domain เดียวใน log ของ resolver ภายใน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "กลุ่ม APT ที่เล็งภาคการเงินในภูมิภาคนี้กำลังโจมตีองค์กรของเราอยู่ เพราะรายงานข่าวกรองล่าสุดเตือนเรื่องนี้ไว้ชัดเจนแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผู้โจมตีอาจเข้ามาทาง phishing แล้วยกระดับสิทธิ์ เคลื่อนที่ไปยัง server และขโมยข้อมูลออกทาง DNS ซึ่งต้องตรวจทุกขั้นตอนพร้อมกัน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "อาจมีผู้โจมตีแฝงอยู่ในเครือข่ายขององค์กรแล้ว ให้ทีมตรวจหาความผิดปกติใด ๆ ที่พบใน DNS log ทั้งหมดย้อนหลังหนึ่งปีอย่างละเอียด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework",
+    "hypothesis-formulation"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ตารางต่อไปนี้เป็น hunt plan ที่ผ่านขั้น Prepare มาแล้ว\n\n```\nTopic:     Persistence via scheduled tasks\nActor:     (not specified)\nBehavior:  Scheduled task created that runs a binary from a\n           user-writable path (T1053.005)\nLocation:  Windows file servers, VLAN 10.30.0.0/16\nEvidence:  (to be decided during Execute)\n```\n\nปัญหาหลักของ plan นี้คืออะไร",
+   "explanation_md": "Answer: D. Evidence เป็นตัวบอกว่าต้องดึงข้อมูลใด เช่น Security Event ID 4698 หรือไฟล์ task ใน `C:\\Windows\\System32\\Tasks` และบอกว่ารูปแบบใดจะยืนยันหรือหักล้าง ถ้าปล่อยไว้ถึงขั้น Execute ทีมจะรู้ช้าเกินไปว่าข้อมูลที่จำเป็นมีหรือไม่ Actor ใส่หรือไม่ใส่ก็ได้ การเลือกพฤติกรรมเดียวตรงกับคำแนะนำของ PEAK และการจำกัด Location ช่วยให้ scope ชัด ไม่ใช่ข้อบกพร่อง",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ยังไม่ระบุ Actor ซึ่ง PEAK กำหนดว่าต้องมีชื่อกลุ่มผู้โจมตีก่อน จึงจะเริ่มขั้น Execute ได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ระบุ Behavior เพียงเทคนิคเดียว ซึ่งแคบเกินไปและควรขยายให้ครอบคลุมทั้ง kill chain",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "จำกัด Location ไว้ที่ file server กลุ่มเดียว ซึ่งทำให้ผลของ hunt ใช้กับองค์กรทั้งหมดไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยังไม่ระบุ data source และหน้าตาของหลักฐาน จึงไม่รู้ว่าผลแบบใดจะหักล้าง hypothesis",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ระหว่างขั้น Analyze ของ hypothesis-driven hunt เรื่อง DNS tunneling ทีมพบเครื่อง 10.20.4.17 ส่ง query หลายพันรายการที่มี subdomain ไม่ซ้ำกันไปยัง `cdn-sync.example.net` และยังส่งอยู่ ณ ขณะนี้ ตาม PEAK ทีมควรทำอะไรต่อ",
+   "explanation_md": "Answer: A. PEAK มีขั้น Escalate critical findings ใน phase Execute เพราะเมื่อพบ compromise ที่กำลังเกิดอยู่ การรอปิด hunt ก่อนเปิดโอกาสให้ข้อมูลรั่วต่อ IR ต้องได้รับข้อมูลทันทีเพื่อ scope และ contain การ refine hypothesis หรือสร้าง detection เป็นงานที่ทำต่อได้ภายหลัง แต่ไม่ควรมาก่อนการแจ้ง IR และจำนวนเครื่องที่น้อยไม่ได้ลดความรุนแรงของการรั่วไหลที่ยังเกิดอยู่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Escalate critical finding ให้ทีม incident response ทันที แล้วจึงทำ hunt ต่อคู่ขนาน",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Create detection สำหรับ domain นี้ใน SIEM ก่อน แล้วรอดูว่าจะมี alert เกิดขึ้นอีกหรือไม่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Refine hypothesis ให้แคบลงก่อน แล้ววิเคราะห์ต่อให้ครบตามแผนจึงค่อยรายงานใน phase Act",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Re-add topic to backlog เพราะพบเพียงเครื่องเดียว จึงยังไม่คุ้มที่จะรบกวนทีม IR ในตอนนี้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework",
+    "incident-scoping"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม hunt ต้องการหาโดเมนที่สร้างด้วย DGA ใน DNS log ซึ่งมีหลายสิบล้านรายการต่อวัน rule ที่อิงความยาวหรือ entropy ให้ false positive จาก CDN มากเกินไป ทีมมีนักวิเคราะห์ที่ถนัด data science และมีชุดโดเมน DGA กับโดเมนปกติที่ติดป้ายไว้แล้ว hunt ประเภทใดของ PEAK เหมาะที่สุด",
+   "explanation_md": "Answer: B. M-ATH ใช้ machine learning สร้างโมเดลของพฤติกรรมที่รู้ว่าดีหรือร้าย เหมาะกับข้อมูลปริมาณมากที่มีรูปแบบซับซ้อนเกินจะเขียนเป็น rule และทีมมีทั้งทักษะและข้อมูลที่ติดป้ายแล้ว Splunk เองใช้การหา DGA เป็นตัวอย่างของ M-ATH การไล่ปรับเกณฑ์ entropy ขึ้นเรื่อย ๆ จะลด false positive แต่ทำให้พลาดโดเมน DGA ไปด้วย ส่วน baseline ไม่จำเป็นเพราะทีมรู้จัก data source นี้แล้ว",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Baseline hunt ที่สร้าง data dictionary ของ DNS log ใหม่ทั้งหมด เพราะทีมยังไม่รู้จัก field",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Model-assisted threat hunt (M-ATH) ที่ฝึกโมเดลจำแนกโดเมนปกติกับโดเมน DGA จากข้อมูลติดป้าย",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Hypothesis-driven hunt ที่ปรับเกณฑ์ entropy ให้สูงขึ้นทีละขั้นจนกว่า false positive จะหมด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Hypothesis-driven hunt ที่ใช้รายชื่อ domain จาก threat feed ค้นตรงตัวทุกวันแทนโมเดล",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt ตาม hypothesis \"ผู้โจมตีใช้ DNS tunneling จากเครื่องฝ่ายบัญชี\" ดึง DNS log จาก forwarder ที่ขอบเครือข่ายมาวิเคราะห์ และไม่พบรูปแบบ tunneling เลย ต่อมาทีมพบสองข้อเท็จจริง คือ forwarder บันทึก IP ต้นทางของทุก query เป็น IP ของ resolver ภายใน และเครื่องฝ่ายบัญชีบางเครื่องตั้งค่า browser ให้ใช้ DNS over HTTPS ไปยังผู้ให้บริการภายนอก ข้อสรุปใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: C. Evidence ใน ABLE ต้องครอบคลุม Location จริง แต่ log ที่ forwarder ผูก query กับเครื่องฝ่ายบัญชีไม่ได้ และ query ผ่าน DNS over HTTPS ก็ไม่ผ่าน forwarder เลย การไม่พบจึงไม่ได้หักล้างอะไร ที่ถูกคือบันทึกช่องว่าง แล้วหา data source ที่ใช้ได้ เช่น log ของ resolver ภายในหรือ proxy ก่อน hunt ซ้ำ การใช้ DoH เพียงอย่างเดียวไม่ใช่หลักฐานว่ามี tunneling และการขยาย Location โดยใช้ log ชุดเดิมก็ยังติดปัญหาเดิม",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ควรขยาย Location ให้ครอบคลุมทุกแผนก แล้ววิเคราะห์ log ชุดเดิมซ้ำเพื่อให้ได้ผลชัดเจนขึ้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "hypothesis ถูกหักล้างแล้ว เพราะ forwarder เห็น DNS query ขาออกทั้งหมดขององค์กรอยู่แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ผลนี้หักล้าง hypothesis ไม่ได้ ต้องบันทึกช่องว่างของข้อมูลและปรับ Evidence ก่อน hunt ซ้ำ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "hypothesis ได้รับการยืนยัน เพราะการใช้ DNS over HTTPS เป็นวิธีที่ผู้โจมตีใช้ซ่อน tunneling",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunting backlog มีสาม topic และทีมมีเวลาทำได้หนึ่ง hunt ในสัปดาห์นี้\n\n1. เทคนิคที่รายงาน TI ล่าสุดระบุว่ากลุ่มที่เล็งภาคขนส่งใช้อยู่ และองค์กรเก็บ Sysmon process creation จากทุก server ไว้แล้ว\n2. เทคนิคหายากที่ยังไม่พบในภาคธุรกิจนี้ และต้องใช้ log ระดับ kernel ที่องค์กรยังไม่ได้เก็บ\n3. การใช้ `psexec.exe` จากเครื่องผู้ใช้ ซึ่งมี SIEM rule ที่ทดสอบแล้วและ alert ได้จริงอยู่แล้ว\n\nควรเลือก topic ใดก่อน",
+   "explanation_md": "Answer: C. การเลือก topic ใน Prepare ต้องดูทั้งความเกี่ยวข้องของภัยและความพร้อมของข้อมูล topic 1 ผ่านทั้งสองข้อ topic 2 ยังทดสอบไม่ได้เพราะไม่มี log จึงควรบันทึกเป็นช่องว่างด้าน visibility มากกว่าจะ hunt ทันที ส่วน topic 3 มี detection ที่ทดสอบแล้วครอบคลุมอยู่ การ hunt ซ้ำซ้อนกับ detection ที่ใช้งานได้ไม่ได้เพิ่มการมองเห็น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "topic 3 เพราะ psexec เป็นเทคนิค lateral movement ที่พบบ่อยที่สุดในเหตุการณ์จริงทั่วไป",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "topic 2 เพราะเทคนิคที่หายากที่สุดคือสิ่งที่ detection ปัจจุบันมีโอกาสพลาดมากที่สุด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "topic 1 เพราะเกี่ยวกับภัยที่ตรงกับองค์กร และมีข้อมูลพร้อมให้ทดสอบ hypothesis ได้จริง",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "topic 2 ก่อนแล้วตามด้วย topic 1 เพราะควรเริ่มจากความเสี่ยงที่ยังไม่มีใครเคยตรวจมาก่อน",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "peak-framework",
+    "threat-intel-for-ir"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 3,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt เรื่อง PowerShell ที่ดาวน์โหลดไฟล์จากอินเทอร์เน็ตจบขั้น Execute โดยไม่พบกิจกรรมอันตราย แต่พบว่าสคริปต์ inventory ของทีม IT ที่รันทุกคืนจาก `\\\\fs01\\it\\scripts\\` มีรูปแบบเหมือน TTP ที่ hunt หาทุกประการ ในขั้น Act ทีมควรทำอะไร",
+   "explanation_md": "Answer: D. phase Act ของ PEAK คือ preserve hunt, document findings, create detections, re-add topic to backlog และ communicate findings การไม่พบกิจกรรมอันตรายก็เป็นผลที่ต้องบันทึก และรูปแบบที่ชอบธรรมเป็นข้อมูลสำคัญสำหรับการ tune detection ถ้าเปิด query เดิมเป็น alert ทันที alert จะเกิดทุกคืนจากสคริปต์ IT และถ้านำ topic ออกถาวร ผู้โจมตีที่ใช้ TTP เดียวกันในอนาคตก็จะหลุดไป",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ปิด hunt โดยไม่ต้องบันทึกอะไรเพิ่ม เพราะผลลัพธ์ไม่พบกิจกรรมอันตรายจึงไม่มีอะไรให้ส่งต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "นำ topic ออกจาก backlog ถาวร เพราะพิสูจน์แล้วว่าพฤติกรรมนี้ในองค์กรเป็นของทีม IT ทั้งหมด",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เปิด query ของ hunt เป็น SIEM alert ทันทีตามเดิม เพื่อให้ระบบคอยเฝ้าดู TTP นี้ทุกวันต่อไป",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เก็บ query, บันทึก null result และรูปแบบที่ชอบธรรม แล้วสร้าง detection ที่ยกเว้นสคริปต์นี้",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "peak-framework",
+    "hunt-to-detection"
+   ],
+   "primary_concept": "peak-framework",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "stacking (least frequency of occurrence) ในงาน threat hunting หมายถึงอะไร",
+   "explanation_md": "Answer: A. stacking คือการนับความถี่ของค่า เช่น path ของ autorun หรือคู่ parent-child ข้ามเครื่องจำนวนมาก แล้วเรียงจากน้อยไปมาก เพื่อหาค่าที่อยู่ปลาย long tail ซึ่งเป็นผู้ต้องสงสัยที่ต้องตรวจต่อ การซ้อน alert บน timeline คือ timeline analysis และการรวม IOC เพื่อค้นย้อนหลังคือ indicator sweep ไม่ใช่การนับความถี่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "นับว่าค่าหนึ่งปรากฏบนกี่เครื่องหรือกี่ครั้ง แล้วนำค่าที่พบน้อยมาตรวจต่อ",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "การรวม IOC จากหลาย feed เป็นรายการเดียว แล้วค้นย้อนหลัง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "การเรียงเหตุการณ์ตามระดับความรุนแรง แล้วเลือกตรวจเฉพาะ alert ระดับ critical ก่อน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "การนำ alert จากหลายระบบมาซ้อนกันบน timeline เดียว เพื่อหาลำดับการโจมตีที่เกิดขึ้น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ในการวิเคราะห์ beacon คำว่า jitter หมายถึงอะไร",
+   "explanation_md": "Answer: C. jitter คือเปอร์เซ็นต์ความสุ่มที่ C2 framework เพิ่มเข้าไปในช่วงห่างของ beacon เช่น 60 วินาทีบวกลบสุ่ม เพื่อหลบการตรวจที่หา interval เท่ากันพอดี hunter จึงต้องดูการกระจายของ interval เช่น median และส่วนเบี่ยงเบน แทนที่จะหาค่าที่เท่ากัน ความหน่วงของเครือข่ายเป็นคนละเรื่องกับความสุ่มที่ผู้โจมตีตั้งใจใส่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ความหน่วงของเครือข่ายที่วัดได้จาก round-trip time",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "จำนวนปลายทางที่ malware สลับไปใช้ เมื่อ C2 server หลักติดต่อไม่ได้ในช่วงเวลานั้น",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ความสุ่มที่ใส่เพิ่มในช่วงห่างระหว่าง connection เพื่อไม่ให้จังหวะสม่ำเสมอเกินไป",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ขนาดข้อมูลที่ malware ส่งออกในแต่ละครั้ง ซึ่งใช้วัดว่าข้อมูลรั่วไหลไปมากน้อยเพียงใด",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ถ้าต้องการ stack คู่ parent-child process ทั้ง fleet ของ Windows จาก Sysmon ควรใช้ event ใดเป็นข้อมูลหลัก",
+   "explanation_md": "Answer: D. Sysmon Event ID 1 บันทึกทุกการสร้าง process พร้อม `ParentImage`, `Image` และ `CommandLine` จึงนำมานับคู่ parent-child ได้โดยตรง Event ID 3 บอกการเชื่อมต่อเครือข่ายของ process แต่ไม่บอกว่าใครเป็น parent ส่วน 4624 เป็นเรื่อง logon ไม่เกี่ยวกับความสัมพันธ์ของ process",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Sysmon Event ID 11 (FileCreate) ซึ่งมี field TargetFilename และ CreationUtcTime",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Security Event ID 4624 ซึ่งมี field LogonType",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Sysmon Event ID 3 (Network Connection) ซึ่งมี field SourceIp และ DestinationIp",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Sysmon Event ID 1 (Process Create) ซึ่งมี field ParentImage และ Image",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ค่าที่อยู่ใน long tail ของผล stacking มีความหมายอย่างไรต่อ hunter",
+   "explanation_md": "Answer: B. long tail บอกว่าค่าใดต่างจากเครื่องส่วนใหญ่ จึงเป็นจุดเริ่มของสมมติฐาน แต่ซอฟต์แวร์เฉพาะทางของฝ่ายเดียวหรือเครื่องมือของแอดมินก็หายากได้ ต้องตรวจ signer, hash, เวลาสร้าง และผู้ติดตั้งก่อน การ isolate ทันทีถือความหายากเป็นคำตัดสิน ส่วนการตัดทิ้งก็ทิ้งจุดที่ผู้โจมตีมักไปโผล่",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เป็นค่าที่ปลอดภัย เพราะ malware ควรกระจายจนพบบ่อยกว่านี้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นผู้ต้องสงสัยที่ต้องตรวจต่อ เพราะของหายากอาจเป็นซอฟต์แวร์ที่ชอบธรรมก็ได้",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "เป็นสัญญาณรบกวนทางสถิติที่ควรตัดทิ้ง เพราะผู้โจมตีจะพยายามทำให้กลมกลืนกับค่าส่วนใหญ่",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นหลักฐานว่าเครื่องนั้นถูก compromise และต้องสั่ง isolate ทันทีโดยไม่ต้องตรวจเพิ่ม",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผล stacking ค่า ImagePath ของ Windows service จาก 1,200 เครื่องของบริษัท สยามโลจิสติกส์ จำกัด\n\n```\nImagePath                                         hosts\nC:\\Windows\\System32\\svchost.exe -k netsvcs        1,200\nC:\\Program Files\\Vendor\\agent.exe                 1,196\nC:\\Program Files\\Finance\\Rpt\\rptsvc.exe              14\nC:\\Windows\\System32\\spoolsv.exe                    1,188\nC:\\ProgramData\\Intel\\igfxupd.exe                       1\n```\n\nควรตรวจรายการใดก่อน และเพราะเหตุใด",
+   "explanation_md": "Answer: C. รายการที่พบเครื่องเดียว อยู่ใน `C:\\ProgramData` ซึ่งผู้ใช้ทั่วไปเขียนได้ และใช้ชื่อเลียนแบบไดรเวอร์ Intel มีลักษณะน่าสงสัยหลายข้อซ้อนกัน จึงควรตรวจก่อน ส่วน rptsvc.exe ที่พบ 14 เครื่องอยู่ใน Program Files และมีชื่อสอดคล้องกับซอฟต์แวร์ของแผนกเดียว ซึ่งเป็นคำอธิบายที่ชอบธรรมของความหายาก การขาด spoolsv.exe บางเครื่องอธิบายได้ง่ายกว่าด้วยการปิด Print Spooler บน server",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "spoolsv.exe เพราะขาดไป 12 เครื่องจาก 1,200 แสดงว่ามีผู้โจมตีลบ service นี้ออกจากเครื่องเหล่านั้น",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "svchost.exe -k netsvcs เพราะผู้โจมตีนิยมปลอมเป็น svchost จึงต้องตรวจทุกเครื่องก่อนรายการอื่น",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "igfxupd.exe ใน ProgramData เพราะพบเครื่องเดียว อยู่ใน path ที่เขียนได้ และชื่อเลียนแบบไดรเวอร์",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "rptsvc.exe ของฝ่ายการเงิน เพราะพบเพียง 14 เครื่องซึ่งน้อยกว่าซอฟต์แวร์ปกติทั้งองค์กรมาก",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ส่วนหนึ่งของ Zeek conn.log จากเครื่อง 10.10.5.23\n\n```\nts              id.orig_h    id.resp_h     id.resp_p  duration  orig_bytes  resp_bytes\n1766120412.10   10.10.5.23   203.0.113.77  443        0.41      312         1180\n1766120474.88   10.10.5.23   203.0.113.77  443        0.39      309         1180\n1766120529.41   10.10.5.23   203.0.113.77  443        0.44      315         1180\n1766120593.02   10.10.5.23   203.0.113.77  443        0.40      311         1180\n1766120651.67   10.10.5.23   203.0.113.77  443        0.42      310         1180\n```\n\nข้อใดสรุปจากข้อมูลนี้ได้ถูกต้อง",
+   "explanation_md": "Answer: D. ช่วงห่างระหว่าง ts อยู่ราว 55 ถึง 63 วินาที และ orig_bytes กับ resp_bytes แทบคงที่ ซึ่งเป็นลักษณะของ beacon ที่มี jitter แต่ตัวอัปเดตหรือ telemetry ก็มีรูปแบบนี้ได้ จึงต้องผูก connection กับ process ด้วย Sysmon Event ID 3 และตรวจ binary ก่อนสรุป การคิดว่า beacon ต้องมีช่วงห่างเท่ากันพอดีทำให้พลาดตัวที่ใส่ jitter และข้อมูลราว 300 ไบต์ต่อครั้งไม่ได้บ่งชี้การส่งข้อมูลออกปริมาณมาก",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ไม่ใช่ beacon เพราะช่วงห่างไม่เท่ากันทุกครั้ง ซึ่ง beacon จริงจะต้องมีช่วงห่างคงที่พอดีเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "เป็นการส่งข้อมูลออกปริมาณมาก เพราะมีการเชื่อมต่อออกไปยังพอร์ต 443 ติดต่อกันหลายครั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยืนยันได้ว่าเป็น C2 ของ malware เพราะการเชื่อมต่อที่สม่ำเสมอแบบนี้เกิดจากโปรแกรมปกติไม่ได้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เป็นรูปแบบ beacon ราวหนึ่งนาทีที่มี jitter แต่ยังไม่พิสูจน์ว่าเป็น C2 จนกว่าจะผูก process",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunting-techniques",
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ผล stacking คู่ parent-child จาก Sysmon Event ID 1 ของเครื่องผู้ใช้ 800 เครื่องในช่วงหนึ่งสัปดาห์\n\n```\nParentImage                Image                       hosts\nC:\\Windows\\explorer.exe    C:\\Program Files\\...\\chrome.exe   792\nC:\\Windows\\System32\\services.exe  C:\\Windows\\System32\\svchost.exe  800\nC:\\Windows\\System32\\userinit.exe  C:\\Windows\\explorer.exe        800\nC:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE  C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe  2\n```\n\nคู่ใดควรเป็นจุดเริ่มของ hypothesis และ hypothesis นั้นคืออะไร",
+   "explanation_md": "Answer: C. Word ที่เปิด PowerShell เป็นคู่ที่หายากและมักเกิดจาก macro ที่รันโค้ด จึงเป็นจุดเริ่มของ hypothesis ที่ทดสอบต่อได้ด้วย `CommandLine` ไฟล์เอกสารที่เปิดอยู่ และการเชื่อมต่อเครือข่ายของ process ลูก ส่วน services.exe เปิด svchost.exe และ userinit.exe เปิด explorer.exe เป็นสายการเริ่มต้นปกติของ Windows ที่พบทุกเครื่อง และการไม่มี chrome.exe บนแปดเครื่องอธิบายได้ง่ายว่าผู้ใช้ไม่ได้เปิด Chrome ในสัปดาห์นั้น",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "services.exe เปิด svchost.exe ครบทั้ง 800 เครื่อง แสดงว่ามี service ปลอมกระจายไปทั่วองค์กร",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "userinit.exe เปิด explorer.exe ครบทุกเครื่อง แสดงว่ามีการแก้ค่า Winlogon เพื่อทำ persistence",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "WINWORD.EXE เปิด powershell.exe บนสองเครื่อง ซึ่งอาจเป็น macro ที่รันโค้ดจากเอกสาร",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "explorer.exe เปิด chrome.exe บน 792 เครื่อง แสดงว่าแปดเครื่องถูกถอน browser",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "นักวิเคราะห์ stack scheduled task ทั้ง fleet และพบ task ชื่อ `\\Microsoft\\Windows\\SysHealthCheck` บนทุกเครื่องทั้ง 1,500 เครื่อง จึงตัดทิ้งเพราะ \"พบทั่วไปจึงเป็นของปกติ\" แต่ task นี้ไม่มีใน Windows build มาตรฐานขององค์กร และรัน binary จาก `C:\\Users\\Public\\` ข้อใดอธิบายจุดอ่อนของการตัดสินนี้ได้ดีที่สุด",
+   "explanation_md": "Answer: D. stacking มองไม่เห็นสิ่งที่ผู้โจมตีกระจายไปทุกเครื่อง เช่น ผ่าน GPO หรือระบบ software deployment ที่ถูกยึด ความแพร่หลายจึงไม่ได้พิสูจน์ว่าปลอดภัย task ที่ไม่มีใน build มาตรฐานและรันจาก path ที่ทุกคนเขียนได้ต้องตรวจผู้สร้าง เวลาสร้าง (เช่น Security Event ID 4698) และที่มาของ binary ความเชื่อว่ามัลแวร์ต้องอยู่ใน long tail เสมอคือ assumption ที่ทำให้พลาดการโจมตีแบบกระจายทั่วองค์กร",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "การตัดสินถูกต้องแล้ว เพราะ malware จริงจะติดเครื่องเพียงไม่กี่เครื่องและอยู่ใน long tail เสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "นักวิเคราะห์ควร stack ซ้ำด้วยจำนวนเครื่องที่น้อยลง เพื่อให้ task นี้ไปอยู่ใน long tail ก่อนตรวจ",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "stacking ใช้กับ scheduled task ไม่ได้ เพราะ task สร้างและลบตลอดเวลา จึงควรใช้ beacon analysis แทน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ผู้โจมตีที่คุม GPO หรือระบบ deploy ทำให้ task พบทุกเครื่องได้ จึงต้องตรวจผู้สร้างและเวลาสร้าง",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีม stack path ของไฟล์ใน Run key จากทุกเครื่อง แต่เกือบทุกแถวมีค่า hosts เท่ากับ 1 เพราะ path มีลักษณะดังนี้\n\n```\nC:\\Users\\somchai.k\\AppData\\Local\\Teams\\Update.exe --processStart Teams.exe\nC:\\Users\\nida.p\\AppData\\Local\\Teams\\Update.exe --processStart Teams.exe\nC:\\Users\\arthit.s\\AppData\\Local\\Teams\\Update.exe --processStart Teams.exe\n```\n\nควรทำอย่างไรต่อ",
+   "explanation_md": "Answer: A. ชื่อผู้ใช้ใน path ทำให้ค่าที่จริง ๆ เหมือนกันกลายเป็นค่าเฉพาะทุกแถว long tail จึงเต็มไปด้วยค่าที่ไม่มีความหมาย การ normalize ส่วนที่แปรตามผู้ใช้ (และ GUID หรือหมายเลขเวอร์ชัน) ก่อน stack จะรวม Teams ของทุกคนเป็นแถวเดียว แล้วสิ่งที่ต่างจริงจึงโผล่ออกมา การตัด path ใต้ `C:\\Users` ทิ้งเป็นข้อผิดพลาดร้ายแรง เพราะ AppData เป็นที่ที่ malware ใช้ทำ persistence บ่อย",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "normalize path โดยแทนส่วนชื่อผู้ใช้ด้วยค่ากลาง เช่น %USER% แล้วจึง stack ใหม่อีกครั้ง",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "เลิกใช้ stacking แล้วเปลี่ยนไปค้นด้วย hash จาก threat feed แทน",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตัดทุก path ที่อยู่ใต้ C:\\Users ออกจากการวิเคราะห์ เพราะโปรแกรมที่อยู่ในนั้นเป็นของผู้ใช้เอง",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ตรวจทุกแถวที่มีค่าเป็น 1 ทีละรายการ เพราะ long tail คือสิ่งที่ต้องตรวจตามหลักของ stacking",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "การวิเคราะห์ beacon จาก Zeek conn.log ทั้งองค์กรพบผู้ต้องสงสัยสองกลุ่ม\n\n1. เครื่อง 900 เครื่องเชื่อมต่อไปยัง 198.51.100.20:443 ทุก 300 วินาทีพอดี ทุกเครื่องลง agent จัดการ endpoint ตัวเดียวกัน และปลายทางเป็นช่วง IP ที่ผู้ขาย agent ประกาศไว้\n2. เครื่อง 10.10.5.23 เพียงเครื่องเดียวเชื่อมต่อไปยัง 203.0.113.77:443 ทุกประมาณ 60 วินาที โดยช่วงห่างแกว่งราว 15% ขนาดข้อมูลแทบคงที่ และไม่มีเครื่องอื่นในองค์กรติดต่อปลายทางนี้\n\nสมมติฐานใดได้รับการสนับสนุนจากหลักฐานมากที่สุด",
+   "explanation_md": "Answer: B. beacon ที่พบจากทั้ง fleet ที่ลง agent เดียวกันและไปยังปลายทางที่ผู้ขายประกาศไว้ อธิบายได้ดีด้วยซอฟต์แวร์ที่ชอบธรรม ส่วนเครื่องเดียวที่ติดต่อปลายทางที่ไม่มีใครในองค์กรใช้ มี jitter และขนาดข้อมูลคงที่ ตรงกับลักษณะของ C2 มากกว่า ช่วงห่างที่คงที่พอดีไม่ได้บ่งชี้ว่าเป็นของผู้โจมตี และพอร์ต 443 ก็ใช้กันทั่วไปจนแยกอะไรไม่ได้ ข้อสรุปนี้ยังต้องยืนยันด้วยการผูก process และตรวจ binary",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ทั้งสองกลุ่มเป็น C2 เพราะทั้งคู่เชื่อมต่อพอร์ต 443 เป็นจังหวะสม่ำเสมอ",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "กลุ่มที่ 2 น่าจะเป็น C2 ส่วนกลุ่มที่ 1 น่าจะเป็น agent ที่ชอบธรรม แต่ยังต้องเทียบกับ inventory",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "กลุ่มที่ 1 น่าจะเป็น C2 มากกว่า เพราะช่วงห่างคงที่พอดีแสดงว่าเป็นโปรแกรมอัตโนมัติที่ไม่มีคนควบคุม",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ทั้งสองกลุ่มไม่ใช่ C2 เพราะ C2 จริงจะต้องใช้ช่วงห่างแบบสุ่มทั้งหมด ไม่ได้แกว่งรอบค่ากลางค่าเดียว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques",
+    "c2-exfil-detection"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunter มีข้อสังเกตสองข้อจากเครื่อง 10.10.5.23 ข้อแรกคือ stacking พบคู่ `WINWORD.EXE` → `powershell.exe` บนเครื่องนี้เวลา 09:12 ข้อสองคือ Zeek พบ beacon ไป 203.0.113.77 เริ่มเวลา 09:13 hypothesis คือ \"macro ในเอกสารเปิด PowerShell ซึ่งวาง loader ที่ beacon ออกไป\" หลักฐานใดทดสอบ hypothesis นี้ได้ตรงที่สุด",
+   "explanation_md": "Answer: A. hypothesis นี้อ้างความเป็นเหตุเป็นผลระหว่าง process chain กับ beacon เวลาที่ใกล้กันยังเป็นแค่ความสัมพันธ์ Sysmon Event ID 3 ที่มี `ProcessGuid` ผูกกับ process ในสายที่เริ่มจาก Word จะยืนยันการเชื่อมโยงนั้น และถ้าพบว่า connection มาจาก process อื่น hypothesis ก็ถูกหักล้าง ผลจาก threat feed บอกได้แค่ชื่อเสียงของ IP ส่วนจำนวนเครื่องอื่นช่วยประเมิน scope แต่ทั้งสองอย่างไม่ได้ทดสอบความเชื่อมโยงบนเครื่องนี้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Sysmon Event ID 3 ที่ผูก connection ไป 203.0.113.77 กับ process ในสายที่เริ่มจาก WINWORD.EXE",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "จำนวนเครื่องอื่นในองค์กรที่มีคู่ WINWORD.EXE → powershell.exe ภายในช่วงสัปดาห์เดียวกันนี้",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "log ของ proxy ที่แสดงว่าเครื่องนี้ดาวน์โหลดไฟล์ .docx จากอีเมลก่อนเวลา 09:12 ในวันเดียวกัน",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ผลค้น 203.0.113.77 ใน threat feed เชิงพาณิชย์ ว่ามีรายงานเป็น C2 ของกลุ่มผู้โจมตีกลุ่มใดหรือไม่",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques",
+    "evidence-pivoting"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "องค์กรมีเครื่อง 600 เครื่องแบ่งเป็นสามกลุ่มที่ต่างกันมาก คือ developer 120 เครื่องที่ติดตั้งเครื่องมือได้เอง, เครื่องบัญชี 400 เครื่องที่ใช้ image มาตรฐานแบบ lock down และ server 80 เครื่อง การ stack autoruns รวมทุกเครื่องได้ long tail หลายพันรายการ ซึ่งเกือบทั้งหมดมาจากเครื่อง developer ทีมควรปรับวิธีอย่างไร",
+   "explanation_md": "Answer: B. stacking ได้ผลเมื่อประชากรมีความคล้ายกัน การรวมเครื่องหลายบทบาททำให้ความต่างที่ชอบธรรมไปท่วม long tail การแยกตามบทบาทจะทำให้กลุ่มบัญชีที่ใช้ image มาตรฐานมี long tail สั้นและมีความหมาย ส่วนกลุ่ม developer ก็เทียบกันเองได้ การตัด developer ทิ้งถาวรสร้างจุดบอดในกลุ่มที่มีสิทธิ์สูงและเป็นเป้าหมายที่ดีของผู้โจมตี และการตรวจทุกรายการของผลรวมไม่คุ้มเวลา",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "ตัดเครื่อง developer ออกจากการ hunt ถาวร เพราะเครื่องกลุ่มนี้มีค่าผิดปกติมากเกินกว่าจะวิเคราะห์ได้",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "แยกเครื่องตามบทบาทก่อน แล้ว stack ภายในแต่ละกลุ่ม โดยเริ่มจากกลุ่มที่ค่าปกติแคบที่สุด",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "ตรวจ long tail ทุกรายการจากการ stack รวมทีละรายการ เพราะการแยกกลุ่มอาจทำให้พลาดสิ่งผิดปกติ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เปลี่ยนไปใช้ beacon analysis แทน เพราะ stacking ใช้กับเครื่องหลายแบบไม่ได้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunting-techniques"
+   ],
+   "primary_concept": "hunting-techniques",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "การบันทึก null result ของ hunt ที่ดี ควรเขียนข้อสรุปในรูปแบบใด",
+   "explanation_md": "Answer: B. null result มีค่าก็ต่อเมื่อบอกขอบเขตชัด ว่าค้นที่ไหน ช่วงเวลาใด ด้วยข้อมูลอะไร และมีช่องว่างอะไร คนที่อ่านภายหลังจึงรู้ว่าสิ่งใดถูกหักล้างแล้วและสิ่งใดยังไม่ได้ทดสอบ การสรุปว่า \"ปลอดภัยแล้ว\" ขยายผลเกินข้อมูล และการไม่บันทึกเลยทิ้งทั้ง query และความรู้ที่ PEAK กับ TaHiTI ให้เก็บไว้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "องค์กรปลอดภัยจากพฤติกรรม X แล้ว เพราะทีมได้ hunt อย่างละเอียดและไม่พบสิ่งผิดปกติใดเลย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไม่พบหลักฐานของพฤติกรรม X ใน scope Y ช่วงเวลา Z จาก data source W พร้อมระบุข้อจำกัด",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "hunt ครั้งนี้ล้มเหลวเพราะไม่พบอะไร จึงไม่ต้องบันทึกรายละเอียดหรือเก็บ query ไว้ใช้ต่อ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่พบ IOC ใดจาก threat feed ในข้อมูลที่มี ดังนั้นพฤติกรรม X ไม่เคยเกิดขึ้นในองค์กรนี้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt พบว่าไม่สามารถตรวจเนื้อหาของ PowerShell script ที่รันได้ จึงเสนอให้เปิด PowerShell Script Block Logging event ใดจะเกิดขึ้นเมื่อเปิดการตั้งค่านี้",
+   "explanation_md": "Answer: C. Script Block Logging บันทึกเนื้อหาของ script block เป็น Event ID 4104 ใน Microsoft-Windows-PowerShell/Operational ซึ่งเห็นโค้ดหลังถอด encoding แล้ว ส่วน 4103 มาจาก Module Logging ซึ่งบันทึกการรัน pipeline และ 4688 บันทึกเพียงว่ามี process ใหม่เกิดขึ้น (และ command line ถ้าเปิดไว้) แต่ไม่เห็นเนื้อหาของ script ที่โหลดภายใน",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Event ID 4698 ใน Security log ที่บันทึกการสร้าง scheduled task",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Event ID 4688 ใน Security log ที่บันทึกการสร้าง process ใหม่",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Event ID 4104 ใน log Microsoft-Windows-PowerShell/Operational",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Event ID 4103 ใน log Microsoft-Windows-PowerShell/Operational",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Sigma คืออะไร ในบริบทของการแปลงผล hunt เป็น detection",
+   "explanation_md": "Answer: C. Sigma เป็นรูปแบบ YAML สำหรับเขียน detection บน log โดยไม่ผูกกับผู้ขาย แล้วแปลงเป็น query ของ Splunk, Elastic, Microsoft Sentinel และอื่น ๆ จึงเหมาะกับการเก็บผล hunt เป็น detection-as-code ส่วน rule ที่จับรูปแบบไบต์ในไฟล์คือ YARA และ rule ที่ตรวจ packet คือ Snort หรือ Suricata",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "รูปแบบ rule ของ network IDS ที่ตรวจ payload ของ packet ระหว่างที่วิ่งผ่านเครือข่ายจริง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "รูปแบบ rule สำหรับจับรูปแบบไบต์ในไฟล์และหน่วยความจำ เพื่อจำแนกตระกูลของ malware",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รูปแบบ signature กลางสำหรับ log ที่แปลงเป็น query ของ SIEM หลายยี่ห้อได้",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "ภาษา query เฉพาะของ Splunk ที่ใช้เขียน correlation search บน index ของ Splunk เท่านั้น",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "เหตุผลหลักที่ทั้ง Sqrrl hunting loop และระดับ HM4 ให้แปลง hunt ที่ได้ผลเป็น automated detection คืออะไร",
+   "explanation_md": "Answer: A. Sqrrl ระบุว่าขั้น Inform & Enrich Analytics มีไว้ให้ทีมไม่ต้องเสียเวลารัน hunt เดิมซ้ำ และ HM4 คือการ operationalize hunt ที่สำเร็จ เพื่อให้นักวิเคราะห์ไปปรับปรุงหรือสร้าง process ใหม่ hunting ยังต้องมีคนขับเคลื่อนเสมอ เป้าหมายจึงไม่ใช่การลดทีม และ detection ที่ deploy แล้วก็ยังมี false positive ได้ จึงต้อง tune และเฝ้าดูต่อ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพื่อไม่ต้องรัน hunt เดิมซ้ำด้วยมือทุกรอบ และให้นักวิเคราะห์มีเวลาไปสร้าง hunt ใหม่",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "เพื่อให้รายงานผลของ hunt ผ่านการตรวจ compliance โดยไม่ต้องจัดทำเอกสารเพิ่มเติมอีก",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "เพื่อพิสูจน์ว่า hunt ครั้งนั้นถูกต้อง เพราะ detection ที่ deploy แล้วจะไม่มี false positive เลย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "เพื่อให้ hunt เดิมไม่ต้องอาศัยนักวิเคราะห์อีก และองค์กรจะลดขนาดทีม hunt ลงได้ในระยะยาว",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "query จาก hunt เรื่อง PowerShell ที่ดาวน์โหลดไฟล์ จับกิจกรรมอันตรายได้หนึ่งครั้ง แต่เมื่อรันย้อนหลังกับข้อมูล 30 วันกลับได้ผลราว 400 รายการต่อวัน ส่วนใหญ่มาจากสคริปต์ patch ของทีม IT ที่รันจาก `\\\\fs01\\it\\scripts\\` และมี signer ของบริษัท ทีมควรทำอย่างไรก่อนเปิดเป็น alert",
+   "explanation_md": "Answer: D. detection ที่มาจาก hunt ต้อง tune ด้วย baseline ก่อนใช้งาน การยกเว้นแบบเจาะจงด้วย path และ signer ตัดสคริปต์ที่ชอบธรรมออก แต่ยังจับ PowerShell ที่ดาวน์โหลดไฟล์จากที่อื่นได้ ถ้าเปิด alert วันละหลายร้อยรายการ ทีม triage จะเริ่มเพิกเฉย ส่วนการยกเว้นทั้งกลุ่มเครื่อง IT สร้างจุดบอดบนเครื่องที่มีสิทธิ์สูง ซึ่งผู้โจมตีอยากได้มากที่สุด",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เปิดเป็น alert ทันทีตามเดิม เพราะ query นี้พิสูจน์แล้วว่าจับกิจกรรมอันตรายได้จริงอย่างน้อยหนึ่งครั้ง",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ยกเลิกการทำ detection จาก hunt นี้ไปเลย เพราะ query ที่ให้ผลมากขนาดนี้ไม่มีทางนำมาใช้ได้จริง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ยกเว้นทุกเครื่องในกลุ่ม IT ออกจาก rule ทั้งหมด เพราะเครื่องกลุ่มนี้สร้าง false positive มากที่สุด",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ยกเว้นสคริปต์ IT ด้วย path และ signer แบบเจาะจง แล้ว backtest อัตรา false positive ใหม่ก่อน deploy",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมเขียน Sigma rule นี้จากผลของ hunt\n\n```yaml\ntitle: Office Application Spawning PowerShell\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  selection:\n    ParentImage|endswith:\n      - '\\WINWORD.EXE'\n      - '\\EXCEL.EXE'\n    Image|endswith: '\\powershell.exe'\n  condition: selection\nlevel: high\n```\n\nในองค์กรที่ส่งเข้า SIEM เพียง Security Event ID 4624, 4625 และ firewall log ข้อใดอธิบายสถานะของ rule นี้ได้ถูกต้อง",
+   "explanation_md": "Answer: D. rule ต้องใช้ log ประเภท process_creation ที่มี ParentImage เช่น Sysmon Event ID 1 หรือ Security Event ID 4688 ที่เปิดการบันทึก command line ไว้ Event ID 4624 และ 4625 เป็นเหตุการณ์ logon จึงไม่มีข้อมูล process ให้ตรวจ Sigma แปลงรูปแบบ query แต่สร้างข้อมูลที่ไม่มีขึ้นมาไม่ได้ ผลของ hunt ในกรณีนี้จึงต้องรวมข้อเสนอเพิ่ม log ด้วย ไม่ใช่มีแค่ rule",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "rule นี้ใช้งานได้เมื่อเปลี่ยน level เป็น medium เพื่อให้ SIEM ยอมรับ log ประเภท authentication ด้วย",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "rule นี้ใช้งานได้ แต่จะมี false positive สูง เพราะ firewall log ไม่มีชื่อ process ให้ใช้กรองข้อมูล",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "rule นี้ใช้งานได้ทันที เพราะ Sigma จะแปลงเงื่อนไขให้ไปค้นจาก Event ID 4624 ที่มีอยู่แทนให้อัตโนมัติ",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "rule นี้จะไม่มีวัน fire เพราะไม่มี log process creation ที่มี parent จึงเป็น visibility gap",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection",
+    "detection-rules"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 2,
+   "format": "artifact-analysis",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt หา WMI event subscription persistence (T1546.003) ในองค์กรไม่พบอะไร ระหว่างเขียนรายงาน ทีมพบว่า Sysmon config ปัจจุบันไม่ได้เปิด Event ID 19, 20 และ 21 (WmiEvent) และทีมไม่ได้ดึงข้อมูล WMI repository จาก endpoint มาดูด้วย ข้อสรุปและการส่งต่อใดเหมาะสมที่สุด",
+   "explanation_md": "Answer: B. data source หลักของ hypothesis นี้ไม่ได้ถูกเก็บ การไม่พบจึงไม่ใช่หลักฐานหักล้าง ผลที่ถูกต้องคือบันทึกช่องว่าง เสนอเปิด Sysmon Event ID 19-21 หรือเก็บ WMI repository แล้วนำ topic กลับเข้า backlog การไม่มีหลักฐานทางอ้อมจาก process หรือจาก EDR ไม่ได้ทดสอบพฤติกรรมนี้โดยตรง และการตีความ config ที่ไม่ได้เปิดว่าเป็นการแก้ของผู้โจมตีไม่มีหลักฐานรองรับ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "hypothesis ได้รับการยืนยัน เพราะการไม่เปิด event ของ WMI แสดงว่าผู้โจมตีแก้ Sysmon config ไว้แล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "hypothesis ยังไม่ได้ทดสอบจริง ให้บันทึก visibility gap เสนอเปิด event เหล่านี้ และนำ topic เข้า backlog",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "hypothesis ถูกหักล้าง เพราะไม่พบ process แปลกที่ WmiPrvSE.exe เปิดใน Sysmon Event ID 1 ช่วงเวลาที่ hunt",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "hypothesis ถูกหักล้าง เพราะ EDR ขององค์กรไม่เคยแจ้งเตือนเรื่อง WMI persistence ในช่วงหนึ่งปีที่ผ่านมา",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 2,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "ทีมเพิ่ง deploy SIEM rule ใหม่ที่แปลงมาจาก hunt เรื่อง LSASS memory access ทีมจะยืนยันได้อย่างไรว่า rule ทำงานจริงตั้งแต่ log ต้นทางจนถึง alert",
+   "explanation_md": "Answer: A. การจำลองเทคนิคในสภาพแวดล้อมที่ส่ง log จริงพิสูจน์ได้ทั้งสายว่า log ถูกสร้าง ส่งเข้า SIEM ด้วย field ที่ถูกต้อง และ rule จับได้ การตรวจ syntax หรือการ review บอกแค่ว่า rule เขียนถูกตามรูปแบบ ส่วนการรอดู production ทำให้แยกไม่ออกว่าที่ไม่มี alert เป็นเพราะไม่มีการโจมตี หรือเพราะ rule ใช้งานไม่ได้",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "จำลองเทคนิคบนเครื่องทดสอบที่ส่ง log เข้า SIEM จริง เช่นใช้ Atomic Red Team แล้วตรวจว่า alert เกิด",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "ให้ผู้เขียน rule อ่านทวนเงื่อนไขซ้ำอีกรอบ แล้วบันทึกว่า rule ผ่านการ review และพร้อมใช้งานแล้ว",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "รอดู alert จริงจาก production ภายในหนึ่งเดือน ถ้าไม่มี alert เลยก็แปลว่าไม่มีการโจมตีด้วยเทคนิคนี้",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ตรวจ syntax ของ rule ด้วยตัวแปลงของ Sigma ว่าไม่มี error แล้วถือว่า rule ทำงานได้ตามที่ออกแบบ",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 2,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt เรื่อง rare parent-child process จบลงพร้อมผลสามอย่าง คือ (1) เครื่อง 10.10.5.23 มี process ที่ beacon ออกไปยัง 203.0.113.77 อยู่ในขณะนี้ (2) query ที่ใช้ได้ผลดีพอจะแปลงเป็น detection (3) server กลุ่มหนึ่งไม่ได้ส่ง Sysmon log เข้า SIEM ควรจัดการผลใดก่อน",
+   "explanation_md": "Answer: C. compromise ที่ยังทำงานอยู่ต้องไปถึง IR ก่อนผลอื่นเสมอ ทั้ง PEAK (Escalate critical findings) และ TaHiTI (proven hypothesis ทำให้เริ่ม incident response) ระบุไว้ตรงกัน detection และการแก้ log มีคุณค่า แต่ทำต่อได้หลังจากนั้นหรือทำคู่ขนาน การรอให้รายงานครบก่อนส่งให้ผู้โจมตีมีเวลาทำงานต่อ",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เขียนรายงานรวมทั้งสามผลให้เสร็จสมบูรณ์ก่อน แล้วส่งให้ทุกทีมที่เกี่ยวข้องพร้อมกันในครั้งเดียว",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ทำ detection จากผลที่ 2 ก่อน เพื่อให้ระบบจับเครื่องอื่นที่มีพฤติกรรมเดียวกันได้ แล้วจึงส่งต่อให้ IR",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ส่งผลที่ 1 ให้ incident response ทันที แล้วจึงทำ detection และส่งเรื่อง log ให้ทีมที่ดูแลตามลำดับ",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "แก้ปัญหา log ในผลที่ 3 ก่อน เพราะต้องมีข้อมูลครบทุกเครื่องก่อน IR จึงจะ scope เหตุการณ์ได้ถูกต้อง",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection",
+    "incident-scoping"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 2,
+   "format": "prioritization",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "SIEM rule ที่สร้างจาก hunt เรื่อง `rundll32.exe` เชื่อมต่อเครือข่ายออกภายนอก เคย alert สัปดาห์ละหลายครั้ง แต่ไม่มี alert เลยติดต่อกันหกสัปดาห์ เริ่มจากสัปดาห์ที่ทีม platform อัปเกรด log pipeline ทีมมีสองสมมติฐาน คือพฤติกรรมนี้หายไปจริง หรือ rule ใช้งานไม่ได้แล้ว หลักฐานใดแยกสองสมมติฐานนี้ได้ดีที่สุด",
+   "explanation_md": "Answer: D. ช่วงเวลาที่ตรงกับการอัปเกรด pipeline ทำให้สมมติฐานว่า field ถูกเปลี่ยนชื่อหรือ log หายมีน้ำหนัก หลักฐานที่ชี้ขาดคือดูว่า event ต้นทางยังเข้ามาด้วย field เดิมหรือไม่ แล้วจำลองพฤติกรรมเพื่อดูผลจริง ถ้า event มาครบและ alert เกิด ก็เหลือสมมติฐานว่าพฤติกรรมหายไปจริง การดูแนวโน้มของ rule อื่นเป็นหลักฐานทางอ้อมที่แยกสาเหตุไม่ได้ และการเปลี่ยน level ไม่ได้ทำให้ข้อมูลที่หายไปกลับมา",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "เพิ่ม level ของ rule เป็น critical เพื่อให้ alert ที่อาจถูกกรองทิ้งระหว่างทางแสดงขึ้นมาบน dashboard",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ถามผู้ใช้ในองค์กรว่าช่วงนี้เลิกใช้ซอฟต์แวร์ที่เคยเรียก rundll32 เชื่อมต่อออกภายนอกแล้วหรือยัง",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "ตรวจว่าจำนวน alert ของ rule อื่นในช่วงเดียวกันลดลงด้วยหรือไม่ แล้วสรุปตามแนวโน้มรวมของทั้ง SIEM",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ค้นว่า Sysmon Event ID 3 ยังเข้ามาพร้อม field ที่ rule ใช้หรือไม่ และจำลองพฤติกรรมเพื่อดูว่า alert เกิด",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection",
+    "detection-rules"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt พบผู้โจมตีใช้ `rundll32.exe` โหลด DLL จาก `C:\\Users\\<user>\\AppData\\Roaming\\` แล้วเชื่อมต่อออกไปยัง 203.0.113.77 โดย DLL มี hash เฉพาะของเหตุนี้ ทีม IR จัดการเหตุแล้ว และทีมต้องการ detection ที่ยังใช้ได้เมื่อผู้โจมตีกลับมาอีก ควรเลือกแบบใด",
+   "explanation_md": "Answer: A. ตาม Pyramid of Pain ผู้โจมตีเปลี่ยน hash, IP และชื่อไฟล์ได้ง่ายมาก แต่เปลี่ยนเทคนิคได้ยากกว่า rule เชิงพฤติกรรมจึงทนกว่า ส่วน hash และ IP เหมาะใช้ block ระยะสั้น การจับ rundll32 ทุกครั้งทำให้เกิด alert จากการใช้งานปกติของ Windows จำนวนมหาศาล ทีมจะเพิกเฉยจน rule ไม่มีประโยชน์",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "rule เชิงพฤติกรรมที่จับ rundll32 โหลด DLL จาก path ที่ผู้ใช้เขียนได้แล้วเชื่อมต่อออก พร้อมยกเว้นที่ tune แล้ว",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "rule ที่จับชื่อไฟล์ DLL ตัวนี้ทุกที่ในองค์กร เพราะผู้โจมตีมักใช้ชื่อไฟล์เดิมซ้ำในการโจมตีครั้งถัดไป",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "rule ที่จับทุกครั้งที่ rundll32.exe ทำงานบนเครื่องผู้ใช้ เพื่อให้มั่นใจว่าจะไม่พลาดการโจมตีแบบนี้อีกเลย",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "rule ที่จับ hash ของ DLL ตัวนี้ร่วมกับ IP 203.0.113.77 เพราะเป็นหลักฐานที่ยืนยันแล้วว่าเป็นของผู้โจมตีกลุ่มนี้",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection",
+    "iocs-pyramid-of-pain"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 3,
+   "format": "scenario-decision",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "hunt หา Kerberoasting ค้น Security Event ID 4769 ที่มี Ticket Encryption Type `0x17` ไปยังบัญชีที่มี SPN บน domain controller ทั้งสามเครื่อง ไม่พบรูปแบบผิดปกติ แต่การตรวจ audit policy พบว่ามีเพียง DC01 ที่เปิด Audit Kerberos Service Ticket Operations ส่วน DC02 และ DC03 ไม่ได้เปิด ข้อสรุปใดเขียนลงรายงานได้ถูกต้องที่สุด",
+   "explanation_md": "Answer: B. ผลที่ไม่พบมีความหมายเฉพาะใน scope ที่มีข้อมูล DC01 จึงถือว่าทดสอบแล้วและไม่พบ แต่ DC02 และ DC03 ไม่มี 4769 เพราะ audit ไม่ได้เปิด ไม่ใช่เพราะไม่มีเหตุการณ์หรือมีคนลบ log การบอกว่า DC01 เป็นตัวหลักจึงครอบคลุมทั้งองค์กร เป็นการเดา เพราะ client ขอ ticket จาก DC ใดก็ได้ ผลบางส่วนยังมีค่า ไม่ต้องทิ้งทั้งหมด ให้ส่งช่องว่างนี้ไปเป็นคำขอแก้ audit policy",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "พบสัญญาณ Kerberoasting เพราะ DC02 และ DC03 ไม่มี Event ID 4769 ซึ่งแปลว่ามีคนลบ log ทิ้งไป",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "ไม่พบใน DC01 ส่วน DC02 และ DC03 ยังสรุปไม่ได้ จึงเสนอเปิด audit ทุก DC แล้ว hunt ซ้ำ",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "hunt ล้มเหลวทั้งหมดและไม่มีผลใดใช้ได้ จึงควรยกเลิกรายงานแล้วเริ่มต้น hunt ใหม่ตั้งแต่ต้น",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "ไม่พบ Kerberoasting ในองค์กร เพราะ DC01 เป็น DC หลักที่ client ส่วนใหญ่ใช้ขอ service ticket",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "hunt-to-detection",
+    "credential-attacks"
+   ],
+   "primary_concept": "hunt-to-detection",
+   "difficulty": 3,
+   "format": "hypothesis-reasoning",
+   "source": "ai_generated"
+  }
+ ]
+}

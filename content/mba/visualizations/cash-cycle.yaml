@@ -1,0 +1,34 @@
+type: calculator
+title: "ลองปรับ: เงินจมอยู่กี่วัน"
+description: >-
+  ไทม์ไลน์ตั้งแต่ซื้อสินค้าจนเก็บเงินได้ของใบเตยเฟอร์นิเจอร์ ปรับ DIO DSO และ DPO แล้วดูวงจรเงินสด (CCC) กับเงินที่ต้องใช้หมุนเวียน
+  ยอดขายวันละ 3 ล้านบาท ต้นทุนขายวันละ 2 ล้านบาท
+config:
+  inputs:
+    - {id: dio, kind: range, label: DIO ถือสินค้า, min: 5, max: 120, step: 5, default: 50, unit: " วัน"}
+    - {id: dso, kind: range, label: DSO รอเก็บเงิน, min: 0, max: 120, step: 5, default: 60, unit: " วัน"}
+    - {id: dpo, kind: range, label: DPO เครดิตจากเจ้าหนี้, min: 0, max: 120, step: 5, default: 30, unit: " วัน"}
+  values:
+    - {id: ccc, label: CCC, formula: dio + dso - dpo, unit: " วัน"}
+    - {id: nwc, label: เงินทุนหมุนเวียน, formula: 2 * dio + 3 * dso - 2 * dpo, unit: " ล้านบาท"}
+    - {id: freed, label: เงินสดที่ปลดได้เทียบตอนเริ่ม, formula: 220 - nwc, unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: นับจากวันที่ซื้อสินค้า
+    unit: " วัน"
+    min: 0
+    max: 240
+    highlight: ช่วงที่ใช้เงินตัวเอง (CCC)
+    bars:
+      - {label: ถือสินค้า, from: 0, to: dio}
+      - {label: รอลูกค้าจ่าย, from: dio, to: dio + dso}
+      - {label: ใช้เงินเจ้าหนี้, from: 0, to: dpo}
+      - {label: ใช้เงินตัวเอง, from: "min(dpo, dio + dso)", to: dio + dso, highlight: 1}
+  messages:
+    - {when: ccc <= 0, tone: ok, text: "CCC {{ccc}} เก็บเงินได้ก่อนหรือพร้อมกับวันที่ต้องจ่ายเจ้าหนี้ ยิ่งโตยิ่งได้เงินสด แบบที่ร้านค้าปลีกขนาดใหญ่ทำได้"}
+    - {when: freed > 0, tone: ok, text: "วงจรสั้นลงเหลือ {{ccc}} ปลดเงินสดได้ {{freed}} โดยไม่ต้องกู้และไม่ต้องขายเพิ่ม"}
+    - {when: freed < 0, tone: error, text: "วงจรยาวขึ้นเป็น {{ccc}} เงินจมเพิ่มจนต้องหาเงินมาหมุนรวม {{nwc}}"}
+    - {tone: info, text: "เงินจมอยู่ {{ccc}} ลด DSO 1 วันปลดเงิน 3 ล้านบาท แต่ลด DIO หรือเพิ่ม DPO 1 วันปลดได้ 2 ล้านบาท"}
+cases:
+  - {values: {ccc: 80, nwc: 220, freed: 0}, tone: info}
+  - {with: {dso: 45, dpo: 40}, values: {ccc: 55, freed: 65}, tone: ok}

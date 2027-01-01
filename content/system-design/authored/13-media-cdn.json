@@ -1,0 +1,1209 @@
+{
+ "lessons": [
+  {
+   "concept": "media-upload-cdn",
+   "body_md": "# Direct-to-storage uploads, signed URLs and CDN image delivery\n\nPhotos, avatars, documents and videos are large, immutable blobs. Routing their bytes through application servers wastes bandwidth and threads. The standard design lets clients talk to object storage directly, while the API controls *who* may upload *what*, and a CDN serves the downloads.\n\n## Key ideas\n\n**Direct upload with pre-signed URLs.**\n1. The client asks the API: \"I want to upload a 4 MB JPEG.\"\n2. The API checks auth, quotas and the content type, creates a pending metadata record, and returns a **pre-signed URL**: a URL to a specific object key, signed with the service's credentials, valid for a short time (minutes), allowing only that operation (PUT of that key, optionally with a size limit and content type).\n3. The client uploads the bytes straight to object storage.\n4. Storage emits an event (or the client calls \"complete\"). The API marks the record uploaded and kicks off processing (virus scan, thumbnails, transcoding).\n\nApp servers never touch the bytes, so they stay small and stateless, and uploads scale with the object store.\n\n**Multipart / resumable uploads** for large files: split into parts (for example 5-100 MB), upload them in parallel, retry failed parts individually, then call \"complete\" to assemble. Mobile networks drop connections, so resumability matters. Clean up abandoned multipart uploads with lifecycle rules.\n\n**Validate after upload.** The client can lie. Check the actual size and type (magic bytes, not just the extension), scan for malware, strip EXIF location data from photos for privacy, and only then mark the object public or usable.\n\n**Image processing.**\n- *Eager*: generate fixed sizes (thumbnail, medium, large) right after upload via a queue. Predictable, but every new size requires a backfill.\n- *On demand*: an image service resizes on first request (`/img/{id}?w=320&fmt=webp`), and the CDN caches the result. Flexible. Restrict allowed sizes to avoid abuse (cache-busting with random widths).\n- Serve modern formats (WebP or AVIF) via content negotiation, with fallbacks.\n\n**CDN delivery.** A CDN caches content at edge locations near users: lower latency, and far less load and egress on the origin.\n- Use **immutable, versioned URLs** (`/avatars/123/v7.webp` or a content hash in the name) with `Cache-Control: public, max-age=31536000, immutable`. A change produces a new URL, so no purge is needed and caches never serve stale content.\n- For private content, use **signed CDN URLs or cookies** with expiry, so only authorised users can fetch.\n- *Origin shield*: a mid-tier cache in front of the origin, so many edges missing at once cause only one origin fetch.\n\n**Avatar service example.** Avatars are tiny, hugely read (every comment shows one), and change rarely. Upload via a signed URL, resize to 3 sizes, and store under versioned keys. The user record holds the current version. Clients build the CDN URL from user ID + version. The hit ratio is near 100%.\n\n## Example\n\nSizing: 20M photo uploads/day at 3 MB average = 60 TB/day ingress. If that went through app servers: 60 TB ÷ 86,400 s ≈ 700 MB/s ≈ 5.6 Gbit/s average, more at peak, all for shovelling bytes. With signed URLs, the API handles 230 small JSON requests/s instead. Downloads: 2 billion image views/day × 200 KB ≈ 400 TB/day of egress, served ~95% by the CDN.\n\n## Tradeoffs\n\nSigned URLs move bytes off your servers but put more logic in the client and require post-upload validation. On-demand resizing is flexible but risks first-request latency and abuse. Long CDN TTLs give great hit ratios, which only works with versioned URLs. Otherwise updates and takedowns need purges.\n\n## Common mistakes\n\n- Streaming uploads through the API servers.\n- Long-lived or overly broad signed URLs (any key, any size).\n- Trusting the client's content type and size.\n- Overwriting an image at the same URL and wondering why users still see the old one.\n- Leaving EXIF GPS data in public photos.\n\n## In an interview\n\n\"Client asks the API for a pre-signed PUT URL; uploads straight to S3 (multipart if large); a storage event triggers validation and resizing; images served from a CDN under immutable versioned URLs.\" One-liner: *the API authorises, storage receives the bytes, a queue processes, and the CDN serves versioned URLs.*\n"
+  },
+  {
+   "concept": "video-pipeline",
+   "body_md": "# Video transcoding, adaptive bitrate streaming and live video\n\nVideo is the heaviest content on the internet. A video platform's core is a pipeline that turns one uploaded file into many streamable versions, and a delivery path that adapts to every viewer's network.\n\n## Key ideas\n\n**Upload.** Large files go directly to object storage via pre-signed **multipart** uploads (resumable, parallel parts). Completion triggers the processing workflow.\n\n**Transcoding pipeline** (usually a DAG run by a workflow engine):\n1. *Validate and probe* the file (codec, resolution, duration, corruption).\n2. *Split* the source into segments (for example 10 s chunks, at keyframes) so transcoding can run **in parallel** across many workers. A 1-hour video becomes 360 independent tasks.\n3. *Transcode* each chunk into a **bitrate ladder**: for example 1080p at 5 Mbps, 720p at 3 Mbps, 480p at 1.5 Mbps, 360p at 0.8 Mbps, 240p at 0.4 Mbps, in one or more codecs (H.264 for compatibility; VP9, AV1 or HEVC for efficiency).\n4. *Package* into streaming formats: **HLS** (`.m3u8` playlists + segments) and/or **DASH** (`.mpd` manifest), with short segments (2-6 s).\n5. Generate thumbnails, previews and captions. Publish the metadata (status = ready).\n\nWorkers are stateless, the tasks are idempotent and retried, and failures retry only the failed chunk. Popular uploaders' videos can be prioritised.\n\n**Adaptive bitrate (ABR) streaming.** The player downloads the manifest listing every rendition, then fetches segments one by one. Before each segment, it picks a rendition based on measured throughput and buffer level: it switches down when the network slows (avoiding stalls) and up when it recovers. Because segments of all renditions are aligned at keyframes, switching is seamless. The CDN serves segments as plain HTTP files, which are very cacheable.\n\n**Delivery and the CDN.** Video egress dominates cost, so a CDN is mandatory. Popular videos are cached widely at the edge, and long-tail videos may be fetched from regional caches or the origin. Large platforms decide per request which CDN or edge cluster to use (by cost, health, geography). Some pre-position popular content in the ISP's network (Netflix Open Connect).\n\n**Protection.**\n- *Signed URLs or tokens* for segments and manifests, with short expiry, tied to the user or session.\n- *DRM* (Widevine, FairPlay, PlayReady): segments are encrypted, and licence servers issue decryption keys to authorised players.\n- Watermarking deters leaks.\n\n**Live streaming.** The broadcaster sends a stream (RTMP, SRT or WebRTC) to an ingest server, which transcodes in real time into a ladder and packages short segments. Latency budget: classic HLS with 6 s segments gives 20-30 s of delay; low-latency HLS/DASH with partial segments gives ~2-5 s; WebRTC gives under 1 s, but is harder to scale to huge audiences. Trade latency against scale and robustness.\n\n## Example\n\nStorage for one 10-minute upload with a 5-rung ladder (5 + 3 + 1.5 + 0.8 + 0.4 = 10.7 Mbps total) is 10.7 Mbps × 600 s ≈ 6.4 Gbit ≈ 800 MB for all renditions, plus the original. At 500,000 uploads/day of that length: ~400 TB/day of renditions before replication. Hence: cheap storage classes, erasure coding, and transcoding rarely watched videos at fewer rungs (or lazily).\n\n## Tradeoffs\n\nMore rungs give smoother adaptation, at more storage and compute. Efficient codecs (AV1) save bandwidth but are expensive to encode and not supported everywhere. Short segments give faster adaptation and lower latency, with more requests and overhead. Live low latency costs CDN cacheability and scale.\n\n## Common mistakes\n\n- Transcoding a long video serially on one machine.\n- Serving a single high-bitrate file (viewers on slow networks stall).\n- Unsigned, permanent segment URLs for paid content.\n- Ignoring that egress, not storage, usually dominates the bill.\n\n## In an interview\n\n\"Multipart upload to object storage → workflow: split, parallel transcode to a bitrate ladder, package HLS/DASH → CDN; the player does ABR; signed URLs/DRM; live uses ingest + real-time transcode with a chosen latency target.\" One-liner: *chunk and transcode in parallel into a ladder, package into segments, serve from a CDN, and let the player adapt.*\n"
+  },
+  {
+   "concept": "file-sync-chunking",
+   "body_md": "# File sync: chunking, content addressing and versioned metadata\n\nFile sync services (Dropbox, Google Drive, OneDrive) keep the same folders identical across a user's devices and collaborators. The hard parts are moving as few bytes as possible, never losing a version, and dealing with edits made in two places at once.\n\n## Key ideas\n\n**Chunking.** Split each file into blocks (for example 4 MB). Each block is identified by a **hash of its content** (SHA-256): *content addressing*.\n- *Fixed-size blocks* are simple. An insertion near the start of a file shifts every later block boundary, though, so all following blocks change.\n- *Content-defined chunking* (CDC): boundaries are chosen where a rolling hash over the data matches a pattern, so an insertion only changes nearby chunks. Better deduplication for edited files, at more CPU.\n\n**Why content addressing helps.**\n- *Delta sync*: when a file changes, the client recomputes block hashes and uploads **only blocks the server does not already have**. Editing 1 MB of a 1 GB file uploads one or a few blocks.\n- *Deduplication*: identical blocks (the same file in two folders, or across users if allowed) are stored once.\n- *Integrity*: a block's hash verifies its content end to end.\n\n**Metadata: a file version is a list of block hashes.**\n```\nfile_versions(file_id, version, block_list=[h1, h2, h3, ...], size, modified_by, created_at)\nblocks(hash → storage location, refcount)\n```\nThe block store (object storage) is immutable, and the metadata database is the source of truth for the namespace (paths, versions, permissions). A new version is a new metadata row pointing at mostly old blocks, which makes **version history** cheap. Old blocks are garbage-collected once no version references them (reference counting or mark-and-sweep), after the retention period.\n\n**The sync protocol.**\n1. The client watches the local filesystem, and on change chunks and hashes the file.\n2. It asks the server which hashes are missing, uploads them (directly to the block store via signed URLs), then **commits** the new version's block list to the metadata service, conditional on the base version it edited (optimistic concurrency).\n3. The server records the change in a per-user (or per-namespace) **change journal** with a cursor.\n4. Other devices are notified (via a long poll, WebSocket or push), fetch changes since their cursor, and download only missing blocks.\n\n**Conflicts.** If two devices edit the same file from the same base version, the second commit fails the version check. Generic file sync cannot merge arbitrary binary files, so it keeps both: the loser is saved as \"file (conflicted copy from Laptop).docx\". Real-time co-editing of documents is a different problem (OT/CRDTs).\n\n**Offline and ordering.** Clients queue changes while offline and replay them. The journal cursor lets a device catch up after days. Renames and moves are metadata-only operations (no block uploads).\n\n## Example\n\nA 200 MB video project file with 4 MB fixed blocks = 50 blocks. The user trims 2 seconds near the end, changing 1 block: the client uploads 4 MB, not 200 MB, and commits version 8 = the same 49 hashes + 1 new one. The laptop gets a notification, sees the version-8 block list, already has 49 of the blocks, and downloads 1.\n\n## Tradeoffs\n\nSmaller blocks give finer deltas and better dedupe, with more metadata and more requests. CDC dedupes better for insertions but costs CPU. Cross-user dedupe saves storage but can leak information (\"does anyone have this file?\") and complicates encryption. Keeping many versions costs storage, because blocks referenced by any retained version cannot be collected.\n\n## Common mistakes\n\n- Re-uploading whole files on every change.\n- Last-writer-wins on conflicts (silently losing a device's edits).\n- Deleting blocks that an older version still references.\n- Polling the server constantly instead of using a change journal plus notifications.\n\n## In an interview\n\n\"Chunk into hashed blocks; upload only missing blocks to object storage; a file version = an ordered list of block hashes in a metadata DB; commit with a version check; a change journal plus notifications for other devices; conflicts produce a conflicted copy.\" One-liner: *content-addressed blocks for cheap deltas, versioned block lists for history, optimistic commits for conflicts.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "What does a **pre-signed upload URL** allow?",
+   "explanation_md": "Answer: A. The API signs a URL scoped to one operation and key with an expiry, so the client can PUT the bytes directly to the object store, while the API stays in control of permissions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A client to upload one object straight to storage, for a short time",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The API server to read a client's local files",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Anyone to upload any file to any key in the bucket at any time in the future",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The CDN to modify objects in the bucket",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should image URLs served through a CDN be **versioned** (e.g. /avatar/123/v7.webp)?",
+   "explanation_md": "Answer: D. Immutable URLs mean a cached copy is always correct, and a change points clients at a new URL. That allows one-year max-age with no purges.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Version numbers make images load in a higher resolution",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "CDNs refuse to cache any URL that does not contain a version number in its path or query",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Versioned URLs are shorter than unversioned ones",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Changes get a new URL, so caches never serve stale images and long TTLs are safe",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the main benefit of a CDN for images and videos?",
+   "explanation_md": "Answer: B. CDNs cache content close to users, so most requests never reach the origin. They are caches, not durable storage, and transcoding is a separate service.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It makes uploads faster for users in every region",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Content served from edges near users: lower latency, far less origin load and egress",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It transcodes videos automatically",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It is a durable backup of the origin bucket, so the origin can be deleted after the first request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why should a server **validate** an uploaded image after it lands in storage, even though the client declared it a JPEG under 5 MB?",
+   "explanation_md": "Answer: B. The declared metadata is untrusted input. Server-side checks (magic bytes, size, malware scan, EXIF stripping) must pass before the object is marked usable or public.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The CDN requires validated images",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Clients can lie; check real type and size, scan for malware, strip metadata before use",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Object storage corrupts most uploads, so they must be repaired before they can be served",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Validation compresses the image",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Users upload 10 million photos per day at 4 MB each. If every upload streamed through the API servers, roughly what average inbound bandwidth would they need?",
+   "explanation_md": "Answer: C. 10⁷ × 4 MB = 40 TB/day, ÷ 86,400 s ≈ 463 MB/s, and × 8 ≈ 3.7 Gbit/s on average, with peaks several times higher. Pre-signed direct uploads move all of that to the object store. 0.5 Gbit/s forgets the conversion from bytes to bits.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 370 Gbit/s",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 0.5 Gbit/s",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 3.7 Gbit/s",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 37 Mbit/s",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A mobile app uploads 2 GB files over unreliable networks, and uploads often fail at 90% and restart from zero. What should the upload use?",
+   "explanation_md": "Answer: A. Multipart upload limits a failure to one part and allows parallelism and resumption. A single PUT still restarts from zero, and proxying through the API adds load without making uploads resumable.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Multipart/resumable upload: parallel parts retried one by one, then a final \"complete\" call",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Upload through the API servers so they can retry the whole file on behalf of the client",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A single PUT with a longer timeout",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Compress the file into a ZIP first",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user changes their avatar, but many people keep seeing the old one for a day. Avatars are served at /avatars/{user_id}.jpg through a CDN with max-age=86400. What is the best fix?",
+   "explanation_md": "Answer: B. Overwriting content at a cached URL guarantees staleness until the TTL expires. Versioned URLs make updates instant and keep hit ratios high. Short TTLs or bypassing the CDN multiply origin load.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Serve avatars directly from the origin without a CDN",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Put a version or content hash in the avatar URL",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Purge the entire CDN every time anyone changes an avatar",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Reduce max-age to 60 seconds for all avatars",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A product team keeps asking for new thumbnail sizes for different screens. Generating every size eagerly at upload means a backfill over billions of images each time. Which approach fits better?",
+   "explanation_md": "Answer: D. On-demand resizing plus CDN caching adds sizes without backfills. Limiting the allowed sizes prevents cache-busting abuse. Fifty eager sizes waste storage, originals waste bandwidth on mobile, and unrestricted widths invite attacks.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Accept any width parameter from the URL, unrestricted",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Generate 50 sizes eagerly for every upload just in case",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Let browsers download the original and resize it with CSS",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "On-demand resizing to allowed sizes, cached at the CDN",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Paid course videos and private documents must only be downloadable by users who bought them, yet should still be served through the CDN. What mechanism fits?",
+   "explanation_md": "Answer: A. Signed URLs or cookies let the edge verify access without calling your servers, and expiry limits sharing. Obscure public URLs leak, Referer checks are trivially spoofed, and bypassing the CDN loses performance.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Short-lived signed CDN URLs (or signed cookies) issued after the authorisation check",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Disabling the CDN for private content and serving everything from app servers",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Checking the HTTP Referer header at the edge to see whether requests come from your website",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Public URLs with long random names, kept secret by the client",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "When a viral post's image is first requested, thousands of CDN edge locations miss at the same time and all fetch it from the origin, overloading it. What reduces this?",
+   "explanation_md": "Answer: C. A shield tier coalesces simultaneous misses from many edges into a single origin request per object. Shorter TTLs and duplicate fetches increase origin load.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Shorter TTLs at the edge, so that objects are refreshed more often from the origin",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Have each edge fetch from the origin twice for reliability",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "An origin shield tier that collapses edge misses into one fetch",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Disable the CDN for viral content",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn",
+    "distributed-cache"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Design the upload flow for profile photos with these requirements: app servers must not handle image bytes, unvalidated images must never be publicly visible, and thumbnails must be ready within seconds. Which flow is correct?",
+   "explanation_md": "Answer: D. Signed uploads keep bytes off the API, a private landing area keeps unvalidated content hidden, and an event-driven queue gives fast thumbnails. A public landing path exposes unvalidated images, and processing inside the request ties up API servers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The client uploads directly to the CDN, which validates and resizes the image on the edge",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The client sends the image to the API, which validates, resizes and stores it inside the request",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The client uploads to a public bucket path and the API resizes the image later in a nightly batch",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Signed upload to a private key; an event queues checks and resizing; then publish",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A site serves 1 billion image views per day at 150 KB each, with a 96% CDN hit ratio. Roughly how much data per day does the **origin** serve?",
+   "explanation_md": "Answer: C. Total egress = 10⁹ × 150 KB = 150 TB/day, and the 4% misses = 6 TB/day from the origin. Each extra point of hit ratio saves about 1.5 TB/day of origin egress.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 60 TB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 600 GB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 6 TB",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 150 TB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "media-upload-cdn"
+   ],
+   "primary_concept": "media-upload-cdn",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **bitrate ladder**?",
+   "explanation_md": "Answer: D. Encoding each video at several quality levels (for example 1080p at 5 Mbps down to 240p at 0.4 Mbps) lets players pick what the viewer's connection can sustain.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A priority queue for transcoding jobs, with the most popular uploaders always at the top",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The CDN's cache hierarchy",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The order in which videos are uploaded",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The set of resolution and bitrate renditions of a video",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does **adaptive bitrate (ABR)** streaming work?",
+   "explanation_md": "Answer: A. Videos are pre-encoded into aligned segments at several bitrates, and the player chooses per segment, stepping down to avoid stalls and back up when bandwidth recovers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The player picks a rendition per segment from measured throughput",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The player downloads the whole highest-quality file before playback starts",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The server re-encodes the video live for each viewer's connection speed",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The CDN picks one quality for the entire video when it is first requested",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do pipelines split a source video into chunks before transcoding?",
+   "explanation_md": "Answer: C. Parallelism turns hours of serial encoding into minutes, and per-chunk retries avoid redoing a whole film because one task failed.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Players can only play chunked source files",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Chunks are smaller, so they need no compression at all once they are transcoded",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Chunks transcode in parallel on many workers, and only failed chunks are retried",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Splitting removes the need for a CDN",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What are **HLS** and **DASH**?",
+   "explanation_md": "Answer: B. HLS (.m3u8) and DASH (.mpd) describe the available renditions and their segment URLs, which players fetch over HTTP. That is what makes video CDN-cacheable and enables ABR.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Protocols for uploading videos",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Formats with a manifest plus short segments served over HTTP",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Video codecs that compress better than H.264",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "DRM systems for protecting paid content from being downloaded and shared",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A 20-minute video is stored in renditions whose bitrates add up to 10 Mbps. Roughly how much storage do all renditions take?",
+   "explanation_md": "Answer: B. 10 Mbps × 1,200 s = 12,000 Mbit, ÷ 8 = 1,500 MB ≈ 1.5 GB. 12 GB is what you get if you forget to divide bits by 8.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 15 GB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 1.5 GB",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 150 MB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 12 GB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Live streams use classic HLS with 6-second segments and have 25 seconds of delay. A sports client wants ~3 seconds to an audience of millions. Which change fits best?",
+   "explanation_md": "Answer: A. LL-HLS/DASH cut latency to a few seconds while keeping HTTP/CDN scalability. Peer-to-peer WebRTC from one broadcaster cannot fan out to millions without a large server-side infrastructure, and longer segments increase latency.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Low-latency HLS/DASH with partial segments, still served through the CDN",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Download the full stream before playback",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Longer segments of 20 seconds to reduce the request rate on the CDN",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "WebRTC peer-to-peer from the broadcaster to every viewer directly",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A platform transcodes each uploaded video sequentially on one machine. A 3-hour lecture takes 9 hours to become watchable, and a crash at hour 8 restarts it from zero. What fixes both problems?",
+   "explanation_md": "Answer: D. Chunking gives parallelism (minutes instead of hours) and small units of retry. A faster single machine does not fix the all-or-nothing restart, and lowering quality or serving the original hurts viewers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use a bigger machine with a faster CPU and keep the single job",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Skip transcoding and serve the original file only",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Lower the output quality so that encoding finishes faster",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Split into chunks, transcode in parallel, retry failed chunks",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "video-pipeline",
+    "task-scheduling-workflows"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does **DRM** protect premium video beyond signed URLs?",
+   "explanation_md": "Answer: C. Signed URLs control who downloads the segments. DRM controls who can decrypt and play them, through licence servers and secure playback paths. Hiding URLs is not protection.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It makes the CDN refuse all requests from mobile devices",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It hides the video URL from the browser's developer tools, so it cannot be copied",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Segments are encrypted; only authorised players get keys from a licence server",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It compresses the video so it cannot be copied",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Most uploaded videos get fewer than 10 views, while a few get millions. Encoding every video into 6 renditions and 2 codecs costs a lot of compute and storage. What is a common optimisation?",
+   "explanation_md": "Answer: B. Spending encoding effort in proportion to demand saves a great deal on the long tail. Expensive codecs like AV1 pay off on videos with heavy viewing, where the bandwidth savings repay the encoding cost. Per-view live transcoding is far more expensive.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Refuse uploads that are not predicted to become popular",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Encode a basic ladder; add more once a video becomes popular",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Encode every video into even more renditions, to be ready for any audience",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Store only the original and transcode the whole video for each viewer on request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A platform serves 100 million hours of video per day at an average of 3 Mbps. Roughly what is the daily egress?",
+   "explanation_md": "Answer: D. 3 Mbps × 3,600 s = 10,800 Mbit = 1.35 GB per hour, and × 10⁸ hours = 1.35 × 10⁸ GB = 135 PB/day. That is why CDNs, ISP caches and efficient codecs dominate video economics.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 135 TB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 1.35 EB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 13.5 PB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 135 PB",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Viewers on a video site see frequent stalls when switching quality mid-playback, and seeking lands on grey frames. Renditions were encoded independently with keyframes at different times. What is wrong?",
+   "explanation_md": "Answer: C. ABR switching and seeking need every rendition to start segments on aligned keyframes (closed GOPs), so any segment is independently decodable. Misaligned encodes produce stalls and corrupt frames.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The bitrate ladder has too many rungs",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The player buffers too much video in advance",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Segments are not keyframe-aligned across renditions, so a switch can't start cleanly",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The CDN TTL for video segments is too long, so players receive old segments after a switch",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Design the processing for a new upload with these steps: validate, transcode 5 renditions, generate thumbnails, package HLS, publish. Transcodes are independent; packaging needs all transcodes; publishing needs packaging and thumbnails. Which orchestration fits?",
+   "explanation_md": "Answer: A. Modelling dependencies as a DAG gives maximum parallelism with the correct ordering, and the orchestrator retries individual tasks. Strict sequencing is slow, running everything at once ignores dependencies, and publishing before packaging breaks playback.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A DAG: validate, then 5 transcodes and thumbnails in parallel, then package, then publish",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Run all steps at once in parallel, and retry until they all happen to succeed in the right order",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Publish first and transcode in the background, leaving the video unplayable until it finishes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Run all steps strictly in sequence on one worker",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "video-pipeline"
+   ],
+   "primary_concept": "video-pipeline",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does **content addressing** mean for file blocks?",
+   "explanation_md": "Answer: B. With hash-based identity, identical blocks get the same ID (dedupe), changed blocks get new IDs (delta sync), and the hash verifies integrity.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Each block's name includes the date it was uploaded",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Each block is identified and stored by a hash of its content",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Blocks are stored at addresses chosen by the client",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Each block is named after the file path it belongs to and its position in that file",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user edits a few bytes in the middle of a 1 GB file split into 4 MB fixed blocks. What must the client upload?",
+   "explanation_md": "Answer: C. With fixed blocks, an in-place edit that does not change the file length alters only the affected block's hash. An insertion that shifts the data would change every later block, which is the case content-defined chunking addresses.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Every block after the edit point",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Nothing; the server detects the change by itself from the file's size and timestamp",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Only the block(s) whose content changed, plus the new block list",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The entire 1 GB file",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In a sync service's metadata, what represents a specific version of a file?",
+   "explanation_md": "Answer: B. A version is a recipe: the ordered block hashes, pointing to immutable blocks in object storage. New versions mostly reuse old blocks, so history is cheap.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The device ID that last saved the file",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "An ordered list of block hashes (plus size and author), stored in the metadata database",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A full copy of the file's bytes stored in the metadata database for every saved version",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The file's name only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How do typical file sync services handle two devices editing the same file from the same base version?",
+   "explanation_md": "Answer: D. Generic sync cannot merge arbitrary binary formats, so it preserves both versions and never loses data silently. Real-time co-editing (OT/CRDT) is a different design.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Both saves are rejected",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The last save silently overwrites the earlier one, without telling either of the two users",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The changes are merged line by line automatically for every file type",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The first commit wins; the second is kept as a \"conflicted copy\" for the user to resolve",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Users often insert text near the start of large files. With fixed 4 MB blocks, every later block changes and must be re-uploaded. What chunking change helps?",
+   "explanation_md": "Answer: A. CDC picks boundaries by content, so an insertion only disturbs the chunk or two around it, and later boundaries re-synchronise. Bigger fixed blocks worsen the shift problem, and tiny blocks explode the metadata.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Content-defined chunking with a rolling hash",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Upload the whole file every time",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use 1-byte blocks so that each changed byte is its own block",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Use larger fixed blocks of 64 MB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Before uploading a changed file's blocks, what should the client ask the server?",
+   "explanation_md": "Answer: C. A \"which of these hashes are missing?\" round trip enables delta upload and dedupe. Downloading the old file wastes bandwidth.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "How much free disk space the server has",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Whether the file's name is still valid",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Which of the version's block hashes the server already has, so it uploads only missing ones",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "For a copy of the whole old file, so it can compute the differences locally on the device",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A garbage collector deletes blocks not referenced by a file's **current** version. Users then find that restoring older versions fails. What was wrong?",
+   "explanation_md": "Answer: A. Blocks are shared across versions and files. They are only garbage once no retained version references them, so collection must use reference counts or mark-and-sweep over all versions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Retained old versions still reference those blocks",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Blocks should be deleted immediately when a new version is saved",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Old versions should store full file copies instead",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The restore feature needs more API servers to handle the load of restore requests",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How should other devices learn about changes quickly, without polling the server every few seconds?",
+   "explanation_md": "Answer: A. A journal gives an ordered, resumable list of changes, and a lightweight notification says \"something changed\", so devices fetch only the delta since their cursor. Full rescans are expensive.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A per-user change journal with a cursor, plus a push/long-poll notification to fetch since cursor",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Each device rescans the whole server-side folder tree every 5 seconds, comparing it with local files",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Devices email each other the changed files",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Changes are only synced when the user clicks \"sync now\"",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user stores a 600 MB file split into 4 MB blocks and edits it in place so that 3 blocks change. Roughly how much data is uploaded, and how many hashes are in the new block list?",
+   "explanation_md": "Answer: D. 600 ÷ 4 = 150 blocks, so the new version still lists 150 hashes (147 unchanged plus 3 new). Only the 3 changed blocks (12 MB) are uploaded.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "4 MB uploaded; 1 hash",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "12 MB uploaded; 3 hashes",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "600 MB uploaded; 150 hashes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "12 MB uploaded; 150 hashes",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Device A and device B both edited report.docx offline from version 5. A syncs first and commits version 6. B then commits \"version 6\" without any check, and A's edits silently disappear. What should the commit protocol include?",
+   "explanation_md": "Answer: C. A compare-and-set on the base version detects that B edited a stale version, so B's work is saved separately instead of overwriting A's. Locks cannot cover offline edits, and LWW by clock loses data.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A global lock on the user's account while any device is offline",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Last-writer-wins by device clock, since the later edit is usually the correct one",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A check that the base version is still current, else a conflicted copy",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Rejecting B's edits permanently and deleting them",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking",
+    "transactions-isolation"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Deduplicating identical blocks **across all users** saves a lot of storage. What is a significant downside?",
+   "explanation_md": "Answer: B. If an upload is skipped because the block exists, an attacker can probe for known files, and client-side encryption with per-user keys prevents matching identical content. Many services limit dedupe to within one account or namespace for these reasons.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It makes uploads slower for every user, because blocks must be compared byte by byte",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It reveals whether someone has a file and clashes with per-user encryption",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It makes version history impossible",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It increases storage use",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user renames a 10 GB folder containing 5,000 files. What should the sync client and server do?",
+   "explanation_md": "Answer: D. Paths live in the metadata, and the blocks are content-addressed and unchanged. A rename or move is a namespace update that propagates through the change journal, with no data transfer.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Delete the folder on the server and upload it again under the new name",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Ask the user to rename the folder on every device by hand",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Re-upload all 10 GB, because the file paths changed",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A metadata-only operation: update paths in the namespace, upload no blocks",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "file-sync-chunking"
+   ],
+   "primary_concept": "file-sync-chunking",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  }
+ ]
+}

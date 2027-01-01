@@ -1,0 +1,44 @@
+type: calculator
+title: "ลองปรับ: จากกำไรสุทธิไปถึงเงินสด"
+description: >-
+  สะพานจากกำไรสุทธิ 105 ล้านบาทของสยามฟู้ดส์ไปถึงเงินสดที่เปลี่ยนแปลง ปรับค่าเสื่อม ยอดปลายปีของลูกหนี้ สินค้า และเจ้าหนี้ รวมถึงเงินลงทุน
+  แล้วดูว่างบแสดงฐานะการเงินยังสมดุลหรือไม่
+config:
+  inputs:
+    - {id: dep, kind: range, label: ค่าเสื่อมราคา, min: 0, max: 100, step: 10, default: 40, unit: " ล้านบาท"}
+    - {id: ar, kind: range, label: ลูกหนี้ปลายปี (ต้นปี 80), min: 40, max: 180, step: 10, default: 100, unit: " ล้านบาท"}
+    - {id: inv, kind: range, label: สินค้าปลายปี (ต้นปี 60), min: 30, max: 120, step: 10, default: 70, unit: " ล้านบาท"}
+    - {id: ap, kind: range, label: เจ้าหนี้ปลายปี (ต้นปี 70), min: 40, max: 120, step: 10, default: 80, unit: " ล้านบาท"}
+    - {id: capex, kind: range, label: ซื้ออุปกรณ์, min: 0, max: 120, step: 10, default: 60, unit: " ล้านบาท"}
+  values:
+    - {id: ni, label: กำไรสุทธิ, formula: (1000 - 600 - 200 - dep - 10) * 0.7, unit: " ล้านบาท"}
+    - {id: cfo, label: CFO, formula: ni + dep - (ar - 80) - (inv - 60) + (ap - 70), unit: " ล้านบาท"}
+    - {id: change, label: เงินสดเปลี่ยนแปลง, formula: cfo - capex - 55, unit: " ล้านบาท"}
+    - {id: cash, label: เงินสดปลายปี, formula: 100 + change, unit: " ล้านบาท"}
+    - {id: assets, label: สินทรัพย์รวม, formula: cash + ar + inv + 260 + capex - dep, unit: " ล้านบาท"}
+    - {id: claims, label: หนี้สินและทุนรวม, formula: ap + 120 + 200 + 80 + ni - 25, unit: " ล้านบาท"}
+    - {id: s1, formula: ni + dep}
+    - {id: s2, formula: s1 - (ar - 80)}
+    - {id: s3, formula: s2 - (inv - 60)}
+  chart:
+    kind: bar
+    label: แต่ละรายการเพิ่มหรือลดเงินสดเท่าไร
+    unit: " ล้านบาท"
+    highlight: ใช้เงินสด
+    references: [{at: 0, label: ศูนย์}]
+    bars:
+      - {label: กำไรสุทธิ, from: 0, to: ni}
+      - {label: บวกกลับค่าเสื่อม, from: ni, to: s1}
+      - {label: ลูกหนี้เปลี่ยน, from: s1, to: s2, highlight: ar > 80}
+      - {label: สินค้าเปลี่ยน, from: s2, to: s3, highlight: inv > 60}
+      - {label: เจ้าหนี้เปลี่ยน, from: s3, to: cfo, highlight: ap < 70}
+      - {label: ลงทุน (CFI), from: cfo, to: cfo - capex, highlight: 1}
+      - {label: จัดหาเงิน (CFF), from: cfo - capex, to: change, highlight: 1}
+  messages:
+    - {when: cash < 0, tone: error, text: "มีกำไร {{ni}} แต่เงินสดติดลบ {{cash}} แปลว่าต้องกู้เพิ่มหรือเพิ่มทุน"}
+    - {when: change < 0, tone: info, text: "มีกำไร {{ni}} แต่เงินสดลดลง กำไรไม่ใช่เงินสด ลองเพิ่มลูกหนี้ดูว่ากำไรไม่เปลี่ยนแต่ CFO หายไปเท่าไร"}
+    - {tone: ok, text: "เงินสดเพิ่ม {{change}} และไม่ว่าจะปรับอะไร สินทรัพย์ {{assets}} ก็เท่ากับหนี้สินและทุนเสมอ เพราะสามงบเชื่อมกัน"}
+cases:
+  - {values: {ni: 105, cfo: 125, change: 10, cash: 110, assets: 560, claims: 560}, tone: ok}
+  - {with: {ar: 150}, values: {ni: 105, cfo: 75, change: -40}, tone: info}
+  - {with: {dep: 80}, values: {ni: 77, cfo: 137, assets: 532, claims: 532}}

@@ -1,0 +1,1211 @@
+{
+ "lessons": [
+  {
+   "concept": "geospatial-indexing",
+   "body_md": "# Geospatial indexing and nearby search: geohash, quadtree, H3/S2\n\n\"Find restaurants within 2 km\" or \"find drivers near me\" cannot use an ordinary B-tree on latitude and longitude well: an index on latitude finds a whole band around the globe, and filtering it by longitude is still a huge scan. Geospatial indexes map 2-D space onto structures that keep nearby points together.\n\n## Key ideas\n\n**Geohash.** Recursively split the world into halves (alternating longitude and latitude), writing one bit per split, then encode the bits in base-32. Each character adds precision. Points sharing a longer **prefix** are in the same cell:\n- 5 characters ≈ 4.9 km × 4.9 km cell; 6 ≈ 1.2 km × 0.6 km; 7 ≈ 150 m × 150 m (sizes vary with latitude).\n- Because it is a string, a geohash can be stored in any ordered index, and \"points in cell\" is a prefix/range scan.\n- **Edge problem**: two points 10 m apart can sit on opposite sides of a cell boundary and share no prefix. So a nearby query always searches the target cell **plus its 8 neighbours**, then filters by exact distance (haversine).\n\n**Quadtree.** Recursively split a region into 4 quadrants until each leaf holds at most N points. Density-adaptive: Manhattan gets deep, small cells; the ocean gets one big cell. Typically an in-memory structure, rebuilt or updated as points change. Good for uneven densities, such as businesses in cities.\n\n**Hierarchical cell systems.** **Google S2** projects the sphere onto a cube and uses a Hilbert curve to number cells, so cells at each level are roughly equal in area and nearby cells tend to have nearby IDs. **Uber H3** uses hexagons at 16 resolutions. Hexagons have uniform neighbour distances (all 6 neighbours are equidistant), which suits movement, supply/demand aggregation and smoothing. Both let you cover a circle or polygon with a set of cell IDs and query those IDs.\n\n**The nearby query pattern** (any cell system):\n1. Pick a cell size comparable to the search radius.\n2. Compute the cells covering the circle (centre cell + neighbours, or an S2/H3 covering).\n3. Fetch candidates in those cells (index range scans or key lookups).\n4. Filter by exact distance, sort, and take the top k.\n5. If too few results, expand to a larger radius or coarser cells.\n\n**Static vs. moving points.**\n- *Static* (restaurants, stores): store in a database with a geospatial index (PostGIS GiST indexes, or geohash/S2 columns), and cache popular areas. Reads dominate.\n- *Moving* (drivers, couriers updating every 3-5 s): writes dominate. Keep current positions in memory: Redis GEO (`GEOADD`, `GEOSEARCH`, built on a sorted set scored by a 52-bit geohash), or an in-memory index per region, sharded by city or cell. Expire stale positions with TTLs, and do not write every ping to the primary database.\n\n## Example\n\nSearch \"coffee within 1 km\" at a point in a city:\n- Use precision-6 geohash cells (~1.2 km × 0.6 km). Compute the user's cell `w21z7k` and its 8 neighbours.\n- Range-scan the `places` index for those 9 prefixes, about 300 candidates.\n- Compute haversine distances, keep the ones ≤ 1 km (~120), and rank by distance and rating.\n- Cache results per (cell, category) for 5 minutes, because many users in the same cell search the same thing.\n\n## Tradeoffs\n\n| | Geohash | Quadtree | S2 / H3 |\n|---|---|---|---|\n| Storage | string in any index | in-memory tree | 64-bit cell IDs in any index |\n| Density adaptation | fixed grid | adaptive | multi-resolution coverings |\n| Neighbour logic | 8 neighbours, edge cases | tree walk | built-in, uniform (H3) |\n\n## Common mistakes\n\n- A B-tree on (lat, lng) for radius queries.\n- Searching only the user's own geohash cell (misses points just across the edge).\n- Writing every driver location update to the main relational database.\n- Using the same cell size everywhere when density varies by orders of magnitude.\n\n## In an interview\n\n\"Cover the radius with geohash/S2/H3 cells, fetch candidates from those cells, filter by exact distance. Static places in a database with a geo index and caching; moving drivers in an in-memory geo index (Redis GEO) sharded by region with TTLs.\" One-liner: *map 2-D to cell IDs, query the cell plus its neighbours, filter exactly, and keep moving points in memory.*\n"
+  },
+  {
+   "concept": "geofencing",
+   "body_md": "# Geofencing: point-in-polygon and ray casting\n\nA geofence is a polygon on the map: a delivery zone, an airport pickup area, a city's surge region, a no-fly zone. Geofencing answers \"which zones contain this point?\", sometimes millions of times per second as vehicles move, and triggers events on entering or leaving.\n\n## Key ideas\n\n**Ray casting (point-in-polygon).** From the point, cast a ray in one direction (say, due east) and count how many polygon edges it crosses:\n- **odd** number of crossings → inside;\n- **even** (including zero) → outside.\nPer edge, check whether the edge straddles the point's y coordinate, and if so whether the crossing's x is to the right of the point. Cost is O(number of edges) per polygon. Care is needed for points exactly on edges or vertices (pick a consistent rule, such as half-open intervals). Polygons with holes work naturally: crossings with the hole's edges are counted too.\n\nThe *winding number* algorithm is the main alternative. It also handles self-intersecting polygons in a well-defined way.\n\n**Prefilter before the exact test.** Testing every point against every polygon's every edge is too slow. Steps:\n1. **Bounding box** check (cheap min/max comparisons) rules out most polygons.\n2. **Spatial index of polygons**: an R-tree over the polygons' bounding boxes, or a cell index where each polygon is covered by S2/H3 cells (cell ID → list of candidate polygons). For a point, compute its cell, look up the candidate polygons, and run ray casting only on those.\n3. Cells fully **inside** a polygon can be marked as such, so points in them need no exact test at all; only cells on the boundary need ray casting.\n\n**Enter/exit events.** Track each entity's current set of zones. On each location update, compute the new set and emit `entered` / `exited` events for the differences. Use **hysteresis** (require a few consecutive readings, or a small buffer distance) so GPS jitter near a boundary does not cause flapping between in and out.\n\n**Coordinates and precision.** Over small areas (a city), treating latitude and longitude as planar is usually fine. Across large areas or near the poles, use spherical geometry or projected coordinates. Polygons crossing the antimeridian (±180°) need special handling.\n\n## Example\n\nPoint P = (3, 2). Square polygon with corners (0,0), (5,0), (5,5), (0,5). Cast a ray east from P along y = 2: it crosses only the right edge x = 5 (spanning y 0-5), so 1 crossing, which is odd: inside. For P = (6, 2), the ray crosses nothing (both vertical edges are to the left): 0 crossings, outside.\n\nA ride-hailing platform with 20,000 zones and 1 million drivers updating every 4 s = 250,000 lookups/s. With an H3 cell → zones index, each lookup is one hash-map read plus ray casting on 0-2 candidate polygons, so it is easily served by a few in-memory servers.\n\n## Tradeoffs\n\nAn exact polygon test is precise but costs O(edges). Cell approximations are fast but blur boundaries, so use them as a filter and test the boundary cells exactly. Hysteresis delays enter/exit events slightly but removes flapping.\n\n## Common mistakes\n\n- Testing every polygon for every point.\n- Inconsistent handling of points exactly on an edge (double-counted crossings at vertices).\n- No hysteresis, so jitter fires repeated enter/exit events.\n- Planar maths across huge areas or the antimeridian.\n\n## In an interview\n\n\"Index zones by S2/H3 cells (or an R-tree on bounding boxes), take the candidates from the point's cell, run ray casting on those only; emit enter/exit on set changes with hysteresis.\" One-liner: *ray casting counts crossings (odd = inside), and a spatial prefilter makes it scale.*\n"
+  },
+  {
+   "concept": "matching-recommendations",
+   "body_md": "# Seen filtering, matching and recommendation pipelines\n\nDating apps match people, ride-hailing matches riders with drivers, and feeds recommend posts. They share a structure: produce **candidates**, **filter** out ineligible ones (including items already seen), **score** them, and **re-rank** for the final list.\n\n## Key ideas\n\n**The multi-stage pipeline.**\n1. **Candidate generation** (recall): cheaply narrow millions of items to hundreds or thousands. Sources: geographic proximity, the social graph, collaborative filtering (\"users like you engaged with...\"), embedding nearest-neighbour search, popular or trending items, editorial picks. Several generators are combined.\n2. **Filtering**: remove what must not be shown: already seen, blocked, out of stock, outside preferences (age range, distance), policy violations.\n3. **Scoring** (precision): a model predicts the objective (click, like, purchase, match acceptance, ETA) for each remaining candidate, using user, item and context features.\n4. **Re-ranking**: business rules and diversity (do not show 10 items from the same seller), freshness, fairness, exploration (show some new items to learn about them).\n\n**Seen filtering.** \"Don't show the same profile or post twice.\"\n- *Exact set* per user (a set of item IDs in Redis or a database): exact and supports removal (\"show again after 30 days\"), but memory grows with history.\n- *Bloom filter* per user: about 10 bits per seen item at 1% false positives, no false negatives (a seen item is never shown again). The 1% false positives hide some unseen items, which is usually acceptable. No deletes, so use time-bucketed filters (one per week, dropping old ones) to let items reappear.\n- Combine: exact recent history plus a Bloom filter for older history.\n\n**Collaborative filtering and embeddings.** Matrix factorisation or two-tower neural models learn a vector per user and per item, so that the dot product predicts affinity. Item vectors go into an ANN index. At request time, the user vector retrieves the nearest items as candidates. \"Users who bought X also bought Y\" (item-item co-occurrence) is a simple, strong baseline.\n\n**Two-sided matching** (dating, jobs, ride-hailing): both sides must agree or be satisfied. Scores consider both parties (mutual interest, ETA plus driver earnings). Popular profiles get overwhelmed, so limit their exposure to spread attention. Ride matching is often solved per batch (match the riders and drivers in an area every couple of seconds to optimise total ETA) rather than greedily one at a time.\n\n**Offline vs. online.** Heavy computation (training models, item-item similarities, embeddings) runs in batch. Request-time work must fit a latency budget (~100-200 ms): candidate retrieval from precomputed indexes, cached features, lightweight scoring. Feedback events (impressions, clicks, swipes) stream back to update features and train the next model, and should be logged with the exact list shown to correct position bias.\n\n**Cold start.** New users have no history: use onboarding preferences, popularity and context (location, device). New items have no interactions: use content features (text, image embeddings) and exploration.\n\n## Example\n\nDating app request \"next 20 profiles\":\n- Candidates: 2,000 users within the preferred distance (geo index) and age range, plus 500 from an embedding ANN index.\n- Filter: remove seen (per-user Bloom filter, about 10 KB for 8,000 seen profiles), blocked, already matched. That leaves about 1,200.\n- Score: a model predicting mutual like probability. Re-rank: limit very popular profiles, add 2 exploration slots.\n- Log impressions. Swipes stream to a feature store and update the seen filter.\n\n## Tradeoffs\n\nMore candidate sources give better recall at higher latency and cost. Bloom filters save memory but can hide good items and cannot forget individual items. Heavy models score better but need small candidate sets. Exploration costs short-term engagement and buys long-term learning.\n\n## Common mistakes\n\n- Scoring the entire catalogue per request.\n- A seen filter with false negatives (showing repeats) or one that never forgets.\n- Optimising only for clicks (clickbait) without diversity or quality signals.\n- Ignoring cold start.\n- Training on logged clicks without knowing what was shown, which bakes in position bias.\n\n## In an interview\n\n\"Candidate generation from several sources (geo, graph, embeddings), filter seen with a per-user Bloom filter, score with a model, re-rank for diversity; offline training, online features, a feedback loop.\" One-liner: *retrieve broadly and cheaply, filter what must not be shown, score precisely, re-rank for the product's goals.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "What does it mean when two locations' geohashes share a long common prefix?",
+   "explanation_md": "Answer: A. Each geohash character narrows the cell, so a longer shared prefix means a smaller shared cell. The reverse does not hold: nearby points across a cell edge may share no prefix.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "They fall in the same small cell, so they are close together",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "They are exactly the same distance from the equator, whatever their longitudes are",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Nothing; geohash prefixes are random",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "They are on opposite sides of the globe",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why must a geohash \"nearby\" query search the target cell's **8 neighbours** too?",
+   "explanation_md": "Answer: B. Cells have hard edges, so a user near an edge has close points in the adjacent cells. Searching the 3 × 3 block and then filtering by exact distance catches them.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Geohash cells overlap by 50%, so each point lives in nine cells",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A point just across a cell boundary can be very close yet sit in a different cell",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The 8 neighbours store backups of the target cell",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It makes the query faster than searching one cell, because smaller result sets come back from each one",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What advantage does a **quadtree** have over a fixed geohash grid?",
+   "explanation_md": "Answer: C. Quadtrees split a region only when it holds too many points, so dense cities get fine cells and empty areas stay coarse. A fixed grid has the same cell size everywhere.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It stores locations as strings that any database can index natively",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It needs no exact distance filtering after the candidate points are found in a cell",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "It adapts to density: small cells where points are dense, large where sparse",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It requires no memory",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why does Uber's H3 use **hexagons**?",
+   "explanation_md": "Answer: A. Squares have 4 edge neighbours and 4 diagonal neighbours at a larger distance. Hexagons' uniform neighbours make movement, smoothing and radius approximations cleaner. (H3 still needs a few pentagons to tile the sphere.)",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "All 6 neighbours of a hexagon are the same distance from its centre",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Hexagons are faster to draw on maps",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Hexagons can be stored as strings in a B-tree, unlike any other shape of cell",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Hexagons tile a sphere perfectly with no distortion at all",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A ride-hailing app has 2 million active drivers sending locations every 4 seconds. Riders search for drivers within 3 km. Where should current driver positions live?",
+   "explanation_md": "Answer: B. That is 500,000 location writes per second, which is ephemeral, high-churn data that belongs in memory. A relational primary with row updates and a lat/lng B-tree handles neither the write rate nor radius queries well. An hourly warehouse is far too stale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A columnar warehouse loaded hourly",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "An in-memory geo index such as Redis GEO, sharded by region",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The CDN, with each driver's position cached at the edge location closest to the driver",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A PostgreSQL table with a row update for every ping and a B-tree index on (lat, lng)",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "2 million drivers each send a location update every 4 seconds. What is the update rate?",
+   "explanation_md": "Answer: D. 2,000,000 ÷ 4 = 500,000 updates/s. That number alone rules out writing each ping to a single relational primary and points to in-memory, sharded storage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 5,000 per second",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 50,000 per second",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 8 million per second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 500,000 per second",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A \"nearby restaurants\" feature uses a B-tree index on latitude, then filters by longitude. Queries in busy cities take seconds. Why?",
+   "explanation_md": "Answer: C. A one-dimensional index narrows only one coordinate, and a thin latitude band still crosses every city at that latitude. Geospatial indexes (geohash, S2, R-tree/GiST) narrow both dimensions at once.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The restaurants table has too few rows",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "B-trees cannot store floating-point numbers, so the database converts every value on each query",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The latitude index finds a band around the globe; the longitude filter then scans it all",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "The index should be on longitude only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After fetching candidates from the 9 geohash cells around a user, what must the query do before returning \"within 2 km\"?",
+   "explanation_md": "Answer: B. The 3 × 3 block of cells is a square covering more than the circle, so some candidates are farther than 2 km. An exact distance filter (haversine) makes results correct.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ask the client to filter",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Compute each candidate's exact distance and drop those beyond 2 km",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Return all candidates, since being in the 9 cells guarantees being within 2 km",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Sort the candidates alphabetically by their geohash strings and return the first 20 of them",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A local-search app with 50 million static places (shops, restaurants) mostly serves reads, and popular areas get many identical searches. What design fits?",
+   "explanation_md": "Answer: C. Static, read-heavy data belongs in a durable database with a spatial index, and caching popular cell-and-category results absorbs repeated searches. Rebuilding indexes per request or scanning everything is far too slow.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Scanning all 50 million places for each query",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Redis GEO only, with no persistent store behind it in case a node or the whole cluster restarts",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A database with a geo index (PostGIS, or geohash/S2 columns), plus caching per (cell, category)",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "An in-memory index rebuilt on every request",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A nearby search uses precision-7 geohash cells (~150 m) for a 5 km radius query. It becomes very slow. What is the problem?",
+   "explanation_md": "Answer: A. Covering about 78 km² with 0.02 km² cells needs thousands of lookups. Choosing a cell size close to the radius (precision 5, ~5 km) keeps the covering to the 3 × 3 block, with exact filtering afterwards. A finer precision makes it worse.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The cells are far smaller than the radius, so covering it takes thousands of cells",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Precision 7 is too coarse; use precision 9 for 5 km queries",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Geohash cannot handle radii larger than 1 km at all, so a different index is needed",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The haversine formula is inaccurate at 5 km",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Driver positions are kept in Redis GEO. Drivers who close the app without logging out keep appearing in rider searches for hours. What should change?",
+   "explanation_md": "Answer: D. Liveness must be inferred from fresh updates: a TTL or last-seen timestamp per driver removes silent leavers automatically. Member-level TTLs need a companion key, or a per-time-bucket sorted set, because Redis expires whole keys.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ask drivers to remember to log out",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store positions in the relational database instead",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Increase the search radius so that more active drivers are found and the stale ones get pushed down",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Expire positions not refreshed recently, e.g. a TTL per driver or a timestamp filter",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "One in-memory driver index can't hold a whole country's drivers and query load. How should it be partitioned?",
+   "explanation_md": "Answer: D. Riders search locally, so geographic partitioning makes most queries single-shard. Border searches touch neighbouring regions. Hashing by driver ID scatters every nearby search across all shards.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Not at all; buy one very large machine for the whole country's drivers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "By driver ID hash, querying every shard for each search",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "By driver's name alphabetically",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "By geographic region, with border queries hitting neighbours",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "geospatial-indexing",
+    "sharding"
+   ],
+   "primary_concept": "geospatial-indexing",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "In the ray casting algorithm, a ray from the point crosses the polygon's edges **3** times. Where is the point?",
+   "explanation_md": "Answer: C. An odd number of crossings means the point is inside (each crossing toggles inside/outside), and an even number means outside.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It cannot be determined without also casting a second ray in the opposite direction",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Exactly on the polygon's boundary",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Inside the polygon",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Outside the polygon",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the cost of a single ray-casting point-in-polygon test?",
+   "explanation_md": "Answer: C. The algorithm checks each edge for a crossing, so the cost is O(edges). That is why complex polygons with thousands of vertices benefit from prefiltering and cell-based shortcuts.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Proportional to the number of points tested so far",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Proportional to the polygon's area",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Proportional to the number of edges in the polygon",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Constant, whatever the shape of the polygon or the number of its edges and vertices",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why check a polygon's **bounding box** before running ray casting?",
+   "explanation_md": "Answer: B. Four comparisons discard any polygon whose box does not contain the point, so expensive edge tests run only on plausible candidates.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ray casting only works inside a bounding box",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It's a cheap min/max check that rules out most polygons without testing edges",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Bounding boxes are more accurate than polygons",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It converts the polygon into a circle, so the distance test can be used instead of crossings",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A ray from a point outside a square crosses no edges. What does the algorithm conclude?",
+   "explanation_md": "Answer: D. Zero is even, so the point is outside. A ray from any point outside a convex polygon either misses it or crosses it twice.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Inside, since the ray never left the polygon",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Unknown, because ray casting needs at least one crossing to decide anything",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "On the boundary",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Outside, since zero crossings is even",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A platform has 20,000 delivery zones and must find each courier's zone on every location update (300,000/s). What indexing makes this fast?",
+   "explanation_md": "Answer: D. A cell-to-polygon index (or an R-tree on bounding boxes) reduces 20,000 candidates to a handful, and the exact test runs only on those. Testing every polygon on every update is millions of edge checks per second for nothing.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ask couriers to select their zone manually",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Ray-cast every update against all 20,000 polygons",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Store zones in a relational table and run a full scan per update, with an index on the zone name",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Index zones by S2/H3 cell; ray-cast only the point's cell's candidates",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A vehicle parked next to an airport pickup zone boundary generates dozens of \"entered\"/\"exited\" events per minute, as GPS readings jitter by a few metres. What fixes this?",
+   "explanation_md": "Answer: A. Jitter around a hard boundary causes flapping. Requiring the state to persist, or adding a margin, stabilises enter/exit events. Coarse rounding destroys accuracy, and speed-based rules miss real transitions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Hysteresis: a buffer distance or several readings before switching",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Send events only when the vehicle's speed is zero",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use a more complex polygon with more vertices near the boundary to capture the jitter",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Round coordinates to the nearest kilometre",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "1 million couriers send a location every 5 seconds. Each lookup checks on average 2 candidate polygons of 200 edges each. How many edge checks per second does that cost?",
+   "explanation_md": "Answer: C. 1M ÷ 5 = 200,000 lookups/s, × 2 polygons × 200 edges = 8 × 10⁷ edge checks per second, easily handled by a few cores. Without the spatial prefilter, testing all zones would multiply that by thousands.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 80,000",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 400,000",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 80 million",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 8 billion",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How do you emit \"entered zone\" and \"exited zone\" events from location updates?",
+   "explanation_md": "Answer: A. Events are state transitions. Diffing the previous zone set against the new one yields exactly the enters and exits. Emitting on every update floods consumers.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Keep each entity's current zones; on each update, compare and emit the differences",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Emit \"entered\" on every update while inside a zone",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Emit events only when the entity's app is opened by the user, using the last stored location",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Compare each update with the entity's first-ever location",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A polygon is covered with H3 cells. Some cells lie entirely inside the polygon and others straddle its boundary. How can lookups be made cheaper?",
+   "explanation_md": "Answer: B. Points in fully interior cells are certainly inside, so only boundary cells need the exact test. Treating boundary cells as inside or ignoring them gives wrong answers near edges.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Ignore boundary cells entirely",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Skip the exact test for interior cells; ray-cast boundary cells",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Treat boundary cells as always inside the polygon",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Ray-cast for every cell, including the interior ones, to be safe",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A point-in-polygon implementation reports wrong results for points whose horizontal ray passes exactly through a polygon **vertex**: the vertex is counted as two crossings. What is the standard fix?",
+   "explanation_md": "Answer: B. Treating each edge's y-range as half-open means a vertex shared by two edges is counted exactly once, consistently. Changing ray direction just moves the degenerate case.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Move every point slightly to the right before testing, so that rays never touch any vertex exactly",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Half-open rules: count an edge only if one endpoint is strictly above the ray and the other on or below",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Remove all vertices from polygons",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Cast the ray vertically instead, which has no vertex cases",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A global geofencing system has a zone that crosses the antimeridian (longitude ±180°, near Fiji). Its polygon test treats longitudes as plain numbers and gives wrong answers there. What should be done?",
+   "explanation_md": "Answer: A. Planar maths sees a polygon spanning 179° to −179° as covering almost the whole globe. Splitting the polygon or using spherical geometry handles the wrap-around correctly. Shifting every longitude just moves the seam elsewhere.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Split such polygons at the antimeridian, or use spherical geometry such as S2",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Ignore it, since no real zones cross the antimeridian",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use bounding boxes only for that zone",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Add 360° to every longitude in all polygons and points globally, everywhere in the system",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Surge-pricing zones change several times per hour, and lookups run 250,000 times per second across a fleet of servers. How should zone updates be deployed?",
+   "explanation_md": "Answer: D. Immutable snapshots keep lookups lock-free and consistent: build the new cell index off to the side, then swap a pointer. Locking during edits stalls lookups, and per-lookup database queries cannot sustain 250k/s.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Query the zone database directly on every lookup",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Lock the shared index on every server while editing zones in place",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Restart all servers whenever a zone changes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Build a new index snapshot and swap it in atomically",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "geofencing"
+   ],
+   "primary_concept": "geofencing",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the purpose of the **candidate generation** stage in a recommender?",
+   "explanation_md": "Answer: B. Scoring every item with a heavy model is too slow, so fast retrieval (geo, graph, embeddings, popularity) builds a manageable candidate set first. Filtering and final ranking are later stages.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Removing items the user has already seen",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Cheaply narrowing millions of items to a few hundred",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Producing the final ordered list shown to the user, with all business rules applied",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Training the scoring model",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A per-user Bloom filter tracks profiles already shown. What does a false positive cause?",
+   "explanation_md": "Answer: D. A false positive says \"seen\" for something never shown, so it is hidden, which is usually acceptable. Bloom filters have no false negatives, so seen items are never repeated.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A seen profile is shown again",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The user sees every profile twice, because each lookup sets bits that make the filter forget",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The filter crashes",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "An unseen profile is skipped as if seen",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "matching-recommendations",
+    "bloom-filters"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the **cold-start** problem in recommendations?",
+   "explanation_md": "Answer: A. Collaborative signals need interactions. New users get onboarding preferences, popularity and context instead, and new items get content-based features and exploration.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "New users or items have no interaction history to base recommendations on",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Users open the app in cold weather",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The recommendation servers are slow right after a restart, because their caches are empty",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Models take a long time to train",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do recommenders add a **re-ranking** stage after scoring?",
+   "explanation_md": "Answer: D. The top-scored list may be repetitive (all from one seller) or miss strategic goals. Re-ranking adjusts the final list for diversity, policy and learning.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "To remove the need for candidate generation, which is too slow to run on every request",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "To sort items alphabetically",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "To undo the scoring model's work",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "To apply diversity, freshness, business rules and exploration that pure scores ignore",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A dating app user has swiped on 8,000 profiles. How much memory does a Bloom filter at ~1% false positives need for their seen set?",
+   "explanation_md": "Answer: C. About 10 bits × 8,000 = 80,000 bits ≈ 10 KB, compared with 64 KB or more for an exact set of 8-byte IDs (plus overhead). Across tens of millions of users, the difference is large.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 1 KB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 10 MB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 10 KB",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 10 bytes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Seen items should become eligible again after 90 days, but a standard Bloom filter cannot delete. Which design supports this?",
+   "explanation_md": "Answer: B. Rotating filters by time lets old history expire by dropping whole filters. Clearing bits in a standard filter would also erase other items, causing repeats.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Delete bits from the filter for items older than 90 days",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Monthly filters, checked together and dropped after 90 days",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Store no seen data and rely on randomness",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A single Bloom filter that is never reset, kept for the whole lifetime of the account",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A recommender must return results in 150 ms. Where should model training, item embeddings and item-item similarities be computed?",
+   "explanation_md": "Answer: A. Heavy computation runs offline, and request time only retrieves precomputed candidates and runs light scoring on cached features. Computing them per request is far beyond a 150 ms budget.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Offline in batch, with results loaded into indexes and caches for request time",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "At request time for each user, so they are always fresh",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "On the user's device for every item in the catalogue",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Inside the database's query planner, as part of each recommendation query",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A dating app ranks purely by predicted like-probability. The most attractive 5% of profiles receive thousands of likes daily and stop responding, while most users get almost no matches. What is missing?",
+   "explanation_md": "Answer: A. Matching markets need both sides served. Optimising one side's clicks concentrates demand on a few profiles. Re-ranking with exposure limits and mutual-interest objectives produces more actual matches.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Capping the exposure of very popular profiles",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "More candidate sources",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Faster servers",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A bigger scoring model with more parameters, trained on a larger set of swipes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does a **two-tower** retrieval model produce candidates quickly?",
+   "explanation_md": "Answer: B. Separate towers let item embeddings be indexed ahead of time. At request time, one user embedding plus an approximate nearest-neighbour search returns candidates in milliseconds.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It scores every user-item pair with a deep network on each request",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Users and items get embeddings; item vectors go in an ANN index, queried with the user vector",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It looks up a precomputed list of recommendations for every possible user, updated each second",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It sorts items by popularity only",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations",
+    "relevance-ranking"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team trains a new ranker on logged clicks but never logged which items were shown, or at which positions. The new model just reinforces the old ranking. What should have been logged?",
+   "explanation_md": "Answer: C. Without impressions, you cannot tell \"not clicked\" from \"never shown\" or \"shown at position 50\". Logging the presented slate enables position debiasing and counterfactual evaluation.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Nothing else; clicks are unbiased signals of relevance and are enough on their own",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The user's device battery level",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Impressions with positions: the exact list that was shown",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Only the clicks, but with higher precision timestamps",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A ride-hailing service assigns each incoming request to the nearest free driver immediately (greedy). At busy times, total pickup time is high: a driver gets assigned to a rider just before another rider appears right next to that driver. What improvement is common?",
+   "explanation_md": "Answer: D. Optimising a small batch of requests and drivers together (an assignment problem) reduces total ETA compared with greedy one-by-one decisions, at the cost of a slight wait. Random or driver-chosen assignment ignores the objective.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Assign riders to drivers randomly to spread the load",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Increase the search radius for every request, so that more drivers are considered each time",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Let drivers pick riders from a list",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Batch matching over a few seconds, solved as an assignment",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "matching-recommendations",
+    "design-ride-matching"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "You are designing \"people you may know\". The social graph has 1 billion users. Which candidate generation approach is practical?",
+   "explanation_md": "Answer: C. Friends-of-friends computed in batch (and refreshed incrementally) is a strong, bounded candidate source, and a model then scores those candidates. Deep live traversals and scoring everyone are infeasible at this scale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Score every one of the 1 billion users with a model for each request",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Recommend random users from the same country",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Friends-of-friends ranked by mutuals, computed offline",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "At request time, traverse the full graph to depth 4 from the user",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "matching-recommendations",
+    "social-graph-modeling"
+   ],
+   "primary_concept": "matching-recommendations",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  }
+ ]
+}

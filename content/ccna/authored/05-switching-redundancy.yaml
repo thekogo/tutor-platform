@@ -1,0 +1,1388 @@
+lessons:
+  - concept: etherchannel-lacp
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 2.1.c asks you to configure Layer 2 and Layer 3 **LACP port-channels (EtherChannel)**, and 2.2 to use port channels and LACP toward edge hosts. EtherChannel bundles 2–8 physical links into one logical link: more bandwidth, sub-second failover when a member fails, and, critically, spanning tree sees **one** link, so it does not block the extras.
+
+      ### Why bundle
+
+      Without EtherChannel, two parallel links between switches form a loop; STP blocks one, so you pay for two links and use one. With EtherChannel, both forward, and the port-channel is a single STP port.
+
+      ### Negotiation protocols and modes
+
+      | Protocol | Modes | Forms a channel when | Notes |
+      |---|---|---|---|
+      | **LACP** (IEEE 802.3ad / 802.1AX) | `active` (sends LACPDUs), `passive` (responds only) | active–active, active–passive | standard, multi-vendor; up to 16 ports configured, 8 active + 8 hot-standby |
+      | PAgP (Cisco) | `desirable`, `auto` | desirable–desirable, desirable–auto | Cisco only |
+      | Static | `on` | on–on only | no negotiation, no checks; a misconfiguration can cause a loop |
+
+      **passive + passive** and **auto + auto** never form a channel. **on** never talks to LACP or PAgP: `on` against `active` fails. CCNA v2.0 names LACP explicitly; know PAgP and `on` well enough to spot them as wrong answers.
+
+      ### What must match
+
+      All member ports (on both ends) must have identical:
+
+      - speed and duplex
+      - switchport mode (all access or all trunk) and access VLAN, or trunk allowed VLANs and native VLAN
+      - Layer 2 vs. Layer 3 (all `switchport` or all `no switchport`)
+
+      A member that does not match is **suspended** (flag `s`) and does not carry traffic. Configure members identically (`interface range`) and, after the channel is up, make changes on the **port-channel interface**, which pushes them to the members.
+
+      ### Layer 2 EtherChannel
+
+      ```text
+      SW1(config)#interface range g1/0/1 - 2
+      SW1(config-if-range)#switchport mode trunk
+      SW1(config-if-range)#channel-group 1 mode active
+      Creating a port-channel interface Port-channel 1
+      SW1(config-if-range)#exit
+      SW1(config)#interface port-channel 1
+      SW1(config-if)#switchport mode trunk
+      SW1(config-if)#switchport trunk allowed vlan 10,20,99
+      SW1(config-if)#switchport trunk native vlan 99
+      ```
+
+      The channel-group number is locally significant (it need not match the neighbour's), but matching numbers make life easier.
+
+      ### Layer 3 EtherChannel
+
+      On multilayer switches, a routed port-channel carries one subnet, with no STP, like a fat routed link:
+
+      ```text
+      DSW1(config)#interface range g1/0/23 - 24
+      DSW1(config-if-range)#no switchport
+      DSW1(config-if-range)#channel-group 2 mode active
+      DSW1(config-if-range)#exit
+      DSW1(config)#interface port-channel 2
+      DSW1(config-if)#no switchport
+      DSW1(config-if)#ip address 10.0.0.1 255.255.255.252
+      ```
+
+      Put `no switchport` on the physical ports **before** `channel-group`, so the port-channel is created as Layer 3. The IP address goes on the **port-channel**, never on members.
+
+      ### Load balancing
+
+      EtherChannel does **not** split one flow across links: it hashes each frame's fields (source/destination MAC, IP or ports) to choose a member, so one flow always uses one link (no reordering). A single large transfer between two hosts therefore uses only one member. `port-channel load-balance src-dst-ip` (global) improves distribution in routed environments. Default varies by platform (often `src-mac` on 2960, `src-dst-ip` on newer models). `show etherchannel load-balance` displays it.
+
+      ### Reading `show etherchannel summary`
+
+      ```text
+      SW1#show etherchannel summary
+      Flags:  D - down        P - bundled in port-channel
+              I - stand-alone s - suspended
+              H - Hot-standby (LACP only)
+              R - Layer3      S - Layer2
+              U - in use      N - not in use, no aggregation
+              f - failed to allocate aggregator
+      Number of channel-groups in use: 2
+      Group  Port-channel  Protocol    Ports
+      ------+-------------+-----------+-----------------------------------------
+      1      Po1(SU)         LACP      Gi1/0/1(P)  Gi1/0/2(P)
+      2      Po2(RU)         LACP      Gi1/0/23(P) Gi1/0/24(s)
+      ```
+
+      | Flag | Meaning |
+      |---|---|
+      | `SU` on the Po | Layer 2 channel in use: healthy |
+      | `RU` | Layer 3 channel in use: healthy |
+      | `SD` | Layer 2 channel down: no member is bundled |
+      | `P` on a member | bundled, carrying traffic |
+      | `I` | stand-alone: no LACP partner answered (other end not configured, or passive–passive); the port runs as an individual link |
+      | `s` | suspended: settings mismatch |
+      | `D` | member physically down |
+      | `H` | LACP hot-standby (more than 8 members) |
+
+      ### Toward edge hosts (2.2)
+
+      Servers, hypervisors, NAS devices and firewalls often connect with LACP. The switch config is the same; the host must run LACP (Linux bonding mode 802.3ad, Windows NIC teaming in LACP mode, VMware vDS LACP). Never bundle on the switch when the host uses independent teaming, and never leave an LACP host on individual switch ports with no channel, or it may fail over unpredictably.
+
+      ## Example
+
+      SW1 Gi1/0/1–2 to SW2 Gi1/0/1–2. SW1: `channel-group 1 mode passive`. SW2: `channel-group 1 mode passive`.
+
+      ```text
+      SW1#show etherchannel summary
+      1      Po1(SD)         LACP      Gi1/0/1(I)  Gi1/0/2(I)
+      ```
+
+      Both ends are passive, so neither sends LACPDUs: no channel forms (`SD`), and the members run stand-alone (`I`). STP now sees two parallel links and blocks one of them. Fix: set at least one side to `active` (best: both). After the change: `Po1(SU)` with `Gi1/0/1(P) Gi1/0/2(P)`, and `show spanning-tree` lists a single interface, Po1, instead of two Gi ports.
+
+      Second case: both active, but SW2 Gi1/0/2 has `switchport trunk native vlan 1` while the others have native 99. Result: `Gi1/0/2(s)` suspended. Fix the setting on the member (or reapply via the port-channel interface).
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `channel-group N mode active \| passive` | LACP |
+      | `channel-group N mode desirable \| auto` | PAgP |
+      | `channel-group N mode on` | Static, no negotiation |
+      | `interface port-channel N` | Configure the logical interface |
+      | `no switchport` (members first, then Po) | Layer 3 EtherChannel |
+      | `port-channel load-balance src-dst-ip` | Hash method (global) |
+      | `show etherchannel summary` | Flags per channel and member |
+      | `show etherchannel port-channel` | Protocol, members, age |
+      | `show lacp neighbor` | LACP partner details |
+      | `show interfaces port-channel 1` | Combined bandwidth (BW = sum of members) |
+      | `show spanning-tree` | Po appears as a single port |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+                 G1/0/23-24 (L3 Po2, 10.0.0.0/30)
+          [DSW1 3650] ════════════════════════ [DSW2 3650]
+           G1/0/1-2 ║ Po1 (L2 trunk)            ║ G1/0/1-2 Po3 (L2 trunk)
+                 Gi0/1-2 [ASW1 2960] ═══════════╝ (ASW1 Gi0/1-2 to DSW1, Fa0/23-24 to DSW2)
+                      Fa0/1 ── PC1 (VLAN 10)
+      ```
+
+      Simplify if you like: start with just DSW1 and ASW1, then add the Layer 3 link between DSW1 and DSW2. Devices: 2 × 3650-24PS (add power supplies), 1 × 2960-24TT, 1 × PC-PT.
+
+      ### Addressing
+
+      | Device | Interface | Address |
+      |---|---|---|
+      | DSW1 | Po2 | 10.0.0.1/30 |
+      | DSW2 | Po2 | 10.0.0.2/30 |
+      | DSW1 | Vlan10 | 10.1.10.1/24 |
+      | PC1 | NIC | 10.1.10.11/24, gw 10.1.10.1 |
+
+      ### Tasks
+
+      1. VLANs 10 and 99 on DSW1 and ASW1. PC1 port access VLAN 10.
+      2. Layer 2 LACP between DSW1 and ASW1:
+
+      ```text
+      ASW1(config)#interface range g0/1 - 2
+      ASW1(config-if-range)#switchport mode trunk
+      ASW1(config-if-range)#channel-group 1 mode active
+      ASW1(config-if-range)#exit
+      ASW1(config)#interface port-channel 1
+      ASW1(config-if)#switchport trunk native vlan 99
+      ASW1(config-if)#switchport trunk allowed vlan 10,99
+
+      DSW1(config)#interface range g1/0/1 - 2
+      DSW1(config-if-range)#switchport trunk encapsulation dot1q
+      DSW1(config-if-range)#switchport mode trunk
+      DSW1(config-if-range)#channel-group 1 mode passive
+      DSW1(config-if-range)#exit
+      DSW1(config)#interface port-channel 1
+      DSW1(config-if)#switchport trunk native vlan 99
+      DSW1(config-if)#switchport trunk allowed vlan 10,99
+      ```
+
+      3. `ip routing` and SVI Vlan10 on DSW1. Ping 10.1.10.1 from PC1.
+      4. Layer 3 LACP between DSW1 and DSW2 (G1/0/23–24, `no switchport` first, then `channel-group 2 mode active`, IP on Po2). Ping 10.0.0.2 from DSW1.
+      5. Failover: start `ping -t 10.1.10.1` on PC1, then delete one of the two ASW1–DSW1 cables. Note how few (if any) pings are lost, and what `show etherchannel summary` shows.
+
+      ### Verify
+
+      ```text
+      ASW1#show etherchannel summary
+      Group  Port-channel  Protocol    Ports
+      1      Po1(SU)         LACP      Gig0/1(P)  Gig0/2(P)
+      DSW1#show etherchannel summary
+      1      Po1(SU)         LACP      Gig1/0/1(P) Gig1/0/2(P)
+      2      Po2(RU)         LACP      Gig1/0/23(P) Gig1/0/24(P)
+      ASW1#show spanning-tree vlan 10 | include Po
+      Po1   Root FWD 3   128.27  Shr
+      ```
+
+      ### Break it and fix it
+
+      1. Change DSW1's channel to `mode passive` on both ends (also on ASW1). Check the flags and spanning tree.
+      2. On ASW1 Gi0/2 alone, set `switchport trunk native vlan 1`.
+      3. On DSW2 configure Po2's members with `channel-group 2 mode on` while DSW1 is `active`.
+
+      ### Fix
+
+      1. Passive + passive: `SD` with members `I`; STP blocks one link. Set one end `active`.
+      2. Gi0/2 shows `(s)` suspended (mismatched native VLAN). Remove the command so it matches the port-channel.
+      3. `on` does not speak LACP, so the channel does not form on DSW1 (members `I`), while DSW2 bundles anyway: a dangerous mismatch. Use `active` on both.
+
+      ## Common mistakes
+
+      - passive–passive or auto–auto, which never forms a channel.
+      - Mixing LACP with `on` or PAgP between the two ends.
+      - Configuring members differently (VLANs, native VLAN, speed, L2/L3), which suspends them.
+      - Putting the IP address on a member instead of the port-channel in a Layer 3 EtherChannel.
+      - Expecting one file transfer to use the bandwidth of all members.
+      - Bundling switch ports to a host that does not run LACP.
+
+      ## Exam tips
+
+      - LACP: active/passive (standard). PAgP: desirable/auto (Cisco). Static: on.
+      - Healthy: Po `SU` (L2) or `RU` (L3), members `P`. `I` = no partner, `s` = mismatch, `D` = down.
+      - Members must match speed, duplex, mode, VLANs and L2/L3.
+      - STP treats the port-channel as one port; load balancing is per flow by hash.
+
+  - concept: stp-fundamentals
+    body_md: |
+      ## Key ideas
+
+      Redundant links between switches keep the network up when one fails, but Ethernet has no TTL, so a Layer 2 loop circulates frames forever. Spanning Tree Protocol (STP, IEEE 802.1D; rapid version 802.1w) blocks just enough ports to make a loop-free tree, and unblocks them if the topology changes. CCNA v2.0 topic 2.5 tests Rapid PVST+, but every exam STP question starts with the election rules below.
+
+      ### What a loop does
+
+      1. **Broadcast storm**: a broadcast is flooded out every port, comes back around the loop, and is flooded again, multiplying until links and CPUs saturate.
+      2. **MAC table instability**: the same source MAC arrives on different ports, so the table flaps (`%SW_MATM-4-MACFLAP_NOTIF`).
+      3. **Duplicate frames**: unicast frames arrive at the destination more than once.
+
+      ### BPDUs and the bridge ID
+
+      Switches exchange **BPDUs** (Bridge Protocol Data Units) every **2 seconds** (hello time) to the multicast MAC 0180.c200.0000. Each BPDU carries the sender's view: root bridge ID, root path cost, sender bridge ID, sender port ID.
+
+      **Bridge ID (BID)** = 2-byte priority + 6-byte MAC address. With the **extended system ID** (used by PVST+), the priority field is split into 4 bits of priority + 12 bits of VLAN ID:
+
+      ```text
+      priority value = configured priority (multiple of 4096) + VLAN ID
+      default: 32768 + VLAN 10 = 32778
+      ```
+
+      That is why priorities must be multiples of 4096 (0, 4096, 8192 ... 61440), and why `show spanning-tree vlan 10` shows "Priority 32778 (priority 32768 sys-id-ext 10)".
+
+      **Lower is better** everywhere in STP.
+
+      ### The algorithm in four steps
+
+      **1. Elect one root bridge**: the switch with the **lowest BID** (lowest priority; on a tie, lowest MAC). With all defaults, the oldest switch (lowest MAC) usually wins, which is rarely the one you want. Every port on the root bridge is a **designated port** (forwarding).
+
+      **2. Each non-root switch picks one root port**: its single best path to the root, chosen by, in order:
+
+      1. lowest **root path cost** (sum of port costs from this switch to the root, counted on the receiving ports along the path)
+      2. lowest **sender BID** (the neighbour the BPDU came from)
+      3. lowest **sender port ID** (port priority + port number, of the neighbour's port)
+      4. (lowest local port ID: only when the links connect to the same neighbour port, e.g. via a hub)
+
+      **3. Each segment (link) gets one designated port**: the port on that link with the lowest root path cost to the root (tie: lowest BID of the switch, then port ID). The designated port forwards toward the segment.
+
+      **4. Every other port is blocked** (802.1D: blocking; RSTP: alternate/backup, discarding).
+
+      ### Port costs
+
+      | Speed | Short (802.1D-1998) cost | Long (802.1D-2004, `spanning-tree pathcost method long`) |
+      |---|---|---|
+      | 10 Mbps | 100 | 2,000,000 |
+      | 100 Mbps | 19 | 200,000 |
+      | 1 Gbps | 4 | 20,000 |
+      | 10 Gbps | 2 | 2,000 |
+      | 100 Gbps | 2 (no distinction) | 200 |
+
+      Catalyst switches use short costs by default (newer IOS XE may default to long). A port's cost can be set manually (`spanning-tree vlan 10 cost 10`). The root path cost a switch advertises = cost it received + the cost of the port it received it on.
+
+      ### Classic 802.1D port states and timers
+
+      | State | Forwards data | Learns MACs | Duration |
+      |---|---|---|---|
+      | Blocking | no | no | up to max age 20 s |
+      | Listening | no | no | forward delay 15 s |
+      | Learning | no | yes | forward delay 15 s |
+      | Forwarding | yes | yes | |
+      | Disabled | no | no | administratively down |
+
+      Hello 2 s, max age 20 s, forward delay 15 s: an indirect failure can take 30–50 s to converge, which is why Rapid STP replaced it.
+
+      ### Variants
+
+      | Version | Standard | Instances |
+      |---|---|---|
+      | STP | 802.1D | one for all VLANs (CST) |
+      | PVST+ | Cisco | one 802.1D instance per VLAN |
+      | RSTP | 802.1w | one, fast convergence |
+      | **Rapid PVST+** | Cisco | one RSTP instance per VLAN (CCNA focus) |
+      | MSTP | 802.1s | VLANs grouped into a few instances |
+
+      Per-VLAN instances let you make different switches root for different VLANs and use both uplinks (VLAN load balancing).
+
+      ## Example
+
+      Three switches in a triangle, all links 1 Gbps (cost 4), all priorities 32768 for VLAN 1.
+
+      ```text
+                SW1 (MAC 0000.1111.1111)
+               Gi0/1        Gi0/2
+                /              \
+          Gi0/1                  Gi0/1
+        SW2 (MAC 0000.2222.2222) ─── SW3 (MAC 0000.3333.3333)
+                  Gi0/2        Gi0/2
+      ```
+
+      1. **Root**: equal priorities, so the lowest MAC wins: **SW1**. SW1 Gi0/1 and Gi0/2 are designated.
+      2. **Root ports**: SW2 reaches SW1 directly via Gi0/1 (cost 4) or via SW3 (4 + 4 = 8): Gi0/1 is the root port. SW3 likewise: Gi0/1 (cost 4).
+      3. **SW2–SW3 segment**: both advertise root path cost 4 on it. Tie → lower BID: SW2 (0000.2222.2222) wins, so **SW2 Gi0/2 is designated**.
+      4. **SW3 Gi0/2** is neither root nor designated: **blocked** (RSTP: alternate).
+
+      Check: traffic from SW3 to SW2 goes SW3 → SW1 → SW2. If the SW1–SW3 link fails, SW3 Gi0/2 becomes its root port and starts forwarding.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `show spanning-tree` | Every VLAN: root ID, bridge ID, port roles, states, costs |
+      | `show spanning-tree vlan 10` | One VLAN |
+      | `show spanning-tree root` | Root ID, root cost and root port for each VLAN |
+      | `show spanning-tree summary` | Mode and feature summary |
+      | `spanning-tree vlan 10 priority 4096` | Set priority (multiple of 4096) |
+      | `spanning-tree vlan 10 cost 10` (interface) | Override port cost |
+      | `spanning-tree vlan 10 port-priority 64` (interface) | Influence the neighbour's root-port tie-break |
+      | `debug spanning-tree events` | Watch topology changes (lab) |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+                  [SW1 2960] Gi0/1 ───── Gi0/1 [SW2 2960]
+                     Gi0/2                      Gi0/2
+                        \                        /
+                         Gi0/1 [SW3 2960] Gi0/2
+                              Fa0/1 ── PC3
+           PC1 ── SW1 Fa0/1                 PC2 ── SW2 Fa0/1
+      ```
+
+      Devices: 3 × 2960-24TT, 3 × PC-PT. Cross-over or straight-through between switches (auto-MDIX). All in VLAN 1, 10.1.1.0/24.
+
+      ### Addressing
+
+      | Host | Address |
+      |---|---|
+      | PC1 / PC2 / PC3 | 10.1.1.1 / .2 / .3 /24 |
+
+      ### Tasks
+
+      1. Cable the triangle and wait for the lights to go green (one port stays amber: that is the blocked port).
+      2. **Predict first**: note each switch's MAC (`show version` or `show spanning-tree` "Address"), then work out root bridge, root ports, designated ports and the blocked port on paper using the four steps.
+      3. Check with `show spanning-tree` on all three. Did you get it right?
+      4. Make SW2 the root on purpose: `SW2(config)#spanning-tree vlan 1 priority 4096`. Recompute on paper, then verify.
+      5. Influence a root port by cost: on the switch that has a blocked port, raise the cost of its current root port (`spanning-tree vlan 1 cost 100`) and watch the roles swap.
+      6. Simulation mode, filter STP: watch BPDUs every 2 seconds, sent by designated ports only.
+
+      ### Verify
+
+      ```text
+      SW3#show spanning-tree vlan 1
+      VLAN0001
+        Spanning tree enabled protocol ieee
+        Root ID    Priority    32769
+                   Address     0001.6458.2A01
+                   Cost        4
+                   Port        25 (GigabitEthernet0/1)
+        Bridge ID  Priority    32769  (priority 32768 sys-id-ext 1)
+                   Address     0060.70C3.9B02
+      Interface        Role Sts Cost      Prio.Nbr Type
+      ---------------- ---- --- --------- -------- --------
+      Fa0/1            Desg FWD 19        128.1    P2p
+      Gi0/1            Root FWD 4         128.25   P2p
+      Gi0/2            Altn BLK 4         128.26   P2p
+      ```
+
+      (Your MACs differ; the role pattern is what matters.) "protocol ieee" = PVST+ (802.1D); after the next Lesson it will say "rstp".
+
+      ### Break it and fix it
+
+      1. In a copy of the file: `no spanning-tree vlan 1` on all three switches, then ping from PC1 to PC2 in Simulation mode.
+      2. Set SW3's priority to 0. What happens to the roles everywhere?
+
+      ### Fix
+
+      1. Without STP the broadcast ARP request circulates endlessly (storm), CPU and link lights go wild, and MAC tables flap. Re-enable STP: `spanning-tree vlan 1`.
+      2. SW3 becomes root (priority 0 + 1 = 1 is the lowest possible), all its ports turn designated, and SW1 or SW2 now blocks the link between them. Root placement decides which links are used; always choose it deliberately.
+
+      ## Common mistakes
+
+      - Forgetting the extended system ID: priority shown = configured priority + VLAN ID.
+      - Comparing BIDs before path cost when choosing a root port (cost comes first).
+      - Using the local port number to break a root-port tie (it is the *sender's* port ID).
+      - Assuming the most powerful switch becomes root by default (lowest MAC wins with equal priorities).
+      - Disabling STP to "fix" slow port startup (use PortFast instead).
+
+      ## Exam tips
+
+      - Lower wins: priority, then MAC for the root; cost, then sender BID, then sender port ID for root ports.
+      - Root bridge: all ports designated. One root port per non-root switch; one designated port per segment.
+      - Costs (short): 100 Mbps 19, 1 Gbps 4, 10 Gbps 2.
+      - 802.1D timers: hello 2, max age 20, forward delay 15 (30–50 s to converge).
+
+  - concept: rapid-pvst
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 2.5 (a–c) asks you to configure **Rapid PVST+**: root bridge primary/secondary and port names, port states and roles, and PortFast. Rapid PVST+ runs one **RSTP (802.1w)** instance per VLAN and converges in about a second instead of 30–50 seconds.
+
+      ### Enabling it
+
+      ```text
+      SW1(config)#spanning-tree mode rapid-pvst
+      ```
+
+      Do it on every switch. RSTP is backward compatible: a port facing an 802.1D switch falls back to legacy behaviour, losing the speed advantage on that link. `show spanning-tree` then reports "protocol rstp".
+
+      ### RSTP port roles
+
+      | Role | What it is |
+      |---|---|
+      | **Root** | Best path to the root bridge (one per non-root switch) |
+      | **Designated** | Best port on a segment toward that segment (forwarding) |
+      | **Alternate** | A backup path to the root through **another switch**: ready to become root port instantly if the root port fails (replaces "blocking") |
+      | **Backup** | A backup designated port on a segment where the switch already has a designated port, only possible via a shared medium (hub). Rare |
+      | Disabled | Shut down |
+
+      ### RSTP port states
+
+      | RSTP state | Replaces 802.1D | Forwards | Learns |
+      |---|---|---|---|
+      | **Discarding** | disabled, blocking, listening | no | no |
+      | **Learning** | learning | no | yes |
+      | **Forwarding** | forwarding | yes | yes |
+
+      ### Why it is fast
+
+      - **Proposal/agreement handshake**: on point-to-point links, a designated port proposes, the neighbour syncs (briefly discarding its non-edge ports) and agrees, and the port forwards immediately, no timers.
+      - **Alternate ports** are pre-computed; when the root port fails, the alternate takes over at once.
+      - **Edge ports** (PortFast) go straight to forwarding.
+      - Every switch sends its own BPDUs every 2 s; three missed hellos (6 s) = neighbour gone (802.1D waited 20 s for max age). Link-down is detected instantly.
+
+      **Link types**: RSTP's fast handshake needs **point-to-point** links, which IOS infers from **full duplex** (`P2p` in `show spanning-tree`). Half-duplex links are **shared** (`Shr`) and fall back to slower behaviour. Edge ports show `P2p Edge`. Override with `spanning-tree link-type point-to-point` if needed.
+
+      ### Placing the root bridge: primary and secondary
+
+      Put the root on the distribution/core switch at the centre of traffic, never an access switch.
+
+      ```text
+      DSW1(config)#spanning-tree vlan 10,20 root primary
+      DSW2(config)#spanning-tree vlan 10,20 root secondary
+      ```
+
+      - `root primary` is a **macro**: it sets priority to **24576**, or, if another switch already has a lower priority, to 4096 below the current root's priority. It runs once; it does not keep adjusting later.
+      - `root secondary` sets **28672**, so this switch becomes root if the primary fails (default switches are 32768).
+      - Alternatively set the value directly: `spanning-tree vlan 10 priority 4096` (deterministic, preferred by many engineers).
+
+      **VLAN load balancing** with per-VLAN instances: make DSW1 primary for VLAN 10 and secondary for VLAN 20, and DSW2 the reverse. Each access switch then forwards VLAN 10 up one uplink and VLAN 20 up the other, using both links. Align it with the FHRP active gateway for each VLAN.
+
+      ### PortFast
+
+      ```text
+      SW1(config)#interface range fa0/1 - 24
+      SW1(config-if-range)#spanning-tree portfast
+      ```
+
+      or globally for all access ports: `spanning-tree portfast default` (newer IOS: `spanning-tree portfast edge default`).
+
+      - An edge port goes to forwarding immediately on link-up, so hosts get DHCP straight away.
+      - A topology change caused by an edge port flapping does not trigger MAC table flushing elsewhere.
+      - If an edge port **receives a BPDU**, it loses edge status and becomes a normal STP port. That still risks a temporary loop, which is why PortFast is paired with **BPDU guard** (next Lesson).
+      - On a trunk to a host (hypervisor), use `spanning-tree portfast trunk`. Never enable PortFast on links to other switches.
+
+      ### Reading `show spanning-tree vlan`
+
+      ```text
+      ASW1#show spanning-tree vlan 10
+      VLAN0010
+        Spanning tree enabled protocol rstp
+        Root ID    Priority    24586
+                   Address     0002.17A1.0001
+                   Cost        4
+                   Port        25 (GigabitEthernet0/1)
+                   Hello Time  2 sec  Max Age 20 sec  Forward Delay 15 sec
+        Bridge ID  Priority    32778  (priority 32768 sys-id-ext 10)
+                   Address     0030.F2B4.5D01
+      Interface        Role Sts Cost      Prio.Nbr Type
+      ---------------- ---- --- --------- -------- ----------------
+      Fa0/1            Desg FWD 19        128.1    P2p Edge
+      Gi0/1            Root FWD 4         128.25   P2p
+      Gi0/2            Altn BLK 4         128.26   P2p
+      ```
+
+      - Root ID priority 24586 = 24576 + 10: a switch configured with `root primary` (or priority 24576) for VLAN 10.
+      - This switch is **not** root (Root ID ≠ Bridge ID; a root shows "This bridge is the root").
+      - Gi0/1 = root port, cost 4 to the root. Gi0/2 = alternate (IOS still prints BLK for discarding). Fa0/1 = edge (PortFast).
+
+      ## Example
+
+      Requirement: DSW1 root for VLANs 10 and 30, DSW2 root for VLAN 20, each the backup for the other; access switches converge fast.
+
+      ```text
+      ! all switches
+      spanning-tree mode rapid-pvst
+      ! DSW1
+      spanning-tree vlan 10,30 root primary
+      spanning-tree vlan 20 root secondary
+      ! DSW2
+      spanning-tree vlan 20 root primary
+      spanning-tree vlan 10,30 root secondary
+      ! access switches, host ports
+      interface range fa0/1 - 24
+       spanning-tree portfast
+      ```
+
+      Result on ASW1 (uplink Gi0/1 to DSW1, Gi0/2 to DSW2): VLANs 10 and 30 use Gi0/1 as root port with Gi0/2 alternate; VLAN 20 is the reverse. Both uplinks carry traffic, and if either fails the alternate takes over in under a second.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `spanning-tree mode rapid-pvst` | Enable Rapid PVST+ |
+      | `spanning-tree vlan 10 root primary \| secondary` | Priority macro (24576 / 28672) |
+      | `spanning-tree vlan 10 priority 4096` | Explicit priority |
+      | `spanning-tree portfast` (int) / `spanning-tree portfast default` (global) | Edge ports |
+      | `spanning-tree portfast trunk` | Edge trunk to a host |
+      | `spanning-tree link-type point-to-point` | Force P2p |
+      | `show spanning-tree [vlan N]` | Roles, states, costs, link types |
+      | `show spanning-tree root` | Root per VLAN |
+      | `show spanning-tree interface fa0/1 detail` | Per-port detail, BPDUs sent/received |
+      | `show spanning-tree summary` | Mode, PortFast default, guards |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+               [DSW1 3650] Gi1/0/3 ═══════ Gi1/0/3 [DSW2 3650]
+                Gi1/0/1                       Gi1/0/1
+                   \                             /
+                    Gi0/1 [ASW1 2960] Gi0/2
+                          Fa0/1 ── PC1 (VLAN 10)
+                          Fa0/2 ── PC2 (VLAN 20)
+      ```
+
+      Devices: 2 × 3650-24PS, 1 × 2960-24TT, 2 × PC-PT. All inter-switch links are 802.1Q trunks (on the 3650s: `switchport trunk encapsulation dot1q` first if required).
+
+      ### Addressing
+
+      | Host | VLAN | Address |
+      |---|---|---|
+      | PC1 | 10 | 10.1.10.11/24 |
+      | PC2 | 20 | 10.1.20.12/24 |
+
+      (No routing needed; this lab is about Layer 2 paths.)
+
+      ### Tasks
+
+      1. VLANs 10 and 20 on all switches; trunks between them; PC ports in their VLANs.
+      2. `spanning-tree mode rapid-pvst` on all three.
+      3. Root placement:
+
+      ```text
+      DSW1(config)#spanning-tree vlan 10 root primary
+      DSW1(config)#spanning-tree vlan 20 root secondary
+      DSW2(config)#spanning-tree vlan 20 root primary
+      DSW2(config)#spanning-tree vlan 10 root secondary
+      ```
+
+      4. On ASW1: `show spanning-tree vlan 10` and `vlan 20`. Gi0/1 should be root for VLAN 10 and Gi0/2 root for VLAN 20.
+      5. PortFast on ASW1 Fa0/1–2. Unplug and replug PC1: the link turns green immediately (compare with a port without PortFast, which stays amber).
+      6. Convergence test: `ping -t` from PC1 to another VLAN 10 host on DSW2 (add PC3 there), then delete the ASW1–DSW1 cable. Count lost pings. Repeat with `spanning-tree mode pvst` on all switches and compare.
+
+      ### Verify
+
+      ```text
+      DSW1#show spanning-tree root
+      Vlan             Root ID          Cost  Time Age Dly  Root Port
+      ---------------- ---------------- ----- ---------------------------
+      VLAN0010         24586 00d0.d311.aa01   0    2   20  15
+      VLAN0020         24596 0001.4277.bb01   4    2   20  15  Gi1/0/3
+      ASW1#show spanning-tree vlan 20 | begin Interface
+      Fa0/2            Desg FWD 19        128.2    P2p Edge
+      Gi0/1            Altn BLK 4         128.25   P2p
+      Gi0/2            Root FWD 4         128.26   P2p
+      ```
+
+      ### Break it and fix it
+
+      1. Set ASW1's priority for VLAN 10 to 0 (`spanning-tree vlan 10 priority 0`). Where does VLAN 10 traffic flow now?
+      2. Force ASW1 Gi0/1 to half duplex (`duplex half`, and the DSW1 end too). Look at the Type column.
+
+      ### Fix
+
+      1. ASW1 becomes root for VLAN 10: traffic between the distribution switches for VLAN 10 now transits the access switch and the DSW1–DSW2 link may block. Remove the command; keep roots on the distribution layer.
+      2. The link type becomes `Shr` (shared), so RSTP's fast proposal/agreement no longer applies on it. Restore full duplex (or `duplex auto`).
+
+      ## Common mistakes
+
+      - Leaving one switch in PVST+ mode, which slows convergence on its links.
+      - Believing `root primary` keeps the switch root forever (it is a one-time calculation; a switch added later with a lower priority wins).
+      - Enabling PortFast on inter-switch links.
+      - Forgetting the extended system ID when reading priorities (24576 + 10 = 24586).
+      - Reading "Altn BLK" as a fault: alternate ports are supposed to discard.
+
+      ## Exam tips
+
+      - Roles: root, designated, alternate (backup to root via another switch), backup (same segment). States: discarding, learning, forwarding.
+      - `root primary` = 24576 (or 4096 below the current root); `root secondary` = 28672; default 32768.
+      - PortFast = edge port, immediate forwarding; loses edge status on receiving a BPDU.
+      - P2p (full duplex) links get fast convergence; Shr does not.
+
+  - concept: stp-guards
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 2.5.d asks about **root guard, loop guard and BPDU guard**. Each protects spanning tree from a different failure: a user plugging in a switch, a rogue switch trying to become root, and a link that stops delivering BPDUs while still passing data. Know where each goes, what triggers it, and what state the port enters.
+
+      ### BPDU guard
+
+      **Where**: edge (PortFast) ports facing hosts.
+      **Trigger**: any BPDU received on the port.
+      **Action**: the port goes **err-disabled** (shut down).
+
+      ```text
+      SW1(config)#interface fa0/5
+      SW1(config-if)#spanning-tree portfast
+      SW1(config-if)#spanning-tree bpduguard enable
+      ```
+
+      Or globally for every PortFast-enabled port: `spanning-tree portfast bpduguard default` (newer IOS: `spanning-tree portfast edge bpduguard default`).
+
+      Log: `%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port Fa0/5 with BPDU Guard enabled. Disabling port.` then `%PM-4-ERR_DISABLE: bpduguard error detected on Fa0/5, putting Fa0/5 in err-disable state`.
+
+      **Recovery**: remove the offending device, then `shutdown` / `no shutdown`, or configure automatic recovery:
+
+      ```text
+      SW1(config)#errdisable recovery cause bpduguard
+      SW1(config)#errdisable recovery interval 300
+      ```
+
+      Why: PortFast assumes a host. If someone plugs a switch (or a looped cable) into a PortFast port, it would forward immediately and could create a loop before STP reacts. BPDU guard shuts the door.
+
+      **BPDU filter** (a related feature, not a guard): `spanning-tree bpdufilter enable` on an interface stops sending and receiving BPDUs, which effectively disables STP on that port and can create loops. The global form (`spanning-tree portfast bpdufilter default`) is safer: edge ports stop sending BPDUs but revert to normal STP if they receive one. Know that interface-level BPDU filter is dangerous.
+
+      ### Root guard
+
+      **Where**: **designated** ports on the distribution/core switches that face downstream switches which must **never** become root (for example ports toward access switches, or toward a customer's switch).
+      **Trigger**: a **superior BPDU** (one advertising a better root than the current one) received on the port.
+      **Action**: the port goes **root-inconsistent** (discarding) for that VLAN. It is **not** err-disabled. It **recovers automatically** when the superior BPDUs stop.
+
+      ```text
+      DSW1(config)#interface range g1/0/1 - 10
+      DSW1(config-if-range)#spanning-tree guard root
+      ```
+
+      Log: `%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port GigabitEthernet1/0/5 on VLAN0010.` Check with `show spanning-tree inconsistentports` (type "Root Inconsistent").
+
+      Why: without it, a newly connected switch with priority 0 (or an old lab switch with a low MAC) becomes root and drags traffic through itself. Root guard enforces your root placement.
+
+      ### Loop guard
+
+      **Where**: **non-designated** ports, i.e. **root and alternate** ports, typically on access-switch uplinks (or enabled globally).
+      **Trigger**: BPDUs **stop arriving** on a root or alternate port (max age expires) while the link stays up.
+      **Action**: instead of transitioning to designated/forwarding (which is what STP would normally do when BPDUs stop), the port goes **loop-inconsistent** (discarding). It recovers automatically when BPDUs return.
+
+      ```text
+      ASW1(config)#spanning-tree loopguard default
+      ```
+
+      or per interface: `spanning-tree guard loop`.
+
+      Why: a **unidirectional link** (a fiber with one strand broken, a faulty transceiver, or software that drops BPDUs) means the alternate port stops hearing BPDUs. Plain STP concludes "no switch on this link" and makes the port designated and forwarding, creating a loop. Loop guard keeps it blocked. (UDLD is the companion feature that detects unidirectional links at Layer 1/2.)
+
+      ### Side-by-side
+
+      | | BPDU guard | Root guard | Loop guard |
+      |---|---|---|---|
+      | Placed on | edge/PortFast ports | designated ports facing downstream | root/alternate ports (uplinks) |
+      | Triggered by | any BPDU | a superior BPDU | missing BPDUs |
+      | Port state | **err-disabled** | **root-inconsistent** (blocking) | **loop-inconsistent** (blocking) |
+      | Recovery | manual shut/no shut, or errdisable recovery | automatic | automatic |
+      | Protects against | switch on a user port | rogue/wrong root bridge | unidirectional link loops |
+      | Command | `spanning-tree bpduguard enable` | `spanning-tree guard root` | `spanning-tree guard loop` |
+
+      Root guard and loop guard cannot both be on the same port (IOS lets the latest command win on an interface).
+
+      ### Where they go in a campus
+
+      ```text
+              [DSW1 root] ───── [DSW2 secondary]
+                │ root guard        │ root guard        ← designated ports facing access switches
+                │                   │
+                │ loop guard        │ loop guard        ← access switch uplinks (root/alternate)
+               [ASW1] ──────────────┘
+                │ PortFast + BPDU guard                 ← host ports
+               PCs
+      ```
+
+      ## Example
+
+      A user plugs a small switch into Fa0/12 to get more ports. Fa0/12 has PortFast and BPDU guard.
+
+      ```text
+      %SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port Fa0/12 with BPDU Guard enabled. Disabling port.
+      %PM-4-ERR_DISABLE: bpduguard error detected on Fa0/12, putting Fa0/12 in err-disable state
+      ASW1#show interfaces status err-disabled
+      Port      Name   Status        Reason
+      Fa0/12           err-disabled  bpduguard
+      ```
+
+      The port is down; the user complains. Fix: remove the small switch, then `interface fa0/12` → `shutdown` → `no shutdown` (or wait for errdisable recovery if configured).
+
+      Second case: an engineer connects a lab switch with priority 4096 to DSW1 Gi1/0/9, which has root guard. The current root is DSW1 at 24576.
+
+      ```text
+      %SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port GigabitEthernet1/0/9 on VLAN0010.
+      DSW1#show spanning-tree inconsistentports
+      Name                 Interface              Inconsistency
+      -------------------- ---------------------- ------------------
+      VLAN0010             GigabitEthernet1/0/9   Root Inconsistent
+      ```
+
+      DSW1 stays root; the port discards VLAN 10 until the lab switch stops sending superior BPDUs (lower its priority setting or remove it), then recovers on its own.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `spanning-tree bpduguard enable` (int) | BPDU guard on one port |
+      | `spanning-tree portfast bpduguard default` (global) | BPDU guard on all PortFast ports |
+      | `spanning-tree guard root` (int) | Root guard |
+      | `spanning-tree guard loop` (int) / `spanning-tree loopguard default` (global) | Loop guard |
+      | `spanning-tree bpdufilter enable` (int) | BPDU filter (dangerous on an interface) |
+      | `errdisable recovery cause bpduguard` + `errdisable recovery interval 300` | Auto-recovery |
+      | `show interfaces status err-disabled` | Err-disabled ports and reasons |
+      | `show spanning-tree inconsistentports` | Root/loop-inconsistent ports |
+      | `show spanning-tree summary` | Which guards are enabled by default |
+      | `show errdisable recovery` | Recovery timers and causes |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+               [DSW1 3650 root V1] Gi1/0/2 ═════ Gi1/0/2 [DSW2 3650]
+                Gi1/0/1                                 Gi1/0/1
+                   \                                    /
+                    Gi0/1 [ASW1 2960] Gi0/2 ───────────┘
+                          Fa0/1 ── PC1
+                          Fa0/2 ── (later) ROGUE 2960
+               DSW1 Gi1/0/5 ── (later) LAB 2960 with priority 0
+      ```
+
+      ### Addressing
+
+      Not needed beyond PC1 10.1.1.11/24 (VLAN 1) for a link test.
+
+      ### Tasks
+
+      1. `spanning-tree mode rapid-pvst` everywhere; `spanning-tree vlan 1 root primary` on DSW1, `root secondary` on DSW2.
+      2. **BPDU guard**: on ASW1, `spanning-tree portfast default` and `spanning-tree portfast bpduguard default`. Connect a new 2960 ("ROGUE") to ASW1 Fa0/2 with a cross-over cable. Watch ASW1's console log and `show interfaces status err-disabled`.
+      3. Recover it: remove ROGUE, `shutdown`/`no shutdown` on Fa0/2. Then add `errdisable recovery cause bpduguard` and `errdisable recovery interval 30`, reconnect ROGUE, remove it, and watch the port return on its own.
+      4. **Root guard**: on DSW1, `interface g1/0/5` → `spanning-tree guard root`. Connect a 2960 ("LAB") with `spanning-tree vlan 1 priority 0` to Gi1/0/5. Check `show spanning-tree inconsistentports` on DSW1 and confirm DSW1 is still root (`show spanning-tree root`).
+      5. Remove root guard from Gi1/0/5 and repeat: LAB becomes root for VLAN 1, and the whole topology re-elects. That is what root guard prevents.
+      6. **Loop guard**: on ASW1, `spanning-tree loopguard default`. Check `show spanning-tree summary` shows "Loopguard Default is enabled".
+
+      ### Verify
+
+      ```text
+      ASW1#show spanning-tree summary
+      Switch is in rapid-pvst mode
+      Root bridge for:
+      Extended system ID           is enabled
+      Portfast Default             is enabled
+      PortFast BPDU Guard Default  is enabled
+      Loopguard Default            is enabled
+      DSW1#show spanning-tree inconsistentports
+      Name                 Interface              Inconsistency
+      VLAN0001             GigabitEthernet1/0/5   Root Inconsistent
+      ```
+
+      > **Packet Tracer note:** BPDU guard and root guard behave realistically in PT. Loop guard commands are accepted on recent versions, but PT cannot simulate a unidirectional link, so you cannot trigger loop-inconsistent; learn its behaviour from the Key ideas table. On real switches, test it by filtering BPDUs on the far end of a lab link.
+
+      ### Break it and fix it
+
+      1. Enable `spanning-tree bpdufilter enable` on ASW1 Fa0/2 and reconnect ROGUE with a second cable from ROGUE back to ASW1 Fa0/3 (also with bpdufilter). Ping and watch (in a copy of the file).
+      2. Put root guard on ASW1's uplink Gi0/1 (towards the root).
+
+      ### Fix
+
+      1. BPDU filter on interfaces stops BPDUs entirely, so STP cannot see the loop through ROGUE: broadcast storm. Remove the filters; use BPDU guard on edge ports instead.
+      2. Gi0/1 is ASW1's root port, so it receives the root's superior BPDUs and goes root-inconsistent: ASW1 loses its uplink. Root guard belongs on designated ports facing downstream, never on uplinks toward the root.
+
+      ## Common mistakes
+
+      - Expecting root guard to err-disable a port (it puts it in root-inconsistent and recovers automatically).
+      - Putting root guard on an uplink toward the root bridge.
+      - Re-enabling a BPDU-guarded port without removing the switch behind it (it goes straight back to err-disabled).
+      - Confusing BPDU guard (shuts the port) with BPDU filter (ignores BPDUs, can cause loops).
+      - Enabling loop guard on designated or edge ports, where it has no purpose.
+
+      ## Exam tips
+
+      - BPDU guard: edge ports, any BPDU → err-disabled, manual or timed recovery.
+      - Root guard: designated ports facing downstream, superior BPDU → root-inconsistent, auto recovery.
+      - Loop guard: root/alternate ports, BPDUs stop → loop-inconsistent, auto recovery (unidirectional links).
+      - `show interfaces status err-disabled` and `show spanning-tree inconsistentports` are the verification commands.
+
+questions:
+  # ── etherchannel-lacp ────────────────────────────────────
+  - c: etherchannel-lacp
+    d: 1
+    f: concept-check
+    q: |
+      Which pair of LACP modes forms an EtherChannel?
+    a: active and passive
+    x: [passive and passive, auto and active, on and active]
+    why: |
+      LACP needs at least one active side to send LACPDUs; active with passive or active works. Passive-passive never negotiates, auto is a PAgP mode, and `on` does not speak LACP at all.
+  - c: etherchannel-lacp
+    d: 1
+    f: concept-check
+    q: |
+      Which statement about LACP is correct?
+    a: It is an IEEE standard that works between vendors
+    x:
+      - It is a Cisco protocol that uses desirable and auto modes
+      - It bundles links without exchanging any control frames
+      - It splits a single TCP flow across all member links
+    why: |
+      LACP (802.3ad/802.1AX) is standard and negotiates with LACPDUs. Desirable and auto are Cisco PAgP modes, and EtherChannel hashes each flow onto one member.
+  - c: etherchannel-lacp
+    d: 1
+    f: command-choice
+    q: |
+      Which interface command adds a port to EtherChannel group 1 and actively negotiates with LACP?
+    a: channel-group 1 mode active
+    x: [channel-group 1 mode desirable, channel-group 1 mode on, channel-protocol lacp 1]
+    why: |
+      `mode active` selects LACP and initiates negotiation. Desirable is PAgP, and `on` forces a static bundle with no negotiation.
+  - c: etherchannel-lacp
+    d: 1
+    f: concept-check
+    q: |
+      How does spanning tree treat a working EtherChannel of four links between two switches?
+    a: As a single logical port, so no member is blocked
+    x:
+      - As four ports, and it blocks three of them
+      - As four ports, and it blocks two of them for load balancing
+      - It disables spanning tree on the switches entirely
+    why: |
+      STP runs on the port-channel interface, so the bundle is one link in the topology and all members forward. Without the bundle, STP would block all but one parallel link.
+  - c: etherchannel-lacp
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      SW1#show etherchannel summary
+      Group  Port-channel  Protocol    Ports
+      1      Po1(SD)         LACP      Gi1/0/1(I)  Gi1/0/2(I)
+      ```
+      What is the most likely cause?
+    a: "The other switch is not sending LACPDUs, e.g. both ends are passive"
+    x:
+      - "One member port has a different native VLAN configured from the other one"
+      - "Both member ports are physically down or disconnected"
+      - "The channel is healthy and carrying traffic"
+    why: |
+      `I` (stand-alone) means the ports found no LACP partner, so no bundle formed and Po1 is down (`SD`). A setting mismatch shows `s` (suspended), and physically down members show `D`.
+  - c: etherchannel-lacp
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      Group  Port-channel  Protocol    Ports
+      2      Po2(SU)         LACP      Gi0/1(P)  Gi0/2(s)
+      ```
+      What does the `s` flag on Gi0/2 mean, and what usually causes it?
+    a: Suspended, because its settings differ from the other members
+    x:
+      - Stand-alone, because the far end does not run LACP
+      - Hot-standby, because more than eight links are configured
+      - Shutdown, because an administrator disabled the port
+    why: |
+      `s` means the port is suspended from the bundle, typically due to a mismatch in VLAN, native VLAN, trunk mode, speed or duplex. Stand-alone is `I` and hot-standby is `H`.
+  - c: etherchannel-lacp
+    d: 2
+    f: command-choice
+    q: |
+      You are building a Layer 3 EtherChannel between two multilayer switches. Where is the IP address configured?
+    a: "On the port-channel interface, after no switchport"
+    x:
+      - "On each physical member interface, with the same address"
+      - "On the first member interface only"
+      - "On a VLAN SVI that includes the member ports"
+    why: |
+      In a routed EtherChannel the members are bundled with `no switchport` and the single IP address goes on the logical port-channel interface. Addresses on members would conflict, and an SVI is the Layer 2 approach.
+  - c: etherchannel-lacp
+    d: 2
+    f: troubleshooting
+    q: |
+      SW1 has `channel-group 5 mode on` on two ports. SW2's matching ports have `channel-group 5 mode active`. What happens?
+    a: "No LACP bundle forms, because on does not negotiate LACP"
+    x:
+      - "The bundle forms, because mode on works with any other channel mode"
+      - "The bundle forms using PAgP instead of LACP"
+      - "Both switches err-disable the ports immediately"
+    why: |
+      `on` never sends or answers LACPDUs, so SW2 sees no partner and leaves its ports stand-alone while SW1 bundles anyway, an inconsistent and risky state. Static `on` only works with `on` at the far end.
+  - c: etherchannel-lacp
+    d: 2
+    f: concept-check
+    q: |
+      Two servers copy a single large file over a four-link 1 Gbps EtherChannel. What maximum throughput can that one transfer reach?
+    a: About 1 Gbps
+    x: [About 4 Gbps, About 2 Gbps, About 500 Mbps]
+    why: |
+      EtherChannel hashes each flow to one member link to avoid reordering, so a single flow is limited to one link's speed. The full 4 Gbps is available only across many flows.
+  - c: etherchannel-lacp
+    d: 3
+    f: troubleshooting
+    q: |
+      Two switches are connected by two links. Both ends use `channel-group 1 mode passive`. Besides the missing bundle, what else happens?
+    a: Spanning tree blocks one of the two links
+    x:
+      - Both links forward and create a Layer 2 loop
+      - Both links are err-disabled by LACP
+      - Spanning tree treats the two links as one port-channel
+    why: |
+      With no bundle, the members run as individual links, so STP sees two parallel paths and blocks one, leaving half the capacity idle. The loop is prevented by STP, not caused.
+  - c: etherchannel-lacp
+    d: 3
+    f: command-choice
+    q: |
+      An LACP Layer 2 trunk channel Po3 is up. You must change the allowed VLANs on all members consistently. What is the best approach?
+    a: Configure switchport trunk allowed vlan on interface port-channel 3
+    x:
+      - Configure the allowed list on one member; LACP copies it to the other
+      - Remove the channel-group, change each member, then re-add it
+      - Configure the allowed list in global configuration with the channel number
+    why: |
+      Configuration applied to the port-channel interface is inherited by its members, keeping them consistent and avoiding suspension. Changing members one by one risks a temporary mismatch, and LACP does not copy configuration.
+  - c: etherchannel-lacp
+    d: 3
+    f: troubleshooting
+    q: |
+      A Linux server is configured with active-backup bonding (no LACP) on two NICs. The switch has both ports in `channel-group 4 mode active`. What is the result on the switch?
+    a: "Both ports show I (stand-alone); the server keeps working on its active NIC"
+    x:
+      - "The bundle forms, because the server's bonding mode speaks LACP"
+      - "Both ports are suspended by LACP and the server loses all of its connectivity"
+      - "The switch falls back to PAgP and forms the bundle anyway"
+    why: |
+      Active-backup bonding sends no LACPDUs, so the switch ports find no partner and run stand-alone; the server's active NIC still passes traffic through its individual port. The configuration is inconsistent and should match: either LACP on both or no channel.
+
+  # ── stp-fundamentals ─────────────────────────────────────
+  - c: stp-fundamentals
+    d: 1
+    f: concept-check
+    q: |
+      How is the STP root bridge elected?
+    a: The switch with the lowest bridge ID wins
+    x:
+      - The switch with the highest bridge ID wins
+      - The switch with the most ports wins
+      - The switch with the fastest uplinks wins
+    why: |
+      The bridge ID is priority followed by MAC address, and the lowest wins; with equal priorities, the lowest MAC decides. Port count and speed do not affect the root election.
+  - c: stp-fundamentals
+    d: 1
+    f: concept-check
+    q: |
+      What is the default STP port cost (short method) of a 1 Gbps interface?
+    a: "4"
+    x: ["19", "2", "100"]
+    why: |
+      With the short cost method, 1 Gbps = 4, 100 Mbps = 19, 10 Gbps = 2 and 10 Mbps = 100.
+  - c: stp-fundamentals
+    d: 1
+    f: concept-check
+    q: |
+      What problem does spanning tree prevent in a switched network with redundant links?
+    a: "Broadcast storms and MAC table instability caused by Layer 2 loops"
+    x:
+      - "Routing loops between routers in different subnets"
+      - "IP address conflicts between hosts in one VLAN"
+      - "Duplex mismatches and late collisions on links between switches"
+    why: |
+      Ethernet frames have no TTL, so a loop lets broadcasts circulate and multiply while MAC entries flap; STP blocks redundant ports to make a tree. Routing loops are a Layer 3 problem handled by routing protocols and TTL.
+  - c: stp-fundamentals
+    d: 1
+    f: concept-check
+    q: |
+      Which ports on the root bridge are designated ports?
+    a: All of its active ports
+    x: [Only its lowest-numbered port, None; the root bridge has only root ports, Only ports connected to other switches]
+    why: |
+      The root bridge has a root path cost of 0 on every segment, so all of its forwarding ports are designated. Only non-root switches have a root port.
+  - c: stp-fundamentals
+    d: 2
+    f: calculation
+    q: |
+      With the extended system ID, a switch is configured with spanning-tree priority 24576 for VLAN 20. Which priority does `show spanning-tree vlan 20` display for the bridge?
+    a: "24596"
+    x: ["24576", "24620", "32788"]
+    why: |
+      The displayed priority is the configured priority plus the VLAN ID: 24576 + 20 = 24596. 32788 would be the default 32768 + 20.
+  - c: stp-fundamentals
+    d: 2
+    f: calculation
+    q: |
+      SW1, SW2 and SW3 all have priority 32768 for VLAN 1. Their MACs are SW1 0019.aaaa.0003, SW2 0019.aaaa.0001 and SW3 0019.aaaa.0002. Which switch becomes root?
+    a: SW2
+    x: [SW1, SW3, The switch with the most recent IOS]
+    why: |
+      With equal priorities, the lowest MAC address wins, and 0019.aaaa.0001 (SW2) is the lowest. Software version plays no part.
+  - c: stp-fundamentals
+    d: 2
+    f: concept-check
+    q: |
+      A non-root switch has two paths to the root with the same root path cost. What breaks the tie when it chooses its root port?
+    a: "The lowest bridge ID of the neighbour sending the BPDU"
+    x:
+      - "The lowest local port number on the switch"
+      - "The highest interface bandwidth of the two links toward the root"
+      - "The lowest local bridge ID"
+    why: |
+      The order is lowest root path cost, then lowest sender bridge ID, then lowest sender port ID. The local port number is used only in the rare case where both links come from the same neighbour port.
+  - c: stp-fundamentals
+    d: 2
+    f: concept-check
+    q: |
+      Why must STP priorities be configured in multiples of 4096 on switches using PVST+?
+    a: The lower 12 bits of the priority field carry the VLAN ID
+    x:
+      - Priorities below 4096 are reserved for the root bridge
+      - The value is multiplied by the port cost
+      - IOS stores priorities in kilobytes
+    why: |
+      The extended system ID uses 12 of the 16 priority bits for the VLAN ID, leaving 4 bits of real priority, so only multiples of 4096 (0 to 61440) can be set.
+  - c: stp-fundamentals
+    d: 2
+    f: concept-check
+    q: |
+      In classic 802.1D STP, which port state learns MAC addresses but does not yet forward user frames?
+    a: Learning
+    x: [Listening, Blocking, Disabled]
+    why: |
+      In the learning state the port fills the MAC table so it will not flood excessively once forwarding begins. Listening processes BPDUs only, and blocking neither learns nor forwards.
+  - c: stp-fundamentals
+    d: 3
+    f: calculation
+    q: |
+      SW1 is root. SW2 connects to SW1 over a 100 Mbps link (cost 19) and to SW3 over a 1 Gbps link (cost 4). SW3 connects to SW1 over a 1 Gbps link (cost 4). Using short costs, which port is SW2's root port?
+    a: The port to SW3, with a root path cost of 8
+    x:
+      - The port to SW1, with a root path cost of 19
+      - The port to SW1, because it connects directly to the root
+      - The port to SW3, with a root path cost of 4
+    why: |
+      Via SW3 the cost is 4 (SW3 to SW1) + 4 (SW2 to SW3) = 8, which beats 19 on the direct 100 Mbps link. STP picks the lowest cumulative cost, not the fewest hops.
+  - c: stp-fundamentals
+    d: 3
+    f: calculation
+    q: |
+      SW1 (root) connects to SW2 and SW3; SW2 and SW3 also connect to each other. All links are 1 Gbps and all priorities are 32768. SW2's MAC is 000a.0000.0002 and SW3's is 000a.0000.0003. Which port is blocked?
+    a: SW3's port toward SW2
+    x:
+      - SW2's port toward SW3
+      - SW3's port toward SW1
+      - SW1's port toward SW3
+    why: |
+      SW2 and SW3 each reach the root at cost 4 through their direct links (their root ports). On the SW2–SW3 segment both advertise cost 4, so the lower bridge ID, SW2, owns the designated port, and SW3's port on that link is blocked.
+  - c: stp-fundamentals
+    d: 3
+    f: troubleshooting
+    q: |
+      In a network with all-default STP settings, an old access switch in a closet keeps becoming root for every VLAN and traffic takes odd paths. Why is that switch winning?
+    a: It has the lowest MAC address, and all priorities are equal
+    x:
+      - It has the highest MAC address, and all priorities are equal
+      - It has the slowest links, so its path costs are highest
+      - It booted first, and STP keeps the first switch as root
+    why: |
+      With every switch at priority 32768, the lowest MAC address wins, and older hardware often has lower MACs. Set the distribution switches' priorities explicitly so that root placement is deliberate.
+
+  # ── rapid-pvst ───────────────────────────────────────────
+  - c: rapid-pvst
+    d: 1
+    f: command-choice
+    q: |
+      Which global command enables Rapid PVST+ on a Catalyst switch?
+    a: spanning-tree mode rapid-pvst
+    x: [spanning-tree mode rstp, spanning-tree rapid enable, spanning-tree mode pvst]
+    why: |
+      `spanning-tree mode rapid-pvst` runs one RSTP instance per VLAN. `mode pvst` is the legacy 802.1D-based mode, and the other two are not IOS commands.
+  - c: rapid-pvst
+    d: 1
+    f: concept-check
+    q: |
+      Which RSTP port role is a pre-computed backup path to the root bridge through a different switch?
+    a: Alternate
+    x: [Backup, Designated, Edge]
+    why: |
+      An alternate port receives a BPDU from another switch offering a path to the root and can replace the root port immediately. A backup port backs up a designated port on the same shared segment.
+  - c: rapid-pvst
+    d: 1
+    f: concept-check
+    q: |
+      Which three port states does RSTP define?
+    a: Discarding, learning and forwarding
+    x:
+      - Blocking, listening and forwarding
+      - Disabled, listening and learning
+      - Discarding, listening and forwarding
+    why: |
+      RSTP merges 802.1D's disabled, blocking and listening states into discarding, keeping learning and forwarding.
+  - c: rapid-pvst
+    d: 1
+    f: concept-check
+    q: |
+      What does PortFast do on an access port?
+    a: "It moves the port straight to forwarding when the link comes up"
+    x:
+      - "It lets the port carry tagged frames for several VLANs to the host"
+      - "It speeds up the port by disabling autonegotiation"
+      - "It stops the port from ever processing BPDUs"
+    why: |
+      PortFast makes the port an edge port that skips the discarding and learning delay, so hosts get network access, and DHCP, immediately. It still processes BPDUs: receiving one removes edge status.
+  - c: rapid-pvst
+    d: 2
+    f: concept-check
+    q: |
+      What priority does `spanning-tree vlan 10 root secondary` set when no other switch has a custom priority?
+    a: "28672"
+    x: ["24576", "4096", "32768"]
+    why: |
+      The secondary macro sets 28672, lower than the default 32768 but higher than the primary macro's 24576, so this switch takes over if the primary root fails.
+  - c: rapid-pvst
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      VLAN0010
+        Spanning tree enabled protocol rstp
+        Root ID    Priority    24586
+                   Address     0002.17a1.0001
+        Bridge ID  Priority    24586  (priority 24576 sys-id-ext 10)
+                   Address     0002.17a1.0001
+      ```
+      What does this output show?
+    a: This switch is the root bridge for VLAN 10
+    x:
+      - This switch has a root port toward a switch with priority 24586
+      - This switch runs legacy PVST+ for VLAN 10
+      - This switch will become root only if the current root fails
+    why: |
+      The Root ID and Bridge ID are identical, so this switch is the root (IOS also prints "This bridge is the root"). "protocol rstp" shows Rapid PVST+, and 24586 = 24576 + VLAN 10.
+  - c: rapid-pvst
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      Interface        Role Sts Cost      Prio.Nbr Type
+      Fa0/3            Desg FWD 19        128.3    P2p Edge
+      Gi0/1            Root FWD 4         128.25   P2p
+      Gi0/2            Altn BLK 4         128.26   P2p
+      Fa0/9            Desg FWD 19        128.9    Shr
+      ```
+      Which port cannot use RSTP's rapid proposal/agreement transition?
+    a: Fa0/9, because its link type is shared
+    x:
+      - Fa0/3, because it is an edge port
+      - Gi0/2, because it is in the BLK state
+      - Gi0/1, because it is the root port
+    why: |
+      RSTP's fast handshake needs point-to-point links, which IOS infers from full duplex; Fa0/9 is `Shr` (half duplex) and falls back to timer-based behaviour. Edge ports forward immediately anyway.
+  - c: rapid-pvst
+    d: 2
+    f: command-choice
+    q: |
+      You want DSW1 to be root for VLAN 10 and DSW2 root for VLAN 20, each backing up the other. Which configuration on DSW1 fits?
+    a: root primary for VLAN 10 and root secondary for VLAN 20
+    x:
+      - root primary for VLANs 10 and 20
+      - root secondary for VLAN 10 and root primary for VLAN 20
+      - priority 61440 for VLAN 10 and priority 0 for VLAN 20
+    why: |
+      DSW1 should have the best priority for VLAN 10 and the second-best for VLAN 20, with DSW2 configured the opposite way, so each VLAN uses a different uplink. The other options make DSW1 root for the wrong VLANs.
+  - c: rapid-pvst
+    d: 2
+    f: troubleshooting
+    q: |
+      PCs on a switch take about 30 seconds after boot before they can get a DHCP address, and some time out. The switch runs Rapid PVST+. What is the best fix?
+    a: Enable PortFast on the access ports
+    x:
+      - Disable spanning tree on the access switch
+      - Lower the switch's spanning-tree priority
+      - Configure the ports as trunks
+    why: |
+      Without edge status, a host port waits through discarding and learning before forwarding; PortFast lets it forward at once. Disabling STP removes loop protection, and priority affects root election, not port start-up.
+  - c: rapid-pvst
+    d: 3
+    f: troubleshooting
+    q: |
+      DSW1 was configured with `spanning-tree vlan 10 root primary` and became root at priority 24576. A month later, a new switch with `spanning-tree vlan 10 priority 8192` is installed and becomes root. Why did DSW1 not keep the role?
+    a: "The root primary macro set a fixed value once and does not readjust"
+    x:
+      - "root primary only applies until the next reload of DSW1"
+      - "Rapid PVST+ always elects the newest switch as root"
+      - "root primary works only while every switch in the domain runs classic PVST+"
+    why: |
+      The macro calculates a priority when you enter it and stores that number (24576); it does not watch for later switches with lower priorities. Setting explicit low priorities, plus root guard, keeps the root where you want it.
+  - c: rapid-pvst
+    d: 3
+    f: concept-check
+    q: |
+      An access switch's root port fails. It has an alternate port toward the secondary distribution switch, and all links are full duplex. Approximately how long until traffic flows through the alternate port with Rapid PVST+?
+    a: Under a second or so, without waiting for timers
+    x:
+      - About 30 seconds of listening and learning
+      - About 50 seconds, including the max age timer
+      - About 15 seconds, one forward delay
+    why: |
+      RSTP pre-computes the alternate port and moves it to forwarding immediately when the root port goes down on a point-to-point link. 30-50 seconds is classic 802.1D convergence.
+  - c: rapid-pvst
+    d: 3
+    f: troubleshooting
+    q: |
+      An access port with PortFast connects a PC. A user replaces the PC with a small switch that sends BPDUs. No guards are configured. What does the access port do?
+    a: It loses edge status and runs normal spanning tree
+    x:
+      - It keeps forwarding as an edge port and ignores the BPDUs
+      - It goes err-disabled immediately
+      - It becomes root-inconsistent and blocks
+    why: |
+      An edge port that receives a BPDU stops being an edge port and takes part in STP normally. Err-disabled happens only with BPDU guard, and root-inconsistent only with root guard.
+
+  # ── stp-guards ───────────────────────────────────────────
+  - c: stp-guards
+    d: 1
+    f: concept-check
+    q: |
+      What does BPDU guard do when a BPDU arrives on a protected port?
+    a: Puts the port in the err-disabled state
+    x:
+      - Drops the BPDU and keeps forwarding
+      - Moves the port to root-inconsistent until BPDUs stop
+      - Makes the port a designated port
+    why: |
+      BPDU guard shuts the port (err-disabled) because a BPDU on an edge port means a switch is connected where only a host should be. Root-inconsistent is the root guard state.
+  - c: stp-guards
+    d: 1
+    f: concept-check
+    q: |
+      Where should root guard be configured?
+    a: "On designated ports facing switches that must never become root"
+    x:
+      - "On every access switch's uplink port that points toward the root bridge"
+      - "On edge ports facing PCs and printers"
+      - "On the root port of each non-root switch"
+    why: |
+      Root guard blocks a port that receives a superior BPDU, so it belongs on distribution or core ports pointing downstream. On an uplink toward the root it would block the legitimate root's BPDUs.
+  - c: stp-guards
+    d: 1
+    f: concept-check
+    q: |
+      What problem is loop guard designed to prevent?
+    a: "A loop caused by a unidirectional link that stops delivering BPDUs"
+    x:
+      - "A user connecting a switch to an access port"
+      - "A new switch with a lower priority taking over as root bridge"
+      - "A broadcast storm caused by a misconfigured VLAN"
+    why: |
+      If BPDUs stop arriving on a root or alternate port while the link still passes data, normal STP would make the port forward and loop; loop guard keeps it loop-inconsistent instead. The other cases are BPDU guard and root guard.
+  - c: stp-guards
+    d: 1
+    f: command-choice
+    q: |
+      Which global command enables BPDU guard on every PortFast-enabled port?
+    a: "spanning-tree portfast bpduguard default"
+    x:
+      - "spanning-tree bpduguard enable"
+      - "spanning-tree guard bpdu default"
+      - "spanning-tree portfast bpdufilter default"
+    why: |
+      The global `portfast bpduguard default` form applies BPDU guard to all edge ports. `spanning-tree bpduguard enable` is the per-interface command.
+  - c: stp-guards
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      %SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port GigabitEthernet1/0/7 on VLAN0010.
+      ```
+      What will happen to Gi1/0/7 when the downstream switch stops sending superior BPDUs?
+    a: It recovers automatically and resumes forwarding
+    x:
+      - It stays err-disabled until shut and no shut
+      - It stays blocked until the switch is reloaded
+      - It becomes the new root port for VLAN 10
+    why: |
+      Root guard puts the port in the root-inconsistent state, which clears by itself once superior BPDUs stop. Only err-disabled states (such as BPDU guard) need manual or timed recovery.
+  - c: stp-guards
+    d: 2
+    f: troubleshooting
+    q: |
+      A user's port is err-disabled with reason `bpduguard`. The user had plugged in a small switch. The administrator enters `shutdown` then `no shutdown`, and within seconds the port is err-disabled again. Why?
+    a: The small switch is still connected and sending BPDUs
+    x:
+      - The errdisable recovery interval has not expired yet
+      - BPDU guard needs a reload to reset
+      - The port's PortFast setting was removed by the shutdown
+    why: |
+      Bouncing the port re-enables it, but the cause is still there, so the next BPDU triggers BPDU guard again. Remove the switch first, then re-enable the port.
+  - c: stp-guards
+    d: 2
+    f: command-choice
+    q: |
+      Err-disabled ports caused by BPDU guard should recover automatically after five minutes. Which configuration does that?
+    a: errdisable recovery cause bpduguard and errdisable recovery interval 300
+    x:
+      - spanning-tree bpduguard recovery 300 on each port
+      - spanning-tree portfast recovery interval 300
+      - no spanning-tree bpduguard enable followed by shutdown and no shutdown
+    why: |
+      Errdisable recovery is enabled per cause and uses a global interval in seconds (300 = 5 minutes). The other commands do not exist or remove the protection.
+  - c: stp-guards
+    d: 2
+    f: command-choice
+    q: |
+      Which command shows ports blocked by root guard or loop guard?
+    a: show spanning-tree inconsistentports
+    x: [show interfaces status err-disabled, show errdisable recovery, show spanning-tree blockedports err]
+    why: |
+      Root guard and loop guard put ports into inconsistent states listed by `show spanning-tree inconsistentports`. Err-disabled ports, such as those triggered by BPDU guard, appear in `show interfaces status err-disabled`.
+  - c: stp-guards
+    d: 2
+    f: concept-check
+    q: |
+      How does interface-level `spanning-tree bpdufilter enable` differ from BPDU guard?
+    a: "BPDU filter ignores BPDUs, which can allow a loop; BPDU guard shuts the port"
+    x:
+      - "BPDU filter shuts the port down at once; BPDU guard silently ignores BPDUs"
+      - "Both shut the port, but BPDU filter recovers automatically"
+      - "BPDU filter blocks superior BPDUs only, like root guard"
+    why: |
+      On an interface, BPDU filter stops sending and processing BPDUs, effectively disabling STP there, so a loop through that port goes undetected. BPDU guard reacts to any BPDU by err-disabling the port.
+  - c: stp-guards
+    d: 3
+    f: troubleshooting
+    q: |
+      After a change, ASW1 lost connectivity to the distribution layer. `show spanning-tree inconsistentports` on ASW1 lists Gi0/1, its root port, as Root Inconsistent. What change caused it?
+    a: "Root guard was enabled on ASW1's uplink toward the root bridge"
+    x:
+      - "BPDU guard was enabled on ASW1's uplink to the distribution layer"
+      - "Loop guard was enabled globally on ASW1"
+      - "PortFast was enabled on ASW1's access ports"
+    why: |
+      The uplink legitimately receives the root's superior BPDUs; with root guard there, they trigger root-inconsistent and the port blocks. BPDU guard would show err-disabled, and loop guard would show Loop Inconsistent only if BPDUs stopped.
+  - c: stp-guards
+    d: 3
+    f: troubleshooting
+    q: |
+      A fiber uplink's transmit strand on DSW2 fails, so ASW1 stops receiving BPDUs on its alternate port, but frames from ASW1 still reach DSW2. Loop guard is not enabled. What does ASW1's alternate port do after max age?
+    a: It becomes designated and forwarding, creating a loop
+    x:
+      - It stays alternate because the link is still up
+      - It goes err-disabled because of the unidirectional link
+      - It becomes root-inconsistent until BPDUs return
+    why: |
+      Plain STP treats missing BPDUs as "no switch on this segment" and promotes the port to designated forwarding, which loops through the half-working link. Loop guard would keep it loop-inconsistent instead.
+  - c: stp-guards
+    d: 3
+    f: concept-check
+    q: |
+      A campus has DSW1 (root), DSW2 (secondary) and many access switches. Which placement of STP protections is correct?
+    a: "Root guard on DSW downlinks; loop guard on access uplinks; BPDU guard on host ports"
+    x:
+      - "Root guard on access uplinks; loop guard on host ports; BPDU guard on DSW downlinks"
+      - "BPDU guard on all ports; root guard and loop guard are not needed at all"
+      - "Loop guard on DSW ports to access switches; root guard on host ports"
+    why: |
+      Root guard enforces the root placement on downstream-facing designated ports, loop guard protects root and alternate uplinks from unidirectional failures, and BPDU guard stops switches on edge ports. BPDU guard on inter-switch links would err-disable them at once.

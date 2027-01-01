@@ -1,0 +1,2022 @@
+{
+ "lessons": [
+  {
+   "concept": "nosql-choice",
+   "body_md": "# NoSQL decision boundaries: key-value, document, wide-column, columnar, graph\n\n\"NoSQL\" is not one thing. It is several data models, each built around a specific access pattern. Choose by how the data is read and written, not by how much hype the product has.\n\n## Key ideas\n\n**Key-value stores** (Redis, DynamoDB in its simplest use, Memcached): `get(key)`, `put(key, value)`. Extremely fast point lookups, easy to partition by key. Little or no querying by value. Fit: sessions, caches, feature flags, carts, rate-limit counters.\n\n**Document stores** (MongoDB, Couchbase, Firestore): JSON-like documents addressed by ID, with secondary indexes and queries on fields. Good when the unit you read is a **self-contained aggregate** (an order with its lines, a user profile with settings) and the schema varies. Weak when data is highly relational (many-to-many joins) or needs multi-document transactions on the hot path.\n\n**Wide-column stores** (Cassandra, ScyllaDB, HBase, Bigtable): rows identified by a *partition key*, with many columns sorted by a *clustering key* inside each partition. Designed for huge write volumes spread across many nodes, and for reading a range within one partition (\"the latest 50 messages of channel X\"). You model tables *per query*. There are no joins, and querying by anything other than the key needs another table.\n\n**Columnar (analytical) stores** (ClickHouse, BigQuery, Redshift, Parquet files): store each column separately, so scanning a few columns across billions of rows is fast and compresses well. Built for aggregates (OLAP), not for single-row updates or OLTP lookups. Do not confuse them with wide-column stores. The names sound alike, but the access patterns are opposite.\n\n**Graph databases** (Neo4j, Neptune): nodes and edges with traversal queries. They earn their place for *multi-hop* queries with variable depth (fraud rings, \"friends of friends who like X\", dependency graphs). One-hop relationships (followers list) are fine in SQL or wide-column tables.\n\n**Default to relational** when unsure. A relational database gives transactions, constraints, flexible queries and joins, and scales further than most products ever need.\n\n## Example\n\nA chat product:\n- Messages: wide-column table partitioned by `(channel_id, time_bucket)`, clustered by `message_id` descending. Huge write volume, read \"recent messages in a channel\".\n- User accounts, billing, permissions: relational (transactions and constraints).\n- Presence (\"online now\"): key-value with TTL.\n- Message analytics: columnar warehouse, loaded from an event stream.\n\n## Tradeoffs\n\n| Model | Strength | Weakness |\n|---|---|---|\n| Key-value | fastest point access | no queries by value |\n| Document | flexible aggregates | joins, cross-document consistency |\n| Wide-column | massive writes, partition range reads | query-specific tables, no joins |\n| Columnar | analytical scans | row updates, point lookups |\n| Graph | deep traversals | huge-scale partitioning, simple workloads |\n\n## Common mistakes\n\n- Choosing a document store for data full of many-to-many relationships.\n- Treating Cassandra like SQL and filtering on non-key columns.\n- Running dashboards against the OLTP database instead of a columnar store.\n- Picking a graph database for one-hop follower lists.\n\n## In an interview\n\nJustify each store by its access pattern: \"Messages are write-heavy and read by channel and time, so a wide-column table keyed by channel and bucket.\" One-liner: *pick the data model that matches the dominant query, and keep relational as the default for transactional, relational data.*\n"
+  },
+  {
+   "concept": "sharding",
+   "body_md": "# Sharding, partition keys and hot partitions\n\nSharding (partitioning) splits a dataset across machines, so each holds and serves only part of it. It is how you scale writes and storage past one node, and the partition key decides whether it works.\n\n## Key ideas\n\n**Partition key.** Every row is assigned to a shard by a key. A good key:\n- has **high cardinality** (many distinct values), so data spreads evenly;\n- matches the **dominant query**, so most requests touch one shard;\n- spreads load **in time** as well as space (no single key gets most of today's writes).\n\n**Strategies.**\n- *Range partitioning*: key ranges per shard (A-F, G-M...). Range scans stay on one shard, but sequential keys (timestamps, auto-increment IDs) send all new writes to the last shard.\n- *Hash partitioning*: shard = hash(key) mod N, or consistent hashing. Even spread, but range scans across keys hit every shard.\n- *Directory-based*: a lookup table maps keys (or key ranges) to shards. Flexible, supports moving individual tenants, but the directory must be fast and highly available.\n\n**Hot partitions.** Even with a good hash, one key can be hot: a celebrity's posts, a viral link, a big tenant. Mitigations:\n- *Key salting*: append a random suffix (0-9) to the hot key's partition key and spread its writes across 10 partitions. Reads must query all suffixes and merge.\n- *Split or isolate* the hot tenant onto its own shard.\n- *Cache* hot reads in front of the shard.\n- *Time bucketing*: partition by `(entity, day)` so one entity's history does not grow into one giant partition.\n\n**Cross-shard operations.** Queries that do not include the partition key must scatter to all shards and gather results, which is slow and gets slower as shards are added. Transactions across shards need two-phase commit or sagas. Design so the hot path stays single-shard, and maintain secondary \"index tables\" partitioned by the other key when needed (for example `orders_by_customer` and `orders_by_merchant`).\n\n**Resharding.** Growing from N to N+1 shards with `hash mod N` remaps almost every key. Use consistent hashing or many small logical shards (for example 4,096) mapped onto fewer physical servers, so rebalancing moves whole logical shards.\n\n## Example\n\nA multi-tenant SaaS app shards by `tenant_id`, which matches the queries (\"everything for tenant X\"). One customer grows to 30% of all traffic and overloads its shard. The team moves that tenant to a dedicated shard via the directory and keeps hashing the long tail of small tenants across the rest.\n\n## Tradeoffs\n\nSharding scales writes and storage nearly linearly, but adds operational complexity, cross-shard query cost, harder transactions and rebalancing work. Postpone it until a single node (plus replicas and caching) really cannot cope.\n\n## Common mistakes\n\n- Sharding by a low-cardinality field (country, status).\n- Range-sharding on a timestamp or auto-increment ID, which creates a hot \"latest\" shard.\n- Choosing a key that does not match the main query, so every request scatters.\n- Using `hash mod N`, so adding a shard moves almost all data.\n\n## In an interview\n\nState the partition key and why: \"Shard messages by channel_id, because reads are per channel.\" Then name the hot-key risk and its mitigation. One-liner: *high-cardinality key that matches the main query, hash for spread, a plan for hot keys, and many logical shards for painless rebalancing.*\n"
+  },
+  {
+   "concept": "consistent-hashing",
+   "body_md": "# Consistent hashing and virtual nodes\n\nWhen data or requests are spread over N servers, you need a function from key to server. The obvious one, `hash(key) mod N`, breaks badly when N changes. Consistent hashing fixes that.\n\n## Key ideas\n\n**The problem with mod N.** With `hash(key) mod 4`, adding a fifth server changes the result for about 80% of keys (a key stays put only if `h mod 4 == h mod 5`). For a cache, that means a sudden mass of misses. For a datastore, it means moving most of the data.\n\n**The ring.** Map the hash space (say 0 to 2³²−1) onto a circle. Hash each server onto the ring. Hash each key onto the ring and walk clockwise. The first server you meet owns the key.\n\n- **Adding a server** takes over only the keys between it and its predecessor: about **1/N** of the keys move, all of them to the new server.\n- **Removing a server** hands its keys to its successor. Again only about 1/N move.\n\n**Virtual nodes.** With one point per server, the arcs are uneven and one server may own far more than its share. Give each physical server many points (for example 100-256 *virtual nodes*). Load evens out statistically. When a server leaves, its load spreads over many others instead of dumping onto one neighbour. Heterogeneous capacity is easy too: a server twice as big gets twice as many virtual nodes.\n\n**Replication on the ring.** Store each key on the first R *distinct physical* servers clockwise (the \"preference list\"). Dynamo and Cassandra work this way.\n\n**Alternatives.** *Rendezvous (highest random weight) hashing*: for each key, compute hash(key, server) for every server and pick the highest. It is simple and also moves about 1/N of keys, at a cost of O(N) per lookup. *Jump consistent hash* is fast and minimal, but only for numbered buckets that are added and removed at the end.\n\n**Bounded loads.** Consistent hashing balances keys, not traffic. A single hot key still lands on one server. Bounded-load variants cap each server at (1 + ε) × average load and spill the overflow to the next server.\n\n## Example\n\nA cache cluster of 4 nodes holds 100 million keys.\n- With `mod N`, going to 5 nodes remaps ~80 million keys. The database sees a miss storm.\n- With a consistent-hash ring and 200 virtual nodes per server, adding a fifth node moves ~20 million keys (1/5), taken roughly evenly from the four existing nodes. The other 80% keep hitting.\n\n## Tradeoffs\n\nConsistent hashing adds a ring structure and lookups (O(log V) with a sorted array of V virtual-node points), and it balances key counts, not request load. It is ideal for caches and leaderless datastores. Systems with a central coordinator often use range partitioning with a directory instead, which supports range scans and explicit split/move operations.\n\n## Common mistakes\n\n- Using `mod N` for a cluster that grows or shrinks.\n- Too few virtual nodes, causing uneven load.\n- Assuming consistent hashing solves hot keys.\n- Placing replicas on virtual nodes that belong to the same physical machine.\n\n## In an interview\n\nWhen a design has a cache cluster or partitioned store, say: \"keys map with consistent hashing and virtual nodes, so adding a node moves about 1/N of keys.\" One-liner: *hash servers and keys onto a ring, walk clockwise, use many virtual nodes, and expect only 1/N of keys to move on membership changes.*\n"
+  },
+  {
+   "concept": "distributed-ids",
+   "body_md": "# Distributed ID generation: UUID, Snowflake and clock skew\n\nA single database's auto-increment gives unique, ordered IDs, but only as long as one database issues them all. Once writes are spread over shards and services, you need another way.\n\n## Key ideas\n\n**Requirements to clarify:** unique (always), size (64-bit fits a BIGINT and most languages; 128-bit does not fit a native integer), roughly time-ordered (good for index locality and \"newest first\"), unguessable (for public URLs), and whether a central service is acceptable.\n\n**UUIDv4.** 122 random bits. Generated anywhere, no coordination, collisions practically impossible. But 128 bits, and *random* order: inserts land all over a B-tree index, causing page splits and poor cache locality.\n\n**Time-ordered UUIDs (UUIDv7) and MongoDB ObjectId.** Put a timestamp prefix in front of random or counter bits. Still coordination-free, but now roughly sortable by creation time and index-friendly. ObjectId is 96 bits: a 4-byte timestamp in seconds, 5 random bytes per process, and a 3-byte counter.\n\n**Snowflake (64 bit).** Twitter's layout:\n- 1 sign bit (unused)\n- 41 bits: milliseconds since a custom epoch (~69 years)\n- 10 bits: worker/machine ID (1,024 workers)\n- 12 bits: sequence within the millisecond (4,096 IDs per ms per worker)\n\nIDs are unique (as long as worker IDs are unique), fit in a BIGINT, and sort roughly by time. Each worker can generate ~4 million IDs per second. Worker IDs must be assigned without duplicates, from configuration or from a coordinator such as ZooKeeper or etcd.\n\n**Instagram's variant** generated IDs inside PostgreSQL with 41 bits of time, 13 bits of logical shard ID and 10 bits of per-shard sequence. The ID itself tells you which shard holds the row.\n\n**Clock skew.** Snowflake depends on the local clock. If NTP moves the clock **backwards**, a worker could reissue IDs it already used. Standard handling: remember the last timestamp, and if the clock is behind, wait until it catches up (or refuse and alert if the gap is large). Never reset the sequence on a backward jump.\n\n**Ordering is approximate.** IDs from different workers are only ordered as well as their clocks agree (milliseconds of skew is normal). Two events a millisecond apart on different machines may get IDs in the \"wrong\" order. Do not use Snowflake IDs to prove causality.\n\n## Example\n\nA chat service needs message IDs that sort by time within a channel, fit in 64 bits, and are generated by 300 servers. A Snowflake layout with worker IDs leased from etcd works: 300 < 1,024 workers. At a peak of 50,000 messages/s cluster-wide (~170/s per server) the 4,096/ms sequence limit is far away. Messages within a channel can be paged by ID instead of a separate timestamp.\n\n## Tradeoffs\n\n| | UUIDv4 | UUIDv7 / ObjectId | Snowflake | Ticket server |\n|---|---|---|---|---|\n| Size | 128 bit | 128 / 96 bit | 64 bit | 64 bit |\n| Coordination | none | none | worker ID assignment | central service |\n| Time-ordered | no | roughly | roughly | yes |\n| Guessable | no | partly | yes | yes (sequential) |\n\n## Common mistakes\n\n- Random UUIDs as the clustered primary key of a huge, insert-heavy table.\n- Duplicate worker IDs after a deploy, which produces duplicate IDs.\n- Ignoring backward clock jumps.\n- Exposing sequential IDs in public URLs, which lets anyone enumerate every resource.\n\n## In an interview\n\nSay what properties you need, then pick: \"64-bit, time-sortable, no central hop: Snowflake with leased worker IDs; we wait if the clock goes backwards.\" One-liner: *timestamp + worker + sequence gives unique, sortable 64-bit IDs; guard worker IDs and clocks.*\n"
+  },
+  {
+   "concept": "bloom-filters",
+   "body_md": "# Bloom filters\n\nA Bloom filter answers \"have I seen this item?\" using a tiny fraction of the memory an exact set would need. The price is occasional false positives. It never gives false negatives.\n\n## Key ideas\n\n**Structure.** A bit array of m bits, all 0, and k independent hash functions.\n- *Add(x)*: compute the k hashes and set those k bits to 1.\n- *Query(x)*: compute the k hashes. If **any** bit is 0, x was **definitely never added**. If all are 1, x was **probably added**: the bits might have been set by other items (a false positive).\n\n**Sizing.** For n items and a target false-positive rate p:\n- bits per item m/n ≈ −ln(p) / (ln 2)² ≈ **1.44 × log₂(1/p)**\n- optimal k ≈ (m/n) × ln 2\n\nRules of thumb: about **10 bits per item gives ~1%** false positives (k ≈ 7). About 15 bits per item gives ~0.1%. The item size does not matter: a filter for 1 billion URLs at 1% needs ~1.2 GB, while storing the URLs could take 100 GB.\n\n**No deletion.** Clearing a bit might erase other items. *Counting Bloom filters* use small counters instead of bits to allow deletes (at 3-4× the memory). *Cuckoo filters* also support deletion and are often more compact at low error rates.\n\n**Filling up.** If more than n items are added, the false-positive rate climbs quickly. Rebuild larger, or use scalable Bloom filters (a series of filters).\n\n**Where they are used.**\n- LSM-tree storage engines (Cassandra, RocksDB, LevelDB) keep a Bloom filter per SSTable, so a read for a missing key skips files without touching disk.\n- Web crawlers: \"have I already crawled this URL?\"\n- Recommendation feeds: \"has this user already seen this item?\"\n- CDNs and caches: avoid caching \"one-hit wonders\" by caching an object only on its second request.\n- Checking usernames or breached passwords before an expensive exact lookup.\n\n## Example\n\nA crawler has visited 2 billion URLs and checks each discovered URL before fetching. An exact hash set at ~80 bytes per URL needs ~160 GB of RAM. A Bloom filter at 1% false positives needs 2 × 10⁹ × 9.6 bits ≈ 2.4 GB. A false positive means skipping a URL that was never crawled. With a 1% rate that is acceptable for a crawler, which recrawls on later passes anyway.\n\n## Tradeoffs\n\nBloom filters trade a small, tunable false-positive rate for a big memory saving. They are wrong for cases that need exact answers or need to list or delete members. Use them as a fast pre-check in front of an exact store: \"maybe\" goes to the exact store, \"no\" is final.\n\n## Common mistakes\n\n- Believing a Bloom filter can produce false negatives (it cannot, unless items were deleted from a plain filter).\n- Deleting from a standard Bloom filter.\n- Under-sizing it, then adding far more items than planned.\n- Using it where a false positive is harmful (for example, blocking a legitimate payment) without an exact check behind it.\n\n## In an interview\n\nWhen you need a membership check over a huge set with tight memory: \"Bloom filter in front, about 10 bits per item for 1% false positives; a positive is confirmed against the real store.\" One-liner: *\"no\" is certain, \"yes\" is probable, about 10 bits per item for 1%, and no deletes.*\n"
+  }
+ ],
+ "questions": [
+  {
+   "stem_md": "Which workload is the best fit for a **key-value store**?",
+   "explanation_md": "Answer: B. Session lookup is a pure point read by key, which key-value stores serve fastest. Filtering by attributes, analytical aggregates and multi-hop traversals need query engines, columnar stores or graph databases.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Finding friends of friends who share at least two interests",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Looking up a user's session by session ID on every request",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Finding all customers in a city who ordered more than three times last month",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Computing the average order value per region over two years of order history",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is the key difference between a **columnar (analytical)** store and a **wide-column** store such as Cassandra?",
+   "explanation_md": "Answer: C. Columnar stores store each column separately for fast, compressed analytical scans. Wide-column stores organise rows by partition key for high-volume writes and partition-local range reads. The names are similar but the access patterns are opposite.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Wide-column stores keep all columns in one file per table",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Columnar stores are designed for OLTP point lookups, while wide-column stores are designed for analytics workloads",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Columnar stores suit scans over a few columns of many rows; wide-column stores suit partitioned writes and reads by key",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "They are the same design under two different marketing names",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which query most clearly justifies a **graph database**?",
+   "explanation_md": "Answer: A. Variable-depth, multi-hop traversals are where graph databases beat joins. A one-hop follower list, a key lookup and a daily count are all handled well by relational, key-value or columnar stores.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Find fraud rings: accounts linked by chains of shared cards",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Count orders per day for the last year, grouped by region and product category",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "List the 100 most recent followers of a user",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Look up a product by its SKU",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 1,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "When is a **document store** a natural fit?",
+   "explanation_md": "Answer: D. Documents shine when the aggregate is the unit of access and the structure varies. Heavily relational data, analytical scans and multi-record transactions are better served by relational or columnar systems.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "When every write must update several separate records atomically across partitions on the hot path",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "When the main workload is aggregating billions of rows for dashboards",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "When most queries join many entities through many-to-many relationships",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "When the app reads and writes self-contained aggregates, like an order with its lines, and schemas vary",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A chat app stores billions of messages and writes 100,000 per second. The main read is \"the latest 50 messages of channel X\". Which data model fits best?",
+   "explanation_md": "Answer: D. Wide-column stores spread enormous write volumes across nodes and make \"latest N in a partition\" a single sequential read. One relational primary cannot absorb 100k writes/s at this size, a graph adds nothing, and a columnar warehouse is built for scans, not low-latency lookups.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A columnar warehouse table sorted by date",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A graph database with an edge from each message to the next one",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A single relational table with a foreign key to channels, on one primary server",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Wide-column, partitioned by (channel_id, time bucket), newest first",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team stores orders in Cassandra partitioned by order_id. Product now wants \"all orders for customer C in the last 30 days\", and the query filters on customer_id with ALLOW FILTERING. It is very slow. What is the right fix?",
+   "explanation_md": "Answer: B. In wide-column stores you model a table per query. Filtering on a non-key column scans every partition. A customer-keyed table makes the query a single-partition read, at the cost of writing the order twice. More nodes or a different consistency level do not avoid the full scan.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add more Cassandra nodes so the filtering scan finishes sooner",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Add a table partitioned by customer_id and write each order to both",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Increase the consistency level of the query to QUORUM",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Create a secondary index on order_id",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A startup is building a B2B invoicing product with customers, invoices, line items, payments and strict totals that must always match. Data is about 50 GB. Which database is the best default?",
+   "explanation_md": "Answer: C. The data is relational, needs transactions and constraints to keep totals consistent, and is small. That is exactly what a relational database is built for. The NoSQL options give up joins and transactions to solve scale problems this product does not have.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A key-value store, with each invoice stored as one blob",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A graph database, because invoices relate to customers and payments",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A relational database such as PostgreSQL",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "A wide-column store, because it scales writes horizontally from day one",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A company runs heavy daily dashboards (GROUP BY over 2 billion rows) directly against its OLTP PostgreSQL primary. Checkout latency spikes every morning. Which change best addresses the root cause?",
+   "explanation_md": "Answer: A. Analytical scans compete with transactional traffic. A columnar store is built for them and isolates the load from checkout. Extra indexes slow OLTP writes and do not make 2-billion-row aggregates cheap. Isolation level does not reduce CPU and I/O usage.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Load data into a columnar analytics store and run the dashboards there",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Run the dashboards with a lower isolation level so they take fewer locks on the rows they scan",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Add an index for every dashboard query on the OLTP primary",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Move checkout to a document database",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A user-presence feature stores \"user X is online\" and must expire automatically if the client stops sending heartbeats for 30 seconds. Which storage is the best fit?",
+   "explanation_md": "Answer: B. Presence is short-lived, keyed by user and needs automatic expiry, which a key-value store with TTLs provides directly. A nightly cleanup leaves users \"online\" for hours, and logout-only deletion misses crashed clients.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A relational table with a nightly cleanup job",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "An in-memory key-value store with a per-key TTL refreshed on every heartbeat",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A columnar warehouse updated hourly",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A graph database edge between the user and an \"online\" node, deleted when the user logs out",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice",
+    "realtime-transport"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A product catalogue has 5 million products across hundreds of categories, each with different attributes (shoe size, voltage, ISBN). Reads fetch one product page, and writes are rare. Search and filters are handled by a separate search index. Which primary store fits best?",
+   "explanation_md": "Answer: D. Each product is a self-contained aggregate with a variable shape, read as a whole, so documents (or JSONB) fit naturally. Hundreds of per-category tables are unmanageable, a graph adds traversal machinery nobody needs, and a warehouse is not built for low-latency single-item reads.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A columnar warehouse, because the catalogue has many attributes",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A graph database with one node per attribute value",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A wide-column store with one table per category",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A document store (or JSON columns), one document per product",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "nosql-choice"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A team picked a document store and embedded each user's full follower list (as an array of user IDs) inside the user document. Popular users now have millions of followers, documents hit the size limit, and every follow rewrites a huge document. What is the better model?",
+   "explanation_md": "Answer: C. Unbounded, many-to-many relationships do not belong inside one aggregate. Edge records give constant-size writes and scale to any follower count. Splitting, compressing or moving the same unbounded array keeps the unbounded growth.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Split the follower array into several arrays inside the same document, one for each letter of the alphabet",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Compress the follower array with gzip",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Store follows as separate edge records (follower_id, followee_id), indexed or partitioned by each side",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Move the whole user document into a key-value store",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice",
+    "social-graph-modeling"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An IoT platform ingests 500,000 sensor readings per second. Operators need (1) the last hour of readings for one device in milliseconds, and (2) monthly aggregates across all devices for reports. Which storage plan fits both?",
+   "explanation_md": "Answer: A. The two access patterns differ, so two stores fit best: partition-local time-range reads at huge write rates go to a wide-column store, and cross-device scans go to a columnar store fed from the same stream. One relational table cannot absorb this write rate, and an ever-growing array per device hits size limits.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Wide-column keyed by (device, day), plus a columnar store for reports",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "One relational table with an index on (device_id, ts), used for both workloads",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A document per device containing an array of all its readings",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A graph database linking each reading to its device",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "nosql-choice",
+    "counting-at-scale"
+   ],
+   "primary_concept": "nosql-choice",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which property makes a good **partition key**?",
+   "explanation_md": "Answer: B. Many distinct values spread data, matching the main query keeps requests single-shard, and even load over time avoids a \"current\" hot shard. A timestamp key concentrates all new writes, and a key chosen at random on each read cannot locate data.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A creation timestamp, so new data is always on the newest shard",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "High cardinality, matching the dominant query, with load spread evenly over time",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "A random value chosen on each read",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Low cardinality, so related rows always end up together on the same few shards",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a drawback of **hash partitioning** compared with range partitioning?",
+   "explanation_md": "Answer: A. Hashing scatters adjacent keys, which gives an even spread but loses locality for range queries. Single-key lookups are cheap, because the hash tells you the shard. Sequential-insert hotspots are a range-partitioning problem.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Range scans over consecutive keys must query every shard",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Data spreads unevenly",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Sequential inserts all go to one shard",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Single-key lookups require querying every shard in the cluster, because the hash does not reveal the location",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What is a **scatter-gather** query?",
+   "explanation_md": "Answer: D. When a query does not include the partition key, it must go to every shard and the results must be combined. Its cost grows with the number of shards, which is why the hot path should include the partition key.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A cache lookup that falls back to the database",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A batch insert that writes to every shard",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A query that reads from a random replica and retries elsewhere on failure, so that each attempt hits a different node",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A query sent to all shards, with partial results merged afterwards",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why do many systems create thousands of **logical shards** mapped onto far fewer physical servers?",
+   "explanation_md": "Answer: C. With, say, 4,096 logical shards, adding a server means reassigning some logical shards and copying them as units, while the key-to-logical-shard mapping never changes. Shard count does not speed up single-key reads.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "More shards always make single-key queries faster",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Logical shards remove the need for a partition key",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Rebalancing moves whole logical shards between servers without rehashing individual keys",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "It lets every server hold a full copy of all data, which makes failover instant and removes the need for replicas",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An events table is range-partitioned by `created_at`. Writes are slow and one node is at 100% CPU while the others are idle. Why?",
+   "explanation_md": "Answer: A. With a monotonically increasing key, the newest range receives all inserts, which is a classic hot spot. Hashing the key, or prefixing it with a high-cardinality value (for example (device_id, created_at)), spreads the writes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "New events all have the latest timestamps, so all writes hit one shard",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Too many shards were created, so the writes queue up on the coordinator",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The other nodes are failing health checks and have been removed from rotation",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Range partitioning cannot store timestamp columns efficiently, so writes are slower",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A social app partitions posts by user_id. One celebrity's posts receive 40% of all write traffic (comments and likes) and overload their shard. Which fix keeps the partitioning scheme for everyone else?",
+   "explanation_md": "Answer: C. Salting (appending a suffix to the hot key) spreads one key's writes over several partitions, and readers query all suffixes. Replicas scale reads, not writes, because all writes still go to the leader. Re-keying everyone by time creates a different hot spot.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Change the partition key for all users to post creation time",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Reject writes to celebrity posts during peaks",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Salt the hot key across sub-partitions and merge on read",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Add more replicas of the hot shard to absorb the writes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A cluster uses `shard = hash(key) mod N` with N = 9. You add one shard (N = 10). Roughly what fraction of keys move to a different shard?",
+   "explanation_md": "Answer: D. A key stays put only if h mod 9 equals h mod 10, which holds for about 1 in 10 keys, so about 90% move. Consistent hashing or logical shards limit the movement to about 1/N of the keys (10% here).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 10%",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 50%",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1%",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 90%",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "sharding",
+    "consistent-hashing"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An order system is sharded by customer_id. Merchants now need \"all orders for merchant M\", which would scatter to every shard. What is the standard design?",
+   "explanation_md": "Answer: D. A secondary table partitioned by the other key turns the merchant query into a single-shard read, at the cost of an extra write (synchronous, or asynchronous via events). Re-keying only moves the problem, and a day-old cache or full replication do not scale.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Run the merchant query on every shard and cache the result for a day",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Change the partition key to merchant_id and accept scatter queries for customer views",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Store every order on every shard",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Keep a second copy of order references partitioned by merchant_id",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A system is sharded by country code. The \"US\" shard is overloaded and holds 45% of the data, while dozens of other shards are almost empty. What is the root cause?",
+   "explanation_md": "Answer: B. With only about 200 values and a few dominant ones, data cannot spread evenly whatever the hashing method. A higher-cardinality key (user or tenant ID) spreads the load, and country can stay a query filter.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Hash partitioning was used instead of range partitioning",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The partition key has low cardinality and a skewed distribution",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "There are too many shards for the amount of data stored, so each one gets very little",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The US shard runs on slower hardware than the other shards",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A multi-tenant SaaS shards by tenant_id with hashing. One enterprise tenant grows to 25% of total load, while 10,000 small tenants make up the rest. Which approach is most practical?",
+   "explanation_md": "Answer: C. A directory lets you place individual tenants explicitly: the whale gets isolated hardware, and the long tail stays hashed. A new hash function still puts the whale on one shard. Spreading every tenant everywhere turns every query into a scatter.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Shard every tenant's data by row ID across all shards, so no tenant is concentrated anywhere",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Rate-limit the enterprise tenant to the average tenant's load",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A directory mapping tenant to shard, giving the big tenant a dedicated shard and hashing the rest",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Re-hash all tenants with a different hash function to rebalance the shards",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Messages are partitioned by channel_id only. A few huge public channels have accumulated hundreds of millions of messages each. Reads of recent messages in those channels are slow, and compaction on their nodes runs constantly. What is the best fix?",
+   "explanation_md": "Answer: A. Adding a time bucket to the partition key caps partition size, and recent reads touch one small partition. Partitioning by message_id alone scatters a channel's messages, so \"latest in channel\" becomes a scatter-gather. Replicas do not shrink partitions.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Partition by (channel_id, time bucket) so no partition grows without bound",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Add replicas for the large channels",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Delete old messages from large channels",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Partition by message_id alone, so that every partition stays small and evenly sized",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding",
+    "case-discord-messages"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A payments system is sharded by account_id. A transfer moves money between two accounts that may live on different shards, and money must never be created or lost. Which approach is most appropriate?",
+   "explanation_md": "Answer: B. Cross-shard updates need coordination: a saga with idempotent steps and compensation, or two-phase commit, keeps the invariant without one giant shard. Uncoordinated writes break the invariant until someone notices, and unrecorded retries cannot recover from crashes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Retry the credit forever until it succeeds, without recording the debit anywhere",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A saga with idempotent debit and credit steps, compensating on failure",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Two independent writes with no coordination, fixed by a nightly reconciliation job",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Put all accounts back on one shard so every transfer is local",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "sharding",
+    "design-booking-payments"
+   ],
+   "primary_concept": "sharding",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "On a consistent-hash ring, which server owns a key?",
+   "explanation_md": "Answer: B. Keys and servers are hashed onto the same ring, and the key belongs to the next server clockwise. That rule is what makes membership changes affect only neighbouring arcs.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The server whose hash is numerically closest in either direction",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The first server found by walking clockwise from the key's hash position",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "The server chosen by hash(key) mod N",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The server with the fewest keys at that moment, chosen whenever the key is first written to the cluster",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why are **virtual nodes** used in consistent hashing?",
+   "explanation_md": "Answer: D. With one point per server, arc sizes are uneven and a departed server's keys all fall on one neighbour. Many virtual nodes smooth this statistically and allow weighting by capacity. They do not replicate data or change lookup complexity.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "They make hash lookups O(1) instead of a search over the ring positions, which speeds up every request",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "They let each key be stored on every server",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "They remove the need for replication",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Many ring points per server even out load and spread a departing server's keys",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A consistent-hash ring with virtual nodes has 10 servers. One more server is added. Roughly what fraction of keys move?",
+   "explanation_md": "Answer: C. The new server takes over about its fair share, 1/11 of the key space, taken from the existing servers. Every other key stays where it is. About 90% movement is what hash mod N gives.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "None",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 50%",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1/11 (about 9%)",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 90%",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 1,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which problem remains even with consistent hashing **and** many virtual nodes per server?",
+   "explanation_md": "Answer: A. Consistent hashing balances key ranges, but one hot key still maps to one server. Mass key movement, uneven spill and capacity weighting are handled by the ring and virtual nodes.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A single extremely popular key overloading the server that owns it",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Most keys moving when a server is added",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Servers with different capacities taking the same share of keys",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A departing server's keys all landing on one neighbour",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A memcached cluster uses `hash(key) mod N`. During a traffic peak, ops adds two nodes. The database is immediately overwhelmed. Why?",
+   "explanation_md": "Answer: D. With mod N, adding nodes changes the owner of most keys, so the cluster behaves like an empty cache for most traffic. Consistent hashing would remap only about 2/(N+2) of the keys.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Adding nodes always restarts the existing ones",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The new nodes started empty, which only affects keys that were going to be added later anyway",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Memcached nodes replicate all data when new nodes join, which saturates the network",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Changing N remapped most keys, so most cache lookups missed and went to the database",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "consistent-hashing",
+    "distributed-cache"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A cluster has servers with 64 GB and 128 GB of memory. How can consistent hashing give the larger servers twice the load?",
+   "explanation_md": "Answer: C. The share of keys is proportional to the number of ring points, so weighting by virtual node count balances by capacity. Placement on the ring is decided by the hash, not by hand, and mixing schemes breaks routing.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Hash the larger servers' names twice as long",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Use mod N for large servers and the ring for small ones",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Assign twice as many virtual nodes to the larger servers",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Place the larger servers next to each other on the ring, so that together they cover a bigger arc",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A key-value store replicates each key 3 times on a consistent-hash ring with virtual nodes. Which replica placement is correct?",
+   "explanation_md": "Answer: A. Replicas must be on different machines, ideally in different racks or zones, to survive failures, so you skip virtual nodes of servers already chosen. Random or load-based placement would need a lookup table to find the data again.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "The first 3 distinct physical servers found walking clockwise from the key",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "The next 3 virtual nodes clockwise, even if they belong to the same server",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The 3 servers with the lowest load at write time, recorded in a central table for later reads of the key",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "3 random servers chosen on each write",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing",
+    "case-dynamo"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 2,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How does **rendezvous (highest random weight) hashing** choose a server for a key?",
+   "explanation_md": "Answer: B. Rendezvous hashing scores every server per key and takes the maximum. Removing a server only affects the keys it owned, like consistent hashing, but lookup costs O(N). There is no ring and no directory.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "It asks a central directory service which server currently holds the key, then caches that answer",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "It computes hash(key, server) for every server and picks the highest score",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "It uses hash(key) mod N with a random seed per key",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "It picks the server whose position on the ring is closest",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A ring has 5 servers with only one point each. Monitoring shows one server holding 40% of the keys and another holding 5%. What is the most likely cause and fix?",
+   "explanation_md": "Answer: A. With 5 random points, arc sizes vary widely by chance. Many virtual nodes per server make each server's share converge to about 1/N. A stronger hash does not change the variance of 5 random points.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Too few ring points; use 100+ virtual nodes per server",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Keys are not distributed by hash; add a cache",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The hash function is broken; switch to SHA-512",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "One server has more memory, so it attracts more keys",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A CDN routes requests to cache servers by consistent hashing on the URL. A viral video URL sends 30% of all traffic to one server. Which change keeps most requests cache-local while protecting that server?",
+   "explanation_md": "Answer: D. Bounded loads keep normal keys where consistent hashing puts them, and send only the excess traffic to the next servers. Random routing destroys locality for every URL. More virtual nodes for that server increase its load. Removing it just moves the hot key to another server.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Add more virtual nodes for the overloaded server so it gets a larger share of the ring",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Switch to random routing for all URLs",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Remove the overloaded server from the ring, so that the viral URL moves to a different, less loaded server",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Bounded-load consistent hashing, capping each server and spilling overflow to the next server",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "consistent-hashing",
+    "load-balancing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A ring holds 600 million keys across 6 servers with many virtual nodes each. One server fails permanently. Approximately how many keys must move, and where?",
+   "explanation_md": "Answer: B. The failed server owned about 1/6 of the keys, 100 million. With many virtual nodes, its arcs are scattered, so their successors belong to all the other servers and the load spreads. With a single point per server, everything would land on one neighbour.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 500 million, rebalanced across all 5 survivors",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 100 million, spread across the 5 survivors",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 600 million, since every key is rehashed after a failure",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 100 million, all to the one clockwise neighbour",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A storage system must support efficient range scans over sorted keys (for example, all keys from \"user:1000\" to \"user:2000\") and splitting partitions as they grow. Which partitioning approach fits better than consistent hashing?",
+   "explanation_md": "Answer: C. Any hashing scheme scatters adjacent keys, so range scans hit every server. Range partitioning keeps keys sorted, and a metadata service lets ranges split and move, as Bigtable, HBase and Spanner-like systems do.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "hash(key) mod N with a fixed N",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Rendezvous hashing, which preserves the key order across servers because scores are computed deterministically",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Range partitioning with a metadata service that tracks ranges and splits large ones",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Consistent hashing with more virtual nodes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "consistent-hashing",
+    "object-storage-architecture"
+   ],
+   "primary_concept": "consistent-hashing",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What are the parts of a classic **Snowflake** 64-bit ID?",
+   "explanation_md": "Answer: D. Snowflake puts time first (so IDs sort roughly by creation), then a worker ID for uniqueness across machines, then a per-millisecond sequence: up to 4,096 IDs per ms per worker without coordination.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A 64-bit random number",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A 32-bit Unix timestamp in seconds followed by a 32-bit hash of the record's content",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A 16-bit shard ID followed by a 48-bit auto-increment counter",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A 41-bit millisecond timestamp, a 10-bit worker ID and a 12-bit sequence",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why can random **UUIDv4** primary keys hurt insert performance on a large B-tree-indexed table?",
+   "explanation_md": "Answer: B. Each insert targets a random leaf page, so the working set is the whole index and pages split constantly. Time-ordered IDs append near the right edge. UUIDv4 collisions are practically impossible, and UUIDs are generated anywhere.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "UUIDv4 values often collide, which forces the database to retry inserts with new values",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Random keys land all over the index, causing page splits and poor cache locality",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "UUIDs cannot be indexed by B-trees",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "UUIDs must be generated by the database, adding a round trip",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "What does a **UUIDv7** add compared with UUIDv4?",
+   "explanation_md": "Answer: A. UUIDv7 keeps the 128-bit format but puts a millisecond timestamp in the high bits, so new IDs are index-friendly and roughly sortable. It is still coordination-free and only as ordered as the clocks are.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A timestamp prefix, so IDs sort roughly by creation time",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "A guarantee of strict causal ordering across machines, even when their clocks disagree by several seconds",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A shorter, 64-bit format that fits in a BIGINT column",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A central registry that guarantees uniqueness",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why are sequential IDs risky in **public** URLs such as /invoices/1043?",
+   "explanation_md": "Answer: C. Predictable IDs invite enumeration (combined with any authorisation bug, they leak data) and reveal how many invoices exist. Random or opaque public IDs avoid this, while internal keys can stay sequential.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Search engines refuse to index URLs that contain numbers, which hides the pages from customers",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Sequential IDs are too long for URLs",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Anyone can enumerate other resources by guessing nearby IDs and learn business volume",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Browsers cache sequential URLs aggressively",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Snowflake worker has a 12-bit sequence field. What is the maximum number of IDs it can generate per second?",
+   "explanation_md": "Answer: D. 12 bits give 4,096 IDs per millisecond × 1,000 ms ≈ 4.1 million per second per worker. About 4,096 is the per-millisecond limit, not the per-second one.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 4 billion",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 40,000",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 4,096",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 4 million",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "After a deploy, two Snowflake generator instances accidentally start with the same worker ID. What can happen?",
+   "explanation_md": "Answer: C. Uniqueness depends on unique worker IDs. Two instances with the same ID generate overlapping (timestamp, worker, sequence) triples. Worker IDs should be leased from a coordinator, or assigned from configuration with safeguards.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Nothing; the timestamps keep the IDs unique",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "The IDs become non-sortable but stay unique",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Both can issue the same ID in the same millisecond with the same sequence, creating duplicates",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Generation stops automatically because the instances detect each other through the shared timestamp field",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "An NTP correction moves a Snowflake server's clock back by 50 ms. What is the correct generator behaviour?",
+   "explanation_md": "Answer: C. Going back in time could reproduce (timestamp, worker, sequence) triples already issued in those 50 ms. Tracking the last timestamp and waiting (or alerting on large jumps) prevents duplicates. A random worker ID could collide with another live worker.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Switch to a random worker ID until the clock catches up",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Ignore the jump, because a 50 ms difference cannot create any duplicate IDs in a 64-bit space",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Refuse or wait until the clock passes the last timestamp used, so no ID is reissued",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Reset the sequence to 0 and continue with the earlier timestamp",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A system needs IDs that are 64-bit, roughly time-ordered, and generated on 500 app servers without a network call per ID. Which scheme fits?",
+   "explanation_md": "Answer: A. Snowflake meets all three needs: 64 bits, a time prefix, and local generation once the worker ID is known. UUIDv4 is 128-bit and random, a per-ID ticket call adds a network hop, and content hashes collide for identical content.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Snowflake-style IDs with worker IDs assigned once at startup",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "UUIDv4",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A single ticket-server database queried for every ID",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A hash of the record's content truncated to 64 bits, which makes identical records share an ID",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Two events happen 1 ms apart on different servers, each getting a Snowflake ID. Can you be sure the earlier event has the smaller ID?",
+   "explanation_md": "Answer: D. The timestamp comes from each machine's clock, and clock skew of milliseconds is normal even with NTP. IDs are only roughly ordered across machines, so they cannot prove causality. The sequence bits are a counter, not random.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Yes, as long as both servers use NTP",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Yes, because the timestamp is the highest-order part of the ID",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "No, because the sequence bits are random and dominate the ordering whenever two events fall close together",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "No; clocks on different machines can differ by more than 1 ms",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "distributed-ids",
+    "clocks-ordering"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A sharded photo database wants each photo ID to also reveal which logical shard stores the photo, so no lookup table is needed. Which ID layout achieves this?",
+   "explanation_md": "Answer: B. Embedding the logical shard ID in the ID (as Instagram did: 41 bits time, 13 bits shard, 10 bits sequence) lets any service route a request straight from the ID, and the time prefix keeps IDs sortable. A global auto-increment reintroduces a central bottleneck plus a lookup table.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A 64-bit hash of the image bytes, so that duplicate uploads naturally map to the same shard",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "A timestamp, then logical shard ID bits, then a per-shard sequence, generated inside each shard",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "An auto-increment ID from one global database, with a separate table mapping each ID to its shard",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A random UUIDv4, with the shard found by hashing the UUID at read time",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids",
+    "sharding"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 3,
+   "format": "design-step",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Snowflake layout uses 41 bits for milliseconds since a custom epoch. Roughly how long until the timestamp overflows?",
+   "explanation_md": "Answer: B. 2⁴¹ ms ≈ 2.2 × 10¹² ms ≈ 2.2 × 10⁹ s, and dividing by about 3.15 × 10⁷ s per year gives about 69 years. That is why implementations use a recent custom epoch instead of 1970. About 25 days is what 31 bits of milliseconds would give.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 2 years",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 69 years",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "About 25 days",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 700 years",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A public file-sharing link must be unguessable, while the internal database wants compact, index-friendly keys. Which design fits both?",
+   "explanation_md": "Answer: A. Separating internal keys from public tokens gives index locality inside and unguessability outside. Snowflake IDs are guessable because their bits are timestamp and small counters, sequential IDs invite enumeration, and 32 random bits collide and can be brute-forced.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A 64-bit time-ordered internal ID plus a separate random token of about 128 bits for the public URL",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Use a 32-bit random number for both the internal key and the public URL, which keeps things simple",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Use the auto-increment ID in the URL and rely on authorisation checks alone",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Expose the Snowflake ID in the URL, since its 64 bits are too many to guess",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "distributed-ids",
+    "design-url-shortener"
+   ],
+   "primary_concept": "distributed-ids",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Bloom filter says an item is **not** in the set. How reliable is that answer?",
+   "explanation_md": "Answer: C. An added item always sets all its k bits, so if any of them is 0 the item was never added. Only \"maybe present\" answers can be wrong (false positives).",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Certain only if the filter has never been resized or rebuilt since it was created",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Unreliable, because the filter only stores a sample of the items that were added to it",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Certain; Bloom filters have no false negatives",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Usually right, but with the same error rate as false positives",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Why can't you delete items from a standard Bloom filter?",
+   "explanation_md": "Answer: C. Bits are shared between items, so clearing them can make other members look absent. Counting Bloom filters or cuckoo filters support deletion at extra memory cost.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Bloom filters are stored on read-only media",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Deletion is allowed, but it raises the false-positive rate to 100% for every item already in the filter",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Clearing an item's bits could also clear bits other items rely on, causing false negatives",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "Deleting requires knowing the original item, which the filter does not store",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "About how many bits per item does a Bloom filter need for a ~1% false-positive rate?",
+   "explanation_md": "Answer: A. Optimal sizing needs about 1.44 × log₂(1/p) bits per item, which is about 9.6 bits for p = 1%, with about 7 hash functions. Each further 10× reduction in the error rate costs about 4.8 more bits per item.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 10 bits per item",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "About 100 bits per item",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1 bit per item",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 1,000 bits per item",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 1,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "How do LSM-tree databases use Bloom filters?",
+   "explanation_md": "Answer: A. A read may otherwise check many SSTables. Each file's Bloom filter answers \"definitely not here\" for most of them in memory, so lookups (especially for missing keys) touch very few files.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "One filter per SSTable lets reads skip files that cannot contain the key, saving disk I/O",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "To decide which SSTables to merge during compaction, based on how many keys they share",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "To compress data blocks before they are written to disk",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "To replicate data between nodes",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters",
+    "lsm-tree"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 1,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A crawler must remember 1 billion visited URLs with about a 1% false-positive rate. Roughly how much memory does a Bloom filter need?",
+   "explanation_md": "Answer: C. About 10 bits × 10⁹ items = 10¹⁰ bits ≈ 1.25 GB. Storing the URLs themselves (about 100 bytes each) would take about 100 GB. Item size does not affect the filter's size.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 12 GB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 120 GB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 1.2 GB",
+     "is_correct": true
+    },
+    {
+     "label": "D",
+     "body_md": "About 12 MB",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 2,
+   "format": "estimation",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A signup form checks whether a username is taken. The users table has 300 million rows, and most checks are for names nobody has. Where does a Bloom filter help most?",
+   "explanation_md": "Answer: B. Most names are free, so the filter answers them without a database query, and possible positives are confirmed exactly. Used alone, it would wrongly reject about 1% of free names. It cannot replace the uniqueness constraint or store records.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "As a replacement for the unique constraint on the users table",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "As a fast pre-check: \"definitely free\" answers skip the database, \"maybe taken\" goes to an exact lookup",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "As the only check, rejecting any username the filter says might be taken",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "As a cache of the full user records for every username, so profile pages load without the database",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Bloom filter was sized for 10 million items at 1% false positives. Two years later it holds 50 million items, and the measured false-positive rate is above 50%. What should be done?",
+   "explanation_md": "Answer: B. Overfilling sets most bits to 1, so nearly every query says \"maybe\". The bit array must grow, by rebuilding or by chaining filters. Adding hash functions to a full filter sets even more bits, and standard filters cannot delete items.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Delete old items from the filter to make room for the new ones",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Rebuild a larger filter for expected growth, or use a scalable one",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Nothing; Bloom filters keep their designed error rate however many items are added",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Add more hash functions to the existing filter",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 2,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A recommendation feed must avoid showing items a user has already seen. Users see about 5,000 items per month, there are 100 million users, and occasionally hiding an unseen item is acceptable. Which structure fits best?",
+   "explanation_md": "Answer: D. A false positive here only hides an unseen item, which is acceptable, and per-user filters need about 6 KB for 5,000 items at 1%. Exact sets for 100 million users cost much more. One global filter cannot tell which user saw what.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "A single global Bloom filter for all users",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Nothing; showing repeats is fine",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "A per-user exact set of every seen item ID, kept in memory forever",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "A per-user Bloom filter of seen item IDs",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "bloom-filters",
+    "matching-recommendations"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 2,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "Which change **lowers** a Bloom filter's false-positive rate for a fixed number of items?",
+   "explanation_md": "Answer: B. More bits per item means fewer collisions. Adding items raises the rate, and the rate is lowest at the optimal number of hash functions, about (m/n) ln 2, with more hashes setting too many bits. Disk speed affects latency, not accuracy.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Adding many more items",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Increasing the number of bits in the filter",
+     "is_correct": true
+    },
+    {
+     "label": "C",
+     "body_md": "Storing the filter on a faster disk, so that the bit lookups complete before collisions can occur",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Using far more hash functions than the optimum",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 2,
+   "format": "concept-check",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A CDN finds that 70% of cached objects are requested only once (\"one-hit wonders\"), and they push useful objects out of the cache. How can a Bloom filter help?",
+   "explanation_md": "Answer: D. Recording first requests in a compact filter and admitting an object only when the filter says \"seen before\" keeps one-hit wonders out of the cache cheaply. A false positive just admits an object one request early. A filter stores no content.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Use the filter to compress cached objects, so that more of them fit and one-hit wonders stop mattering",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "Store all objects in the Bloom filter instead of the cache",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "Evict objects whose URL is in the Bloom filter",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "Cache an object only on its second request, using a filter of recently requested URLs",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "bloom-filters",
+    "cache-eviction-ttl"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 3,
+   "format": "tradeoff-choice",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A payment fraud system blocks any card number found in a Bloom filter of stolen cards, sized at 1% false positives. Legitimate customers complain about blocked payments. What is the design flaw?",
+   "explanation_md": "Answer: A. About 1 in 100 legitimate cards matches by chance. When a false positive harms users, the filter can only be a pre-check, with positives confirmed against the exact list. Bloom filters have no false negatives, and a smaller filter has more false positives, not fewer.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "Positives are never confirmed; a \"maybe\" should go to an exact lookup before blocking",
+     "is_correct": true
+    },
+    {
+     "label": "B",
+     "body_md": "Card numbers are too long for Bloom filters, so their hashes overflow and set random bits in the array",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "The filter is too large; a smaller one would have fewer false positives",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "The filter has false negatives, which is why legitimate cards appear in it",
+     "is_correct": false
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 3,
+   "format": "failure-scenario",
+   "source": "ai_generated"
+  },
+  {
+   "stem_md": "A Bloom filter for 100 million items at 1% false positives needs about 120 MB. Roughly how much memory is needed for the same items at **0.1%**?",
+   "explanation_md": "Answer: D. Each 10× reduction in the false-positive rate adds about 4.8 bits per item (1.44 × log₂ 10), from about 9.6 to about 14.4 bits per item: 100M × 14.4 bits ≈ 180 MB. Memory grows with the logarithm of 1/p, not linearly, so 10× fewer false positives does not mean 10× the memory.",
+   "choices": [
+    {
+     "label": "A",
+     "body_md": "About 12 GB",
+     "is_correct": false
+    },
+    {
+     "label": "B",
+     "body_md": "About 1.2 GB",
+     "is_correct": false
+    },
+    {
+     "label": "C",
+     "body_md": "About 130 MB",
+     "is_correct": false
+    },
+    {
+     "label": "D",
+     "body_md": "About 180 MB",
+     "is_correct": true
+    }
+   ],
+   "concepts": [
+    "bloom-filters"
+   ],
+   "primary_concept": "bloom-filters",
+   "difficulty": 3,
+   "format": "estimation",
+   "source": "ai_generated"
+  }
+ ]
+}

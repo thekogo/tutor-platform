@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับสัดส่วนถือหุ้น: แรงจูงใจโยกกำไร"
+description: >-
+  บริษัทจดทะเบียน ก ซื้อวัตถุดิบจากบริษัท ข แพงกว่าตลาด ครอบครัวเดียวกันถือหุ้นทั้งสอง ปรับสัดส่วนที่ถือและส่วนต่างราคา แล้วดูว่าครอบครัวกับผู้ถือหุ้นรายย่อยได้เสียเท่าไร
+config:
+  inputs:
+    - {id: a, kind: range, label: ครอบครัวถือ ก, min: 10, max: 100, step: 5, default: 30, unit: "%"}
+    - {id: b, kind: range, label: ครอบครัวถือ ข, min: 10, max: 100, step: 5, default: 100, unit: "%"}
+    - {id: x1, kind: range, label: ก ซื้อแพงกว่าตลาด, min: 10, max: 100, step: 10, default: 50, unit: " ล้านบาท"}
+  values:
+    - {id: loss, label: ครอบครัวเสียผ่าน ก, formula: a * x1 / 100, digits: 1, unit: " ล้านบาท"}
+    - {id: gain, label: ครอบครัวได้ผ่าน ข, formula: b * x1 / 100, digits: 1, unit: " ล้านบาท"}
+    - {id: net, label: ครอบครัวสุทธิ, formula: gain - loss, digits: 1, unit: " ล้านบาท"}
+    - {id: minor, label: ผู้ถือหุ้นรายย่อย ก, formula: loss - x1, digits: 1, unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: ผลสุทธิจากรายการนี้
+    unit: " ล้านบาท"
+    digits: 1
+    min: -100
+    max: 100
+    highlight: เสียประโยชน์
+    bars:
+      - {label: ครอบครัว, to: net, highlight: net < 0}
+      - {label: ผู้ถือหุ้นรายย่อย ก, to: minor, highlight: minor < 0}
+  messages:
+    - {when: net > 0, tone: error, text: "ครอบครัวได้ {{net}} จากการให้ ก จ่ายแพง เพราะถือ ข มากกว่า ก คณะกรรมการตรวจสอบต้องขอหลักฐานราคาตลาดและให้ผู้มีส่วนได้เสียงดออกเสียง"}
+    - {when: net == 0, tone: info, text: "ถือเท่ากันสองบริษัท ครอบครัวไม่ได้ประโยชน์จากการโยกกำไร แรงจูงใจจึงหมดไป"}
+    - {tone: info, text: "ครอบครัวถือ ก มากกว่า ข จ่ายแพงแล้วเสียเอง แรงจูงใจกลับทิศ อาจอยากให้ ก ซื้อถูกกว่าตลาดแทน"}
+cases:
+  - {values: {loss: 15, gain: 50, net: 35, minor: -35}, tone: error}
+  - {with: {a: 100}, values: {net: 0, minor: 0}, tone: info}

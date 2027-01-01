@@ -1,0 +1,32 @@
+type: calculator
+title: "ลองปรับ: มูลค่า DCF ไวต่อสมมติฐานแค่ไหน"
+description: >-
+  มูลค่ากิจการ (EV) ของดอยดีฟู้ดส์จาก FCFF 5 ปีและมูลค่าปลายทาง ปรับ WACC และอัตราเติบโตระยะยาว g แล้วดู EV มูลค่าต่อหุ้น และสัดส่วนที่มาจากมูลค่าปลายทาง
+config:
+  inputs:
+    - {id: wacc, kind: range, label: WACC, min: 8, max: 14, step: 0.5, default: 10, unit: "%"}
+    - {id: g, kind: range, label: g ระยะยาว, min: 0, max: 5, step: 0.5, default: 3, unit: "%"}
+  values:
+    - {id: pv, label: PV ของ FCFF 5 ปี, formula: "sum(t, 1, 5, (90 + 10 * t) / (1 + wacc / 100)^t)", unit: " ล้านบาท"}
+    - {id: tv, label: PV ของมูลค่าปลายทาง, formula: 140 * (1 + g / 100) / ((wacc - g) / 100) / (1 + wacc / 100)^5, unit: " ล้านบาท"}
+    - {id: ev, label: EV, formula: pv + tv, unit: " ล้านบาท"}
+    - {id: share, label: TV ต่อ EV, formula: tv / ev * 100, unit: "%"}
+    - {id: per, label: มูลค่าต่อหุ้น, formula: (ev - 600) / 100, digits: 2, unit: " บาท"}
+  chart:
+    kind: line
+    x: {label: g ระยะยาว, unit: "%", digits: 1, min: 0, max: 5}
+    y: {label: EV, unit: " ล้านบาท", min: 0, max: 5000}
+    series:
+      - {label: EV, formula: pv + 140 * (1 + x / 100) / ((wacc - x) / 100) / (1 + wacc / 100)^5}
+      - {label: PV ของ FCFF 5 ปี, formula: pv}
+    marks: [{x: g, y: ev, label: ตอนนี้}]
+  messages:
+    - {when: wacc - g < 5, tone: error, text: "WACC กับ g ห่างกันไม่ถึง 5 จุด มูลค่าปลายทางกิน {{share}} ของ EV ขยับสมมติฐานนิดเดียวคำตอบก็เปลี่ยนมาก"}
+    - {when: share > 70, tone: info, text: "{{share}} ของมูลค่ามาจากหลังปีที่ 5 ควรตรวจด้วย multiples ของคู่เทียบ (ที่ 7 เท่าของ EBITDA 250 ได้ EV 1,750)"}
+    - {tone: info, text: "สมมติฐานระมัดระวัง มูลค่าต่อหุ้น {{per}} พึ่งมูลค่าปลายทางน้อยลง แต่ก็ยังถึง {{share}}"}
+cases:
+  - {values: {pv: 448, tv: 1279, ev: 1727, share: 74, per: 11.27}, tone: info}
+  - {with: {wacc: 9}, values: {ev: 2022}}
+  - {with: {wacc: 11}, values: {ev: 1506}}
+  - {with: {g: 2}, values: {ev: 1556}}
+  - {with: {g: 4}, values: {ev: 1954}}

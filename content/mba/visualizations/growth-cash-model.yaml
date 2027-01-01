@@ -1,0 +1,37 @@
+type: calculator
+title: "ลองปรับสมมติฐาน: โตแล้วเงินพอไหม"
+description: >-
+  แบบจำลองย่อของน้ำผึ้งดอย ปรับการเติบโต ต้นทุนขาย และ capex แล้วดูกำไรสุทธิ เงินสดปลายปี และสมดุลของงบ เงินสดขั้นต่ำที่ต้องมีคือ 5 ล้านบาท
+config:
+  inputs:
+    - {id: g, kind: range, label: ปริมาณขายเพิ่ม, min: 0, max: 50, step: 5, default: 20, unit: "%"}
+    - {id: cogs, kind: range, label: ต้นทุนขายต่อยอดขาย, min: 50, max: 70, step: 1, default: 60, unit: "%"}
+    - {id: capex, kind: range, label: capex, min: 0, max: 30, step: 1, default: 15, unit: " ล้านบาท"}
+  values:
+    - {id: sales, label: ยอดขาย, formula: 100 + g, digits: 1, unit: " ล้านบาท"}
+    - {id: ebit, label: EBIT, formula: sales * (1 - cogs / 100) - 28, digits: 1, unit: " ล้านบาท"}
+    - {id: ni, label: กำไรสุทธิ, formula: "if(ebit > 1.5, (ebit - 1.5) * 0.8, ebit - 1.5)", digits: 1, unit: " ล้านบาท"}
+    - {id: nwc, label: NWC ที่เพิ่ม, formula: 0.25 * g, digits: 1, unit: " ล้านบาท"}
+    - {id: cash, label: เงินสดปลายปี, formula: 8 + ni + 6 - nwc - capex - 4, digits: 1, unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: จากเงินสดต้นปีถึงปลายปี
+    unit: " ล้านบาท"
+    digits: 1
+    highlight: ใช้เงินสด
+    references: [{at: 5, label: เงินสดขั้นต่ำ}]
+    bars:
+      - {label: เงินสดต้นปี, from: 0, to: 8}
+      - {label: กำไรสุทธิ + ค่าเสื่อม, from: 8, to: 14 + ni}
+      - {label: NWC ที่เพิ่ม, from: 14 + ni, to: 14 + ni - nwc, highlight: 1}
+      - {label: capex, from: 14 + ni - nwc, to: 14 + ni - nwc - capex, highlight: 1}
+      - {label: เงินปันผล, from: 14 + ni - nwc - capex, to: cash, highlight: 1}
+      - {label: เงินสดปลายปี, from: 0, to: cash}
+  messages:
+    - {when: cash < 0, tone: error, text: "เงินสดติดลบ {{cash}} แบบจำลองบอกว่าต้องหาเงินเพิ่มก่อน ไม่ใช่ตอนที่เงินหมดแล้ว"}
+    - {when: cash < 5, tone: error, text: "กำไรสุทธิ {{ni}} แต่เงินสดปลายปี {{cash}} ต่ำกว่าขั้นต่ำ 5 ควรเลื่อน capex หรือขอวงเงินไว้ก่อน"}
+    - {tone: ok, text: "เงินสดปลายปี {{cash}} ผ่านขั้นต่ำ ลองเพิ่มต้นทุนขายทีละ 1 จุดเพื่อดูว่าเผื่อไว้ได้แค่ไหน"}
+cases:
+  - {values: {sales: 120, ebit: 20, ni: 14.8, nwc: 5, cash: 4.8}, tone: error}
+  - {with: {cogs: 65}, values: {ebit: 14, ni: 10, cash: 0}}
+  - {with: {capex: 10}, values: {cash: 9.8}, tone: ok}

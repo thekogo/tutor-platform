@@ -1,0 +1,1469 @@
+lessons:
+  - concept: device-access-aaa
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 4.1 asks you to configure network devices with **local usernames** and as an **AAA client (TACACS+ and RADIUS)** for management. Every device you build should be reachable only over SSH, by named users, ideally authenticated against a central server with local accounts as the fallback.
+
+      ### Passwords and secrets
+
+      | Command | Stored as | Notes |
+      |---|---|---|
+      | `enable password X` | clear text (type 0), or type 7 with `service password-encryption` | weak; ignored if `enable secret` exists |
+      | `enable secret X` | hashed (type 5 MD5, or type 8 PBKDF2 / **type 9 scrypt** on newer IOS) | always use |
+      | `username admin password X` | clear / type 7 | avoid |
+      | `username admin secret X` | hashed (type 5/8/9) | use |
+      | `username admin algorithm-type scrypt secret X` | type 9 | strongest on IOS XE |
+      | `service password-encryption` | turns type 0 into **type 7** | reversible obfuscation, not real encryption |
+      | `security passwords min-length 10` | | enforce length |
+      | `login block-for 120 attempts 5 within 60` | | slow brute force |
+
+      **Privilege levels**: 0 (almost nothing), **1** (user EXEC, default for a VTY login), **15** (privileged EXEC, full control). `username admin privilege 15 secret X` logs that user straight into `#`.
+
+      ### Lines: console and VTY
+
+      ```text
+      line console 0
+       login local
+       exec-timeout 10 0
+      line vty 0 15
+       login local
+       transport input ssh
+       exec-timeout 10 0
+       access-class MGMT in
+      ```
+
+      - `login` uses the line password; **`login local`** uses the local username database; with AAA, `login authentication <list>` (or the default list) applies.
+      - `transport input ssh` blocks Telnet (TCP 23, clear text). `transport input none` blocks all remote access on those lines.
+      - `access-class <ACL> in` limits which source IPs may connect (see the ACL Lessons).
+      - Routers commonly have VTY 0–4 by default (IOS XE has 0–4 and can add more); switches 0–15. Configure all of them, or an unprotected line stays open.
+
+      ### Enabling SSH
+
+      ```text
+      hostname R1
+      ip domain-name corp.local
+      crypto key generate rsa modulus 2048
+      ip ssh version 2
+      username admin privilege 15 algorithm-type scrypt secret Str0ng!Pass
+      line vty 0 15
+       login local
+       transport input ssh
+      ```
+
+      RSA keys need a **hostname** (not the default "Router") and a **domain name**; their name is `hostname.domain`. SSH version 2 needs a modulus of at least **768** bits; use 2048. Verify with `show ip ssh` and `show ssh`. Connect with `ssh -l admin 10.0.0.1` (from IOS or a PC).
+
+      Switches need an SVI address and `ip default-gateway` to be reachable for SSH.
+
+      ### AAA
+
+      **Authentication** (who are you?), **Authorization** (what may you do?), **Accounting** (what did you do?). Central AAA means one place to add or remove an admin, per-command authorization and an audit trail.
+
+      | | TACACS+ | RADIUS |
+      |---|---|---|
+      | Origin | Cisco (now open) | IETF standard |
+      | Transport | **TCP 49** | **UDP 1812** (auth) / **1813** (accounting); legacy 1645/1646 |
+      | Encryption | **entire payload** | **only the password** |
+      | AAA functions | **separate** authN, authZ, acct (per-command authorization) | authN and authZ **combined** |
+      | Typical use | **device administration** (admins logging in to routers) | **network access** (802.1X, VPN, Wi-Fi users) |
+
+      Cisco ISE supports both. On the exam: TACACS+ for admins and per-command control; RADIUS for end-user access.
+
+      ### AAA configuration on IOS XE
+
+      ```text
+      aaa new-model
+      !
+      tacacs server ISE1
+       address ipv4 10.10.10.5
+       key T@cKey123
+      radius server RAD1
+       address ipv4 10.10.10.6 auth-port 1812 acct-port 1813
+       key R@dKey123
+      !
+      aaa authentication login default group tacacs+ local
+      aaa authentication login CONSOLE local
+      aaa authorization exec default group tacacs+ local
+      aaa accounting exec default start-stop group tacacs+
+      !
+      line console 0
+       login authentication CONSOLE
+      line vty 0 15
+       transport input ssh
+      ```
+
+      Older syntax (still accepted, and the one Packet Tracer uses): `tacacs-server host 10.10.10.5 key T@cKey123` and `radius-server host 10.10.10.6 key R@dKey123`.
+
+      **Method lists** are tried **in order**:
+
+      - `default` applies to every line that does not name a list; a named list applies only where you configure `login authentication NAME`.
+      - The next method (`local`) is used **only if the previous one returns an error** (server unreachable, no response). If TACACS+ answers **"reject"**, the login fails; local is **not** tried.
+      - **Lock-out risk**: `aaa new-model` immediately changes login on all lines to the default list (local by default). Create a local user **before** enabling AAA, and keep `local` as a fallback, or you can lock yourself out.
+
+      ### Other management access (for context)
+
+      | Method | Port | Secure? |
+      |---|---|---|
+      | Console | — | physical access |
+      | Telnet | TCP 23 | no (clear text) |
+      | SSH | TCP 22 | yes |
+      | HTTP / HTTPS GUI | TCP 80 / 443 | HTTPS only (`no ip http server`, `ip http secure-server`) |
+      | SNMP, NETCONF/RESTCONF | 161 / 830 / 443 | covered elsewhere |
+      | Cloud-managed (Meraki) | outbound HTTPS to the cloud | yes |
+
+      ## Example
+
+      Requirement: admins log in over SSH with their ISE (TACACS+) credentials; if ISE is unreachable, a local break-glass account works; the console uses local accounts only.
+
+      ```text
+      R1(config)#username breakglass privilege 15 algorithm-type scrypt secret B-Gl@ss-2027
+      R1(config)#aaa new-model
+      R1(config)#tacacs server ISE1
+      R1(config-server-tacacs)#address ipv4 10.10.10.5
+      R1(config-server-tacacs)#key T@cKey123
+      R1(config-server-tacacs)#exit
+      R1(config)#aaa authentication login default group tacacs+ local
+      R1(config)#aaa authentication login CONSOLE local
+      R1(config)#line console 0
+      R1(config-line)#login authentication CONSOLE
+      R1(config-line)#line vty 0 15
+      R1(config-line)#transport input ssh
+      ```
+
+      Behaviour: user "alice" exists in ISE → SSH login succeeds via TACACS+. Alice types the wrong password → ISE rejects → login fails (no fallback). ISE is down → after the timeout, R1 tries local → only "breakglass" works. On the console, ISE is never consulted.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `username U privilege 15 algorithm-type scrypt secret P` | Local user with strong hash |
+      | `ip domain-name D` + `crypto key generate rsa modulus 2048` | RSA keys for SSH |
+      | `ip ssh version 2` | SSHv2 only |
+      | `line vty 0 15` + `login local` + `transport input ssh` | SSH-only VTYs using local users |
+      | `aaa new-model` | Enable AAA |
+      | `tacacs server NAME` / `radius server NAME` + `address ipv4` + `key` | Define AAA servers |
+      | `tacacs-server host IP key K` / `radius-server host IP key K` | Legacy syntax (Packet Tracer) |
+      | `aaa authentication login default group tacacs+ local` | Default method list with fallback |
+      | `login authentication LIST` (line) | Apply a named list |
+      | `show ip ssh`, `show ssh`, `show users` | SSH state, sessions, logged-in users |
+      | `show aaa servers`, `test aaa group tacacs+ USER PASS legacy` | AAA server state and test |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+          ADMIN-PC ── Fa0/1 [SW1 2960] Gi0/1 ── G0/0/0 [R1 ISR4331]
+                      Fa0/2 ── AAA-SRV (Server-PT: AAA service, TACACS+ and RADIUS)
+          SW1 SVI VLAN 1: 10.10.10.2/24, R1 G0/0/0: 10.10.10.1/24
+      ```
+
+      ### Addressing
+
+      | Device | Address |
+      |---|---|
+      | R1 G0/0/0 | 10.10.10.1/24 |
+      | SW1 Vlan1 | 10.10.10.2/24, gw 10.10.10.1 |
+      | AAA-SRV | 10.10.10.5/24 |
+      | ADMIN-PC | 10.10.10.100/24 |
+
+      ### Tasks
+
+      1. **SSH with local users on SW1:**
+
+      ```text
+      Switch(config)#hostname SW1
+      SW1(config)#ip domain-name corp.local
+      SW1(config)#crypto key generate rsa
+      How many bits in the modulus [512]: 2048
+      SW1(config)#ip ssh version 2
+      SW1(config)#username admin privilege 15 secret Adm1n!Pass
+      SW1(config)#line vty 0 15
+      SW1(config-line)#login local
+      SW1(config-line)#transport input ssh
+      SW1(config-line)#exit
+      SW1(config)#interface vlan 1
+      SW1(config-if)#ip address 10.10.10.2 255.255.255.0
+      SW1(config-if)#no shutdown
+      SW1(config-if)#exit
+      SW1(config)#ip default-gateway 10.10.10.1
+      ```
+
+      From ADMIN-PC's Command Prompt: `ssh -l admin 10.10.10.2`. Then try `telnet 10.10.10.2` (refused).
+      2. **AAA server.** AAA-SRV → Services → AAA: Service On. Add a client: name `R1`, IP 10.10.10.1, secret `T@cKey123`, type **TACACS**. Add a user `alice` / `Al1ce!Pass`.
+      3. **R1 as a TACACS+ client with local fallback:**
+
+      ```text
+      R1(config)#hostname R1
+      R1(config)#ip domain-name corp.local
+      R1(config)#crypto key generate rsa general-keys modulus 2048
+      R1(config)#username breakglass privilege 15 secret B-Gl@ss-2027
+      R1(config)#aaa new-model
+      R1(config)#tacacs-server host 10.10.10.5 key T@cKey123
+      R1(config)#aaa authentication login default group tacacs+ local
+      R1(config)#line vty 0 4
+      R1(config-line)#transport input ssh
+      ```
+
+      4. `ssh -l alice 10.10.10.1` from ADMIN-PC: succeeds via the server. `ssh -l breakglass 10.10.10.1`: fails (the server answers and rejects an unknown user).
+      5. Power off AAA-SRV and try `breakglass` again: now it succeeds (the server is unreachable, so the `local` method is used).
+      6. Repeat steps 2–3 with RADIUS: client type **Radius** on the server and `radius-server host 10.10.10.5 key R@dKey123`, `aaa authentication login default group radius local`.
+
+      ### Verify
+
+      ```text
+      SW1#show ip ssh
+      SSH Enabled - version 2.0
+      Authentication timeout: 120 secs; Authentication retries: 3
+      SW1#show ssh
+      Connection Version Encryption State            Username
+       0         2.0     aes256-cbc  Session started  admin
+      R1#show running-config | section aaa
+      ```
+
+      > **Packet Tracer note:** PT's AAA server supports TACACS+ and RADIUS authentication with the legacy `tacacs-server host` / `radius-server host` syntax; the newer `tacacs server NAME` blocks and command authorization/accounting may not be available. Use the newer syntax on real IOS XE or in CML.
+
+      ### Break it and fix it
+
+      1. On R1, type `aaa new-model` on a fresh router with no local users and no AAA server, then exit and try to log in on the console again (do this in a copy).
+      2. Change the key on R1 to `WrongKey`. Log in as alice.
+
+      ### Fix
+
+      1. With `aaa new-model` and no method list, login on all lines uses the local database, which is empty, so you are locked out (password recovery needed on real gear). Always create a local user first.
+      2. A key mismatch makes the server unable to decrypt/validate the request; logins fail (and may fall back to local if the server reports an error). Keys must match on client and server.
+
+      ## Common mistakes
+
+      - Using `enable password` or `username ... password` instead of secrets.
+      - Believing `service password-encryption` securely encrypts passwords (type 7 is reversible).
+      - Forgetting `ip domain-name` or the hostname before `crypto key generate rsa`.
+      - Leaving some VTY lines without `transport input ssh`.
+      - Enabling `aaa new-model` before creating a local user.
+      - Expecting local fallback when the AAA server *rejects* the user (fallback is only on error).
+
+      ## Exam tips
+
+      - SSH needs hostname, domain name, RSA keys (≥768 bits for v2), a user, `login local`/AAA, `transport input ssh`.
+      - TACACS+: TCP 49, encrypts everything, separates AAA, device admin. RADIUS: UDP 1812/1813, encrypts the password only, combines authN/authZ, network access.
+      - Method list order matters; next method only on error, not on reject.
+      - Type 5/8/9 = hashes; type 7 = reversible.
+
+  - concept: secure-file-transfer
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 4.2 asks you to **manage device configuration and software files using secure file transfer (SFTP/SCP)**. Real tasks: back up a running configuration to a server, restore it, and upgrade IOS by copying an image to flash, verifying it and booting it.
+
+      ### Where things live on a Cisco device
+
+      | File system | Contents |
+      |---|---|
+      | `flash:` (or `bootflash:`) | IOS / IOS XE images, `vlan.dat`, saved files |
+      | `nvram:` | `startup-config` |
+      | `system:` | `running-config` |
+      | `usbflash0:` | USB stick |
+      | `scp:`, `sftp:`, `tftp:`, `ftp:`, `http(s):` | remote URLs |
+
+      `dir flash:` lists files and free space; `show flash:` similar; `show version` shows which image booted (`System image file is "flash:..."`) and the config register (0x2102 = normal boot).
+
+      ### The protocols
+
+      | Protocol | Transport | Authentication | Encryption | Use |
+      |---|---|---|---|---|
+      | TFTP | UDP 69 | none | none | legacy, labs, PXE |
+      | FTP | TCP 21 (control) + 20 or a passive data port | username/password in clear | none | legacy |
+      | **SCP** | **SSH, TCP 22** | SSH user | yes | simple copy, single files |
+      | **SFTP** | **SSH, TCP 22** | SSH user | yes | full file-transfer protocol (listing, resume) |
+      | HTTPS | TCP 443 | optional | yes | image download from a web server |
+
+      SCP and SFTP both ride on SSH, so they inherit SSH's encryption and authentication. TFTP and FTP send configurations (which contain password hashes, SNMP communities, keys) in clear text; avoid them outside labs.
+
+      ### The `copy` command
+
+      `copy <source> <destination>`, where either side can be a URL:
+
+      ```text
+      ! Back up the running config to an SCP server (device is the client)
+      R1#copy running-config scp://backup@10.10.10.20/configs/R1-2027-03-01.cfg
+
+      ! Restore a config from SFTP into flash, then into the running config
+      R1#copy sftp://backup@10.10.10.20/configs/R1-good.cfg flash:R1-good.cfg
+      R1#copy flash:R1-good.cfg running-config
+
+      ! Copy an IOS XE image to flash with SCP
+      R1#copy scp://admin@10.10.10.20/images/isr4300-universalk9.17.12.04.SPA.bin flash:
+      ```
+
+      IOS prompts for anything missing (address, filename, password). You can store defaults: `ip scp server enable` (server side, below), `ip ssh source-interface`, `ip ftp username`/`password` for FTP.
+
+      **Important**: `copy <file> running-config` **merges** the file into the running config (commands are executed line by line); it does not replace it. To replace cleanly, use `configure replace flash:R1-good.cfg` (IOS feature) or copy to startup-config and reload.
+
+      ### The device as an SCP server
+
+      Instead of the router pulling from a server, you can push files to the router from a laptop (`scp file admin@10.0.0.1:flash:file`). The router needs:
+
+      ```text
+      aaa new-model
+      aaa authentication login default local
+      aaa authorization exec default local
+      ip scp server enable
+      ```
+
+      (SSH must already work, and the user must have privilege 15.) SFTP server support exists on IOS XE (`ip sftp server enable` on recent releases); SFTP client (`copy ... sftp:`) is widely available.
+
+      ### Upgrading IOS: the workflow
+
+      1. Check space: `dir flash:`; delete old images if needed (`delete flash:old.bin`).
+      2. Copy the image: `copy scp://user@server/image.bin flash:`.
+      3. **Verify integrity**: `verify /md5 flash:image.bin <expected-md5>` (or `/sha512`) against the hash published by Cisco. A corrupt image may not boot.
+      4. Point the boot loader at it:
+
+      ```text
+      R1(config)#no boot system
+      R1(config)#boot system flash:isr4300-universalk9.17.12.04.SPA.bin
+      R1(config)#end
+      R1#copy running-config startup-config
+      ```
+
+      5. `reload` in a maintenance window. Afterwards, `show version` confirms the new image. (IOS XE can also run in **install mode** with `install add file ... activate commit`, beyond CCNA depth.)
+
+      ### Configuration backup habits
+
+      - Back up before every change and on a schedule (`archive` feature on IOS: `archive` → `path scp://...` → `write-memory` to save a copy each time you save).
+      - Name files with device and date.
+      - Treat backups as secrets: they contain password hashes and keys.
+
+      ## Example
+
+      ```text
+      R1#copy running-config scp://netbackup@10.10.10.20/R1.cfg
+      Address or name of remote host [10.10.10.20]?
+      Destination username [netbackup]?
+      Destination filename [R1.cfg]?
+      Writing R1.cfg
+      Password:
+       Sink: C0644 4380 R1.cfg
+      !
+      4380 bytes copied in 1.214 secs (3608 bytes/sec)
+      R1#copy scp://netbackup@10.10.10.20/isr4300.17.12.04.bin flash:
+      ...
+      !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+      773624768 bytes copied in 412.881 secs
+      R1#verify /md5 flash:isr4300.17.12.04.bin 4b3f8a17c2d1e0a9f6b5c4d3e2f1a0b9
+      ......Done!
+      Verified (flash:isr4300.17.12.04.bin) = 4b3f8a17c2d1e0a9f6b5c4d3e2f1a0b9
+      ```
+
+      If the computed hash differs from Cisco's published one, delete and recopy the file; never boot it.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `dir flash:` / `show flash:` | Files and free space |
+      | `copy running-config scp://user@host/file` | Back up over SCP |
+      | `copy sftp://user@host/file flash:` | Download over SFTP |
+      | `copy flash:file running-config` | Merge a config |
+      | `configure replace flash:file` | Replace the running config |
+      | `verify /md5 flash:file [hash]` | Check image integrity |
+      | `boot system flash:file` | Select the boot image |
+      | `ip scp server enable` | Let the device act as an SCP server |
+      | `show version` | Running image, uptime, config register |
+      | `delete flash:file` | Remove a file |
+      | `copy running-config tftp:` | Legacy (insecure) backup, labs |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+          [R1 ISR4331] G0/0/0 ── SW1 ── FILE-SRV (Server-PT: TFTP and FTP services)
+                                   └── ADMIN-PC
+          10.10.10.0/24: R1 .1, FILE-SRV .20, ADMIN-PC .100
+      ```
+
+      > **Packet Tracer note:** Packet Tracer does not implement SCP or SFTP, and its Server-PT offers TFTP and FTP only. Practise the **workflow** (backup, restore, image copy, `boot system`) here with TFTP/FTP, then repeat the same `copy` commands with `scp://`/`sftp://` URLs on real IOS XE, in Cisco CML, or the DevNet always-on IOS XE sandbox. The syntax differs only in the URL.
+
+      ### Addressing
+
+      | Device | Address |
+      |---|---|
+      | R1 G0/0/0 | 10.10.10.1/24 |
+      | FILE-SRV | 10.10.10.20/24 |
+      | ADMIN-PC | 10.10.10.100/24 |
+
+      ### Tasks
+
+      1. FILE-SRV → Services: TFTP **On**; FTP **On**, add user `backup` / `B@ckup1` with all permissions.
+      2. Configure R1 with a hostname, a few interfaces and an `enable secret`, then back it up:
+
+      ```text
+      R1#copy running-config tftp:
+      Address or name of remote host []? 10.10.10.20
+      Destination filename [R1-confg]? R1-backup.cfg
+      R1(config)#ip ftp username backup
+      R1(config)#ip ftp password B@ckup1
+      R1#copy running-config ftp://10.10.10.20/R1-ftp.cfg
+      ```
+
+      Open FILE-SRV → Services → TFTP / FTP: the files are listed.
+      3. Change R1's hostname to `BROKEN` and delete an interface IP. Restore:
+
+      ```text
+      BROKEN#copy tftp: running-config
+      Address or name of remote host []? 10.10.10.20
+      Source filename []? R1-backup.cfg
+      ```
+
+      The hostname returns to R1 and the IP comes back (merge), but anything you **added** after the backup is still there: merge, not replace.
+      4. Image management: `dir flash:` on R1, then copy the image to the server (`copy flash: tftp:`, choose the .bin file) and back under a new name. Point the boot loader at it: `boot system flash:<newname>`, `copy run start`, `show running-config | include boot`.
+      5. Write down the SCP equivalents of each command you typed (for example `copy running-config scp://backup@10.10.10.20/R1-backup.cfg`).
+
+      ### Verify
+
+      ```text
+      R1#dir flash:
+      Directory of flash:/
+          3  -rw-   486899872  <no date>  isr4300-universalk9.16.09.04.SPA.bin
+      R1#show running-config | include boot
+      boot system flash:isr4300-copy.bin
+      R1#show version | include image
+      System image file is "bootflash:isr4300-universalk9.16.09.04.SPA.bin"
+      ```
+
+      ### Break it and fix it
+
+      1. `boot system flash:doesnotexist.bin`, save, reload.
+      2. Turn off the TFTP service and try the backup again.
+
+      ### Fix
+
+      1. The router cannot find the image, tries the next boot method (the first valid image in flash on most platforms) or ends in ROMmon. Always verify the filename (`dir flash:`) and the hash before reloading.
+      2. `%Error opening tftp://10.10.10.20/... (Timed out)`: the server is not answering on UDP 69. With SCP/SFTP the equivalent failure is SSH (TCP 22) not reachable or authentication failing.
+
+      ## Common mistakes
+
+      - Using TFTP/FTP across untrusted networks (configs travel in clear text).
+      - Expecting `copy file running-config` to replace the configuration (it merges).
+      - Rebooting onto a new image without `verify /md5` and without checking `boot system`.
+      - Forgetting `ip scp server enable` and AAA authorization when pushing files to the router.
+      - Running out of flash space halfway through a copy.
+
+      ## Exam tips
+
+      - SCP and SFTP run over SSH (TCP 22): encrypted and authenticated. TFTP UDP 69, FTP TCP 20/21: clear text.
+      - `copy running-config scp://user@host/file`; `copy scp://... flash:`.
+      - Device as SCP server: SSH + AAA authorization + `ip scp server enable`.
+      - Upgrade: copy → verify hash → `boot system` → save → reload → `show version`.
+
+  - concept: nat-pat
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 4.3 asks you to **configure NAT/PAT on IOS XE routers**. NAT lets privately addressed hosts (RFC 1918) reach the Internet and lets you publish an internal server on a public address. Expect configuration items and `show ip nat translations` output.
+
+      ### The four address terms
+
+      | Term | Meaning | Example |
+      |---|---|---|
+      | **Inside local** | inside host's real (private) address, as seen inside | 192.168.1.10 |
+      | **Inside global** | address representing the inside host to the outside (public) | 203.0.113.5 |
+      | **Outside global** | outside host's real address | 8.8.8.8 |
+      | **Outside local** | outside host's address as seen from inside (usually = outside global) | 8.8.8.8 |
+
+      "Local" = as seen from the inside; "global" = as seen from the outside. Typical NAT translates only the inside addresses.
+
+      ### Types
+
+      | Type | Mapping | Use |
+      |---|---|---|
+      | **Static NAT** | one inside local ↔ one inside global, permanent | publish a server; works for inbound connections |
+      | **Dynamic NAT** | inside locals → first free address from a **pool** of globals, one-to-one while in use | rare today; runs out when the pool is exhausted |
+      | **PAT** (NAT overload) | many inside locals → **one** global address, distinguished by **port numbers** | the standard Internet edge; ~65,000 sessions per address |
+      | Static PAT (port forwarding) | one global IP:port → one inside local IP:port | publish one service from a single public IP |
+
+      ### Configuration
+
+      **1. Mark the interfaces** (always):
+
+      ```text
+      R1(config)#interface g0/0/0
+      R1(config-if)#ip nat inside
+      R1(config-if)#interface g0/0/1
+      R1(config-if)#ip nat outside
+      ```
+
+      **2a. Static NAT:**
+
+      ```text
+      R1(config)#ip nat inside source static 192.168.1.10 203.0.113.10
+      ```
+
+      **2b. Static PAT (port forwarding):**
+
+      ```text
+      R1(config)#ip nat inside source static tcp 192.168.1.20 80 203.0.113.2 8080
+      ```
+
+      **2c. Dynamic NAT with a pool:**
+
+      ```text
+      R1(config)#access-list 1 permit 192.168.0.0 0.0.255.255
+      R1(config)#ip nat pool PUBLIC 203.0.113.16 203.0.113.30 netmask 255.255.255.240
+      R1(config)#ip nat inside source list 1 pool PUBLIC
+      ```
+
+      **2d. PAT on the outside interface (most common):**
+
+      ```text
+      R1(config)#access-list 1 permit 192.168.0.0 0.0.255.255
+      R1(config)#ip nat inside source list 1 interface g0/0/1 overload
+      ```
+
+      **PAT with a pool**: `ip nat inside source list 1 pool PUBLIC overload`.
+
+      The ACL selects which **inside local** addresses are translated (it is not a security filter here). A host not permitted by the ACL is routed untranslated, and its private source address dies on the Internet.
+
+      ### Order of operations
+
+      - **Inside → outside**: the packet is **routed first**, then translated as it leaves the `ip nat outside` interface.
+      - **Outside → inside**: the packet is **translated first** (destination inside global → inside local), then routed.
+
+      Consequences: the router needs a route toward the outside (default route), and the return traffic must arrive at the outside interface with the inside global as its destination, so the ISP must route the inside global block to you.
+
+      ### Reading the translation table
+
+      ```text
+      R1#show ip nat translations
+      Pro  Inside global       Inside local        Outside local       Outside global
+      ---  203.0.113.10        192.168.1.10        ---                 ---
+      tcp  203.0.113.2:8080    192.168.1.20:80     198.51.100.7:51544  198.51.100.7:51544
+      tcp  203.0.113.2:1029    192.168.1.51:1029   8.8.8.8:443         8.8.8.8:443
+      udp  203.0.113.2:1030    192.168.1.52:53001  1.1.1.1:53          1.1.1.1:53
+      ```
+
+      - Line 1: a static NAT entry (always present).
+      - Line 2: an outside client using the port-forward to the web server.
+      - Lines 3–4: PAT: two inside hosts share 203.0.113.2, told apart by the global port (1029, 1030). The router keeps the original source port when it is free, otherwise picks another.
+
+      `show ip nat statistics` shows inside/outside interfaces, hits, misses (a dynamic pool running out shows as misses) and the number of active translations. `clear ip nat translation *` removes dynamic entries (needed before changing some NAT config). `debug ip nat` prints each translation (lab only).
+
+      ### Troubleshooting checklist
+
+      | Symptom | Check |
+      |---|---|
+      | No translations appear | `ip nat inside`/`outside` on the right interfaces; ACL matches the inside local addresses; traffic actually arrives |
+      | Some hosts translate, others not | ACL covers only part of the inside range |
+      | Translations exist but no replies | no route back to the inside global on the ISP side; wrong outside interface in the `overload` command; upstream ACL |
+      | Dynamic NAT: later users fail | pool exhausted (misses in statistics); use overload |
+      | Inbound to server fails | missing static entry, wrong port, or an ACL on the outside interface |
+
+      ### NAT and security
+
+      NAT hides internal addressing and, with PAT, blocks unsolicited inbound connections as a side effect, but it is **not** a firewall. IPv6 normally needs no NAT (global addresses everywhere), and filtering is done with ACLs/firewalls.
+
+      ## Example
+
+      Hosts in 10.1.0.0/16 cannot reach the Internet after a NAT change. Config excerpt:
+
+      ```text
+      interface GigabitEthernet0/0/0
+       ip address 10.1.0.1 255.255.0.0
+       ip nat outside
+      interface GigabitEthernet0/0/1
+       ip address 203.0.113.2 255.255.255.252
+       ip nat inside
+      access-list 1 permit 10.1.0.0 0.0.255.255
+      ip nat inside source list 1 interface GigabitEthernet0/0/1 overload
+      ip route 0.0.0.0 0.0.0.0 203.0.113.1
+      ```
+
+      The inside/outside labels are swapped: the LAN (G0/0/0) is marked outside and the ISP link inside. Packets from the LAN arrive on an "outside" interface, so the inside-source rule never matches; `show ip nat translations` stays empty. Fix: `ip nat inside` on G0/0/0 and `ip nat outside` on G0/0/1. Then `show ip nat translations` fills with `203.0.113.2:<port>` entries.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `ip nat inside` / `ip nat outside` | Mark interfaces |
+      | `ip nat inside source static L G` | Static NAT |
+      | `ip nat inside source static tcp L lport G gport` | Port forwarding |
+      | `ip nat pool NAME first last netmask M` | Pool of inside globals |
+      | `ip nat inside source list ACL pool NAME [overload]` | Dynamic NAT / PAT with a pool |
+      | `ip nat inside source list ACL interface INT overload` | PAT on the outside interface |
+      | `show ip nat translations [verbose]` | Translation table |
+      | `show ip nat statistics` | Interfaces, hits, misses, counts |
+      | `clear ip nat translation *` | Clear dynamic translations |
+      | `debug ip nat` | Live translations (lab) |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+          PC1 ─┐                                                      ┌── WEB-EXT (Server-PT 198.51.100.80)
+          PC2 ─┼─ SW1 ── G0/0/0 [R1 edge] G0/0/1 ── 203.0.113.0/29 ── G0/0/0 [ISP] G0/0/1 ──┘
+          WEB-INT (Server-PT, HTTP) ┘
+          LAN 192.168.1.0/24                                   ISP Lo0 8.8.8.8
+      ```
+
+      ### Addressing
+
+      | Device | Interface | Address |
+      |---|---|---|
+      | R1 | G0/0/0 | 192.168.1.1/24 (inside) |
+      | R1 | G0/0/1 | 203.0.113.2/29 (outside) |
+      | ISP | G0/0/0 / G0/0/1 / Lo0 | 203.0.113.1/29 / 198.51.100.1/24 / 8.8.8.8/32 |
+      | PC1, PC2 | NIC | 192.168.1.11, .12 /24, gw .1 |
+      | WEB-INT | NIC | 192.168.1.20/24, gw .1 |
+      | WEB-EXT | NIC | 198.51.100.80/24, gw 198.51.100.1 |
+
+      The ISP routes 203.0.113.0/29 to you but knows nothing about 192.168.1.0/24.
+
+      ### Tasks
+
+      1. Address everything. R1: `ip route 0.0.0.0 0.0.0.0 203.0.113.1`. ISP: no route to 192.168.1.0/24 (on purpose).
+      2. From PC1 ping 198.51.100.80: fails (private source, no route back).
+      3. PAT:
+
+      ```text
+      R1(config)#interface g0/0/0
+      R1(config-if)#ip nat inside
+      R1(config-if)#interface g0/0/1
+      R1(config-if)#ip nat outside
+      R1(config-if)#exit
+      R1(config)#access-list 1 permit 192.168.1.0 0.0.0.255
+      R1(config)#ip nat inside source list 1 interface g0/0/1 overload
+      ```
+
+      Ping again from PC1 and PC2, browse to http://198.51.100.80 from both, then `show ip nat translations`.
+      4. Static NAT for WEB-INT so it is reachable from outside at 203.0.113.5: `ip nat inside source static 192.168.1.20 203.0.113.5`. From WEB-EXT browse to http://203.0.113.5.
+      5. Replace it with port forwarding on the router's own address: `no ip nat inside source static 192.168.1.20 203.0.113.5`, then `ip nat inside source static tcp 192.168.1.20 80 203.0.113.2 8080`. Browse to http://203.0.113.2:8080 from WEB-EXT.
+      6. Dynamic NAT experiment: remove the overload rule, create `ip nat pool TWO 203.0.113.3 203.0.113.4 netmask 255.255.255.248` and `ip nat inside source list 1 pool TWO` (no overload). Generate traffic from PC1, PC2 and WEB-INT. The third host fails; `show ip nat statistics` shows misses. Restore PAT.
+
+      ### Verify
+
+      ```text
+      R1#show ip nat translations
+      Pro  Inside global      Inside local       Outside local      Outside global
+      icmp 203.0.113.2:1      192.168.1.11:1     198.51.100.80:1    198.51.100.80:1
+      icmp 203.0.113.2:2      192.168.1.12:1     198.51.100.80:1    198.51.100.80:2
+      tcp  203.0.113.2:1025   192.168.1.11:1025  198.51.100.80:80   198.51.100.80:80
+      R1#show ip nat statistics
+      Total active translations: 3 (0 static, 3 dynamic; 3 extended)
+      Outside interfaces:
+        GigabitEthernet0/0/1
+      Inside interfaces:
+        GigabitEthernet0/0/0
+      Hits: 24  Misses: 0
+      ```
+
+      ### Break it and fix it
+
+      1. Change ACL 1 to `permit 192.168.1.0 0.0.0.127` (remove the old line first). Which hosts still reach the Internet?
+      2. Remove `ip nat outside` from G0/0/1.
+      3. Add a second LAN 192.168.2.0/24 on G0/0/2 with a PC, mark it `ip nat inside`, but do not change ACL 1.
+
+      ### Fix
+
+      1. Only .1–.127 are translated: PC1 and PC2 (.11, .12) and WEB-INT (.20) still work, but a host at .150 would not. Make the ACL match the whole inside range.
+      2. No outside interface → no translation; packets leave with private sources and replies never return. Re-add it.
+      3. The new LAN is not permitted by ACL 1, so it is not translated: add `access-list 1 permit 192.168.2.0 0.0.0.255`.
+
+      ## Common mistakes
+
+      - Swapping `ip nat inside` and `ip nat outside`.
+      - An ACL that does not match the inside local range (or matching the global addresses instead).
+      - Forgetting `overload`, so only as many hosts as pool addresses can connect.
+      - Using a pool address range the ISP does not route to you.
+      - Forgetting the default route toward the ISP (NAT happens after routing outbound).
+      - Expecting NAT to replace a firewall.
+
+      ## Exam tips
+
+      - Inside local = private real address; inside global = public address representing it.
+      - PAT = `overload`, many-to-one by port. Static NAT = one-to-one, inbound-capable.
+      - Outbound: route then translate. Inbound: translate then route.
+      - `show ip nat translations`, `show ip nat statistics` (misses = pool exhausted), `clear ip nat translation *`.
+
+  - concept: dns-records
+    body_md: |
+      ## Key ideas
+
+      CCNA v2.0 topic 4.4 asks you to **diagnose issues with DNS records (A, AAAA, CNAME, MX, NS and PTR)** that affect host, web application and mail server access by name. When "the network is down" but pings by IP work, DNS is usually the cause.
+
+      ### How resolution works
+
+      1. An application asks the host's **stub resolver** for `www.example.com`.
+      2. The host checks its **cache** (and the hosts file). If missing, it asks its configured **DNS server** (a **recursive resolver**, from DHCP or static config).
+      3. The recursive resolver checks its cache; if needed it walks the hierarchy: **root servers** → the **TLD servers** for `.com` → the **authoritative servers** for `example.com`, which return the record.
+      4. The answer is cached by the resolver and the host for the record's **TTL** (seconds).
+
+      DNS uses **UDP 53** for ordinary queries and **TCP 53** for zone transfers and responses too large for UDP.
+
+      A **zone** (e.g. `example.com`) is held on authoritative servers: a primary and one or more secondaries (which copy the zone by zone transfer). The **SOA** record holds zone parameters (serial number, refresh timers, and the negative-cache TTL).
+
+      ### Record types
+
+      | Type | Maps | Example | Notes |
+      |---|---|---|---|
+      | **A** | name → IPv4 | `www  A  203.0.113.80` | |
+      | **AAAA** | name → IPv6 | `www  AAAA  2001:db8:80::80` | dual-stack clients may prefer it |
+      | **CNAME** | alias → canonical name | `shop  CNAME  www.example.com.` | the resolver then looks up the target's A/AAAA. A name with a CNAME can have **no other records**, so a CNAME cannot sit at the zone apex (`example.com` itself) |
+      | **MX** | domain → mail server **name** + preference | `example.com.  MX 10 mail1.example.com.` and `MX 20 mail2...` | **lower preference = preferred**. Must point to a name that has an A/AAAA record, **not** to an IP or a CNAME |
+      | **NS** | zone → its authoritative name servers | `example.com.  NS  ns1.example.com.` | delegation; parent zone holds matching NS records (+ glue A records) |
+      | **PTR** | IP → name (reverse) | `80.113.0.203.in-addr.arpa.  PTR  www.example.com.` | reverse zone; octets reversed under `in-addr.arpa`; IPv6 uses nibbles under `ip6.arpa` |
+      | SOA | zone authority info | | one per zone |
+      | TXT | text | SPF, DKIM, domain verification | |
+
+      ### Responses you will see
+
+      | Result | Meaning |
+      |---|---|
+      | Answer with records | resolved |
+      | **NXDOMAIN** | the name does not exist (authoritative "no such name"). Cached for the SOA negative TTL |
+      | **NOERROR, no answer** (NODATA) | the name exists but has no record of the requested type (e.g. asked AAAA, only A exists) |
+      | **SERVFAIL** | the resolver could not get an answer (authoritative servers unreachable, DNSSEC failure, broken delegation) |
+      | Timeout | the DNS server itself is unreachable (wrong server IP, UDP 53 blocked) |
+      | "Non-authoritative answer" | normal: came from a resolver's cache, not the zone owner |
+
+      ### Tools
+
+      ```text
+      C:\> nslookup www.example.com
+      Server:  dns1.corp.local
+      Address: 10.10.10.53
+      Non-authoritative answer:
+      Name:    www.example.com
+      Address: 203.0.113.80
+
+      C:\> nslookup -type=mx example.com
+      example.com  MX preference = 10, mail exchanger = mail1.example.com
+      example.com  MX preference = 20, mail exchanger = mail2.example.com
+
+      $ dig shop.example.com +noall +answer
+      shop.example.com.   300  IN  CNAME  www.example.com.
+      www.example.com.    300  IN  A      203.0.113.80
+
+      $ dig -x 203.0.113.80 +short
+      www.example.com.
+      ```
+
+      `nslookup name server` queries a specific server (useful to compare the internal resolver with a public one). `dig @8.8.8.8 example.com NS` asks for the NS records via Google DNS. On Windows, `ipconfig /displaydns` and `ipconfig /flushdns` show and clear the local cache.
+
+      ### Diagnosing common faults
+
+      | Symptom | Record problem |
+      |---|---|
+      | Website works by IP, not by name | missing/wrong **A** record, or the client uses the wrong DNS server |
+      | Works for IPv4-only clients, slow or broken for dual-stack | wrong or stale **AAAA** record pointing to an unreachable IPv6 address |
+      | Alias fails, canonical name works | **CNAME** points to a misspelled or non-existent target |
+      | Mail to `@example.com` not delivered | **MX** missing, MX target has no A record, MX points at a CNAME/IP, or wrong preference sends mail to an old server first |
+      | Whole domain fails from outside, works inside | **NS** delegation wrong at the parent, or the listed name servers do not answer (lame delegation) |
+      | Mail rejected as spam; logs show IPs not names | missing **PTR** for the mail server's public IP |
+      | Changed a record but some users still reach the old IP | **TTL** not expired yet (caches); lower the TTL before planned changes |
+      | Internal names fail on some PCs | those PCs use a public DNS server that does not know the internal zone |
+
+      ### DNS on IOS
+
+      ```text
+      R1(config)#ip domain-lookup            ! default on
+      R1(config)#ip name-server 10.10.10.53 8.8.8.8
+      R1(config)#ip domain-name corp.local    ! appended to unqualified names
+      R1(config)#ip host R2 10.0.12.2         ! static local entry
+      R1(config)#ip dns server                ! router answers DNS queries (small sites)
+      ```
+
+      `show hosts` lists the name cache and static entries. Remember `no ip domain-lookup` stops typos from being resolved, but also stops `ping www.example.com` from working on the router.
+
+      ## Example
+
+      Users report: the website `www.example.com` works, `shop.example.com` does not, and nobody receives external e-mail. The zone contains:
+
+      ```text
+      www    300  A      203.0.113.80
+      shop   300  CNAME  ww.example.com.
+      @      3600 MX 10  203.0.113.25
+      mail   3600 A      203.0.113.25
+      ```
+
+      1. `shop` is a CNAME to `ww.example.com.` (typo); that name does not exist → NXDOMAIN for shop. Fix: `shop CNAME www.example.com.`
+      2. The MX points to an **IP address**, which is invalid: MX must name a host. Fix: `@ MX 10 mail.example.com.` (which has an A record).
+      3. Also check that `25.113.0.203.in-addr.arpa` has a PTR to `mail.example.com` (set by whoever owns the IP block, often the ISP), or other mail servers may reject the mail.
+
+      ## IOS commands
+
+      | Command | Purpose |
+      |---|---|
+      | `ip name-server A [B]` | DNS servers the router uses |
+      | `ip domain-lookup` / `no ip domain-lookup` | Enable/disable resolution on the router |
+      | `ip domain-name D` | Default domain |
+      | `ip host NAME IP` | Static host entry |
+      | `ip dns server` | Router as DNS server/forwarder |
+      | `show hosts` | Name cache and static entries |
+      | `nslookup`, `dig`, `ipconfig /displaydns`, `/flushdns` | Host-side tools |
+
+      ## Lab (Packet Tracer)
+
+      ### Topology
+
+      ```text
+          PC1 ── SW1 ── G0/0/0 [R1] G0/0/1 ── SW2 ── DNS-SRV (Server-PT: DNS)
+                                                  ├── WEB-SRV (Server-PT: HTTP)
+                                                  └── MAIL-SRV (Server-PT: EMAIL)
+          LAN-A 192.168.1.0/24                    LAN-B 10.10.10.0/24
+      ```
+
+      ### Addressing
+
+      | Device | Address | Gateway | DNS |
+      |---|---|---|---|
+      | R1 G0/0/0 / G0/0/1 | 192.168.1.1/24 / 10.10.10.1/24 | — | — |
+      | PC1 | 192.168.1.11/24 | 192.168.1.1 | 10.10.10.53 |
+      | DNS-SRV | 10.10.10.53/24 | 10.10.10.1 | — |
+      | WEB-SRV | 10.10.10.80/24 | 10.10.10.1 | 10.10.10.53 |
+      | MAIL-SRV | 10.10.10.25/24 | 10.10.10.1 | 10.10.10.53 |
+
+      ### Tasks
+
+      1. Address everything; ping WEB-SRV by IP from PC1.
+      2. DNS-SRV → Services → DNS: **On**. Add records:
+
+      | Name | Type | Value |
+      |---|---|---|
+      | www.lab.local | A Record | 10.10.10.80 |
+      | shop.lab.local | CNAME | www.lab.local |
+      | mail.lab.local | A Record | 10.10.10.25 |
+      | lab.local | MX Record | mail.lab.local (preference 10) |
+      | lab.local | NS Record | dns.lab.local |
+      | dns.lab.local | A Record | 10.10.10.53 |
+
+      3. From PC1: `nslookup www.lab.local`, `nslookup shop.lab.local`, then browse to http://shop.lab.local.
+      4. Mail: MAIL-SRV → Services → EMAIL: domain `lab.local`, users `alice` and `bob`. On PC1 Desktop → Email: configure alice@lab.local with incoming/outgoing server `mail.lab.local`; send to bob@lab.local and check delivery from another PC configured as bob.
+      5. Router as a client: R1 `ip name-server 10.10.10.53`, `ip domain-lookup`, then `ping www.lab.local` from R1.
+
+      ### Verify
+
+      ```text
+      C:\>nslookup shop.lab.local
+      Server: [10.10.10.53]
+      Address: 10.10.10.53
+      Non-authoritative answer:
+      Name: www.lab.local
+      Address: 10.10.10.80
+      Aliases: shop.lab.local
+      ```
+
+      > **Packet Tracer note:** PT's DNS server supports A, CNAME, NS, SOA and MX records (AAAA support depends on the version) and does not support PTR/reverse zones. Practise PTR and AAAA with `nslookup` and `dig -x` against public names on your own computer (for example `dig -x 8.8.8.8 +short`, `dig AAAA www.cisco.com`).
+
+      ### Break it and fix it
+
+      1. Change the CNAME target to `ww.lab.local`. Browse to shop.lab.local.
+      2. Delete the A record for mail.lab.local (keep the MX). Send mail from alice to bob.
+      3. Set PC1's DNS server to 10.10.10.99 (nothing there). Ping www.lab.local and 10.10.10.80.
+
+      ### Fix
+
+      1. The CNAME points to a non-existent name: the alias fails while www still works. Fix the target.
+      2. The MX names a host that does not resolve, so the mail client cannot find the server. An MX target needs an A (or AAAA) record.
+      3. Name lookups time out while IP pings work: the client's DNS server is wrong or unreachable. Fix the client setting (or the DHCP pool's `dns-server`).
+
+      ## Common mistakes
+
+      - Pointing an MX record at an IP address or at a CNAME.
+      - Putting a CNAME at the zone apex or alongside other records for the same name.
+      - Forgetting the trailing dot in zone files (`www.example.com` without the dot becomes `www.example.com.example.com.`).
+      - Changing a record with a long TTL and expecting everyone to see it immediately.
+      - Reading MX preference backwards (lower wins).
+      - Troubleshooting DNS when the real issue is the client using the wrong DNS server.
+
+      ## Exam tips
+
+      - A = IPv4, AAAA = IPv6, CNAME = alias, MX = mail (lower preference wins, points to a name), NS = authoritative servers, PTR = reverse (`in-addr.arpa`, reversed octets).
+      - NXDOMAIN = name does not exist; SERVFAIL = resolver could not get an answer; timeout = server unreachable.
+      - UDP 53 for queries, TCP 53 for zone transfers/large answers.
+      - Works by IP but not by name → DNS (record or client's server).
+
+questions:
+  # ── device-access-aaa ────────────────────────────────────
+  - c: device-access-aaa
+    d: 1
+    f: concept-check
+    q: |
+      Which transport and port does TACACS+ use?
+    a: TCP port 49
+    x: [UDP port 1812, UDP port 49, TCP port 1645]
+    why: |
+      TACACS+ runs over TCP 49. RADIUS uses UDP 1812/1813 (legacy 1645/1646).
+  - c: device-access-aaa
+    d: 1
+    f: concept-check
+    q: |
+      Which statement compares TACACS+ and RADIUS correctly?
+    a: TACACS+ encrypts the whole payload; RADIUS encrypts only the password
+    x:
+      - RADIUS encrypts the whole payload; TACACS+ encrypts only the password
+      - Both encrypt only the password
+      - Neither encrypts anything; both rely on IPsec
+    why: |
+      TACACS+ encrypts the entire body of each packet, while RADIUS hides only the user password field. That, plus separate authorization, makes TACACS+ the usual choice for device administration.
+  - c: device-access-aaa
+    d: 1
+    f: command-choice
+    q: |
+      Which line configuration allows only SSH for remote logins and uses the local user database?
+    a: login local and transport input ssh
+    x: [login and transport input all, login local and transport input telnet, password cisco and transport input ssh]
+    why: |
+      `login local` checks the username database, and `transport input ssh` refuses Telnet. A line password with plain `login` has no usernames, which SSH needs.
+  - c: device-access-aaa
+    d: 1
+    f: concept-check
+    q: |
+      What does `service password-encryption` do?
+    a: "It obfuscates clear-text passwords with reversible type 7 encoding"
+    x:
+      - "It hashes every password with scrypt (type 9)"
+      - "It encrypts the whole configuration file in NVRAM with AES-256 keys"
+      - "It forces users to choose stronger, longer passwords"
+    why: |
+      It converts type 0 passwords to type 7, which tools reverse instantly; it only stops casual shoulder-surfing. Use `secret` commands for real hashing.
+  - c: device-access-aaa
+    d: 2
+    f: troubleshooting
+    q: |
+      `crypto key generate rsa` on a new switch fails with "Please define a hostname other than Switch". What else will it need before the keys can be generated?
+    a: "A domain name, configured with ip domain-name"
+    x:
+      - "An SVI with an IP address in the management VLAN"
+      - "A local user with privilege 15"
+      - "The ip ssh version 2 command"
+    why: |
+      RSA keys are named hostname.domain, so both a non-default hostname and `ip domain-name` are needed. An IP address and users are needed to use SSH, not to create the keys, and `ip ssh version 2` comes afterwards.
+  - c: device-access-aaa
+    d: 2
+    f: troubleshooting
+    q: |
+      R1 has `aaa authentication login default group tacacs+ local`. The TACACS+ server is up and reachable. User `breakglass` exists only in R1's local database. What happens when breakglass logs in over SSH?
+    a: Login fails, because the server rejects the user and local is not tried
+    x:
+      - Login succeeds, because local is checked after TACACS+
+      - Login succeeds, because local users always take priority
+      - Login fails, because local accounts are disabled by aaa new-model
+    why: |
+      The next method in a list is used only when the previous one returns an error, such as no response. A reachable server that answers "reject" ends the attempt, so local accounts work only while the server is unreachable.
+  - c: device-access-aaa
+    d: 2
+    f: concept-check
+    q: |
+      Why is TACACS+ usually preferred over RADIUS for administrators logging in to routers and switches?
+    a: "It separates authorization, allowing per-command control and accounting"
+    x:
+      - "It uses UDP instead of TCP, which makes administrator logins faster"
+      - "It is the only AAA protocol supported on IOS XE devices"
+      - "It does not need a shared key between device and server"
+    why: |
+      TACACS+ handles authentication, authorization and accounting separately, so a server can approve or deny each command and log it, and it encrypts the whole session. It uses TCP and a shared key, and IOS XE supports both protocols.
+  - c: device-access-aaa
+    d: 2
+    f: command-choice
+    q: |
+      Which command creates a local administrator with full privileges and the strongest hash type available on IOS XE?
+    a: "username admin privilege 15 algorithm-type scrypt secret P@ss"
+    x:
+      - "username admin privilege 15 password P@ss"
+      - "username admin privilege 1 algorithm-type sha256 secret P@ss"
+      - "enable password level 15 P@ss"
+    why: |
+      `algorithm-type scrypt` with `secret` stores a type 9 hash, and privilege 15 gives full access at login. `password` stores clear or type 7 text, and privilege 1 is user EXEC only.
+  - c: device-access-aaa
+    d: 2
+    f: troubleshooting
+    q: |
+      SSH to a switch works on some attempts and fails on others, and Telnet sometimes succeeds. The config shows `line vty 0 4` with `transport input ssh` and `login local`, and nothing else for VTY lines. The switch has VTY lines 0-15. What is wrong?
+    a: "VTY lines 5-15 still allow Telnet and use other login settings"
+    x:
+      - "SSH version 1 is still enabled on lines 0-4"
+      - "The RSA key is too short to support multiple SSH sessions at once"
+      - "login local works only on line 0"
+    why: |
+      Only lines 0-4 were hardened; sessions that land on lines 5-15 use their defaults, which can permit Telnet. Configure `line vty 0 15` the same way.
+  - c: device-access-aaa
+    d: 3
+    f: troubleshooting
+    q: |
+      A new router's VTY lines have `password cisco`, `login` and `transport input telnet`. Over Telnet, an engineer enters `aaa new-model` and saves. No local users and no AAA servers exist. After logging out, they cannot Telnet back in. Why?
+    a: "With AAA on and no login list, VTY lines use the empty local user database"
+    x:
+      - "aaa new-model disables Telnet on the VTY lines until an AAA server is defined"
+      - "The VTY line password was erased when aaa new-model was entered"
+      - "The VTY lines now require TACACS+ by default"
+    why: |
+      Once `aaa new-model` is on, line passwords are no longer used. With no `aaa authentication login default` list, VTY logins are checked against the local database, which is empty. The line password is still in the configuration, only ignored. Create a local user (and a login list) before enabling AAA.
+  - c: device-access-aaa
+    d: 3
+    f: command-choice
+    q: |
+      Requirement: VTY logins use TACACS+ with local fallback, while the console always uses local accounts even if the server is up. Which configuration meets it?
+    a: "default list group tacacs+ local; list CON local applied with login authentication CON on the console"
+    x:
+      - "default list local group tacacs+, applied to all lines including the console"
+      - "default list group tacacs+ local; nothing configured on the console"
+      - "default list group tacacs+; list CON group tacacs+ local applied with login authentication CON"
+    why: |
+      The default list covers the VTY lines, and a named list applied only to the console overrides it there. Leaving the console on the default would send console logins to TACACS+.
+  - c: device-access-aaa
+    d: 3
+    f: concept-check
+    q: |
+      A company wants Wi-Fi users authenticated with 802.1X against a central server, and router administrators authorized command by command. Which protocol choice is typical?
+    a: RADIUS for the Wi-Fi users, TACACS+ for the administrators
+    x:
+      - TACACS+ for the Wi-Fi users, RADIUS for the administrators
+      - RADIUS for both, because it encrypts the whole payload
+      - TACACS+ for both, because 802.1X requires TCP
+    why: |
+      802.1X network access uses RADIUS (EAP carried in RADIUS), while device administration with per-command authorization fits TACACS+. RADIUS encrypts only the password, and 802.1X does not use TACACS+.
+
+  # ── secure-file-transfer ─────────────────────────────────
+  - c: secure-file-transfer
+    d: 1
+    f: concept-check
+    q: |
+      Which protocols provide encrypted, authenticated file transfer to and from Cisco devices?
+    a: SCP and SFTP
+    x: [TFTP and FTP, TFTP and SCP, FTP and HTTP]
+    why: |
+      SCP and SFTP run over SSH, so they inherit its encryption and authentication. TFTP has no authentication and FTP sends credentials in clear text.
+  - c: secure-file-transfer
+    d: 1
+    f: concept-check
+    q: |
+      Which port do SCP and SFTP use by default?
+    a: TCP 22
+    x: [UDP 69, TCP 21, TCP 443]
+    why: |
+      Both run inside an SSH session on TCP 22. UDP 69 is TFTP, TCP 21 is FTP control and TCP 443 is HTTPS.
+  - c: secure-file-transfer
+    d: 1
+    f: command-choice
+    q: |
+      Which command backs up R1's running configuration to an SCP server at 10.10.10.20 as user netbackup?
+    a: copy running-config scp://netbackup@10.10.10.20/R1.cfg
+    x:
+      - copy scp://netbackup@10.10.10.20/R1.cfg running-config
+      - scp running-config 10.10.10.20 netbackup
+      - copy startup-config tftp://10.10.10.20/R1.cfg
+    why: |
+      `copy <source> <destination>` with the running config as the source and an scp:// URL as the destination uploads it. The reversed command would restore a file, and TFTP is not secure.
+  - c: secure-file-transfer
+    d: 1
+    f: command-choice
+    q: |
+      Which command checks that an IOS image copied to flash matches the hash published by Cisco?
+    a: verify /md5 flash:image.bin
+    x: ["show flash: md5", "dir /verify flash:image.bin", "check flash:image.bin"]
+    why: |
+      `verify /md5` (or `/sha512`) computes the file's hash so it can be compared with Cisco's published value before booting. The other commands do not exist in that form.
+  - c: secure-file-transfer
+    d: 2
+    f: troubleshooting
+    q: |
+      An engineer restores a known-good backup with `copy flash:R1-good.cfg running-config`. Afterwards, an ACL line that was added after the backup is still present. Why?
+    a: "Copying a file to the running-config merges it instead of replacing it"
+    x:
+      - "The backup file was corrupted during the copy"
+      - "Running-config changes need a reload before they take effect on the router"
+      - "ACLs are stored separately from the rest of the configuration"
+    why: |
+      IOS executes the file's commands on top of the existing configuration, so lines not mentioned in the file remain. Use `configure replace` (or copy to startup-config and reload) for a clean replacement.
+  - c: secure-file-transfer
+    d: 2
+    f: command-choice
+    q: |
+      After copying a new image to flash and verifying it, which configuration makes the router boot that image at the next reload?
+    a: "boot system flash:new-image.bin, then save the configuration"
+    x:
+      - "copy flash:new-image.bin startup-config, then reload the router"
+      - "reload flash:new-image.bin without saving"
+      - "config-register 0x2142, then reload the router"
+    why: |
+      `boot system` tells the boot loader which image to load and must be saved to the startup-config. Copying an image into the startup-config is nonsense, and 0x2142 makes the router ignore the startup-config, which is used for password recovery.
+  - c: secure-file-transfer
+    d: 2
+    f: concept-check
+    q: |
+      Why should configuration backups not be sent with TFTP across an untrusted network?
+    a: "TFTP sends files unencrypted and without authentication"
+    x:
+      - "TFTP cannot transfer files larger than 64 KB"
+      - "TFTP uses TCP port 69, which is blocked by most firewalls"
+      - "TFTP stores files in a proprietary format"
+    why: |
+      Configurations contain password hashes, keys and SNMP communities, and TFTP exposes them in clear text with no access control. TFTP uses UDP 69, not TCP.
+  - c: secure-file-transfer
+    d: 2
+    f: command-choice
+    q: |
+      Which command shows the free space and the files stored in a router's flash?
+    a: dir flash:
+    x: [show running-config flash, show boot, show storage free]
+    why: |
+      `dir flash:` lists files, sizes and bytes free (as does `show flash:`). The others are not valid commands for that.
+  - c: secure-file-transfer
+    d: 2
+    f: concept-check
+    q: |
+      Which command output confirms which IOS image the router is currently running?
+    a: show version
+    x: ["show flash:", "show startup-config", "show boot system"]
+    why: |
+      `show version` reports the image file that was booted, along with uptime and the config register. Flash may hold several images, and the startup-config only shows what is configured for the next boot.
+  - c: secure-file-transfer
+    d: 3
+    f: troubleshooting
+    q: |
+      An admin runs `scp image.bin admin@10.0.0.1:flash:image.bin` from a laptop to push a file to R1. SSH logins to R1 as admin (privilege 15) work, but the copy is refused. What is most likely missing on R1?
+    a: "ip scp server enable, with AAA authorization for exec sessions"
+    x:
+      - "ip ftp username admin"
+      - "transport input scp on the VTY lines, plus ip ssh version 2"
+      - "crypto key generate rsa modulus 512, then reload"
+    why: |
+      For R1 to act as an SCP server it needs `ip scp server enable`, plus AAA (`aaa new-model`, authentication and `aaa authorization exec`) so the user's privilege can be checked. SSH already works, so keys and VTY transport are fine.
+  - c: secure-file-transfer
+    d: 3
+    f: troubleshooting
+    q: |
+      After an upgrade, `verify /md5 flash:new.bin` returns a hash that differs from Cisco's published value. The boot system command already points at new.bin. What should the engineer do?
+    a: Delete the file, copy it again, and verify before reloading
+    x:
+      - Reload anyway; the router checks the image during boot
+      - Change the hash on Cisco's site to match
+      - Run copy running-config startup-config to fix the hash
+    why: |
+      A mismatched hash means the file is corrupt or tampered with, and booting it can leave the router in ROMmon. Recopy and verify until it matches, and only then reload.
+  - c: secure-file-transfer
+    d: 3
+    f: troubleshooting
+    q: |
+      `copy running-config scp://backup@10.10.10.20/R1.cfg` fails with a connection timeout, while `ping 10.10.10.20` succeeds from R1. What is the most likely cause?
+    a: "TCP 22 to the server is blocked or the server's SSH service is down"
+    x:
+      - "UDP 69 is blocked somewhere on the path between R1 and the server"
+      - "R1 has no default route to reach the server"
+      - "The running-config is too large to transfer with SCP"
+    why: |
+      SCP needs an SSH connection on TCP 22; a timeout with working ICMP points at a filter or a stopped SSH service. UDP 69 is TFTP, and the successful ping proves routing works.
+
+  # ── nat-pat ──────────────────────────────────────────────
+  - c: nat-pat
+    d: 1
+    f: concept-check
+    q: |
+      In NAT terminology, what is an inside global address?
+    a: "The public address that represents an inside host to the outside"
+    x:
+      - "The private address configured on the inside host"
+      - "The real address of a server on the Internet"
+      - "The address of the router's own inside interface, used as the gateway"
+    why: |
+      Inside global is how the inside host appears to the outside world (the translated public address). The host's own private address is the inside local address.
+  - c: nat-pat
+    d: 1
+    f: concept-check
+    q: |
+      What does the `overload` keyword add to a NAT configuration?
+    a: "Port address translation, so many inside hosts share one address"
+    x:
+      - "A second pool of public addresses used when the first one runs out"
+      - "Static mappings for every inside host on the network"
+      - "Translation of outside addresses as well as inside ones"
+    why: |
+      With overload (PAT), the router distinguishes sessions by port number, so thousands of hosts can share one inside global address.
+  - c: nat-pat
+    d: 1
+    f: command-choice
+    q: |
+      Which command maps inside server 192.168.1.10 permanently to public address 203.0.113.10?
+    a: ip nat inside source static 192.168.1.10 203.0.113.10
+    x:
+      - ip nat outside source static 192.168.1.10 203.0.113.10
+      - ip nat inside source static 203.0.113.10 192.168.1.10
+      - ip nat pool SERVER 192.168.1.10 203.0.113.10
+    why: |
+      Static inside NAT lists the inside local address first, then the inside global. Reversing them or using outside source changes the meaning.
+  - c: nat-pat
+    d: 1
+    f: command-choice
+    q: |
+      Which interface commands must be configured for NAT on a router whose G0/0/0 faces the LAN and G0/0/1 faces the ISP?
+    a: ip nat inside on G0/0/0 and ip nat outside on G0/0/1
+    x:
+      - ip nat outside on G0/0/0 and ip nat inside on G0/0/1
+      - ip nat enable on both interfaces
+      - ip nat inside on both interfaces
+    why: |
+      The LAN side is inside and the ISP side outside; translation happens as traffic crosses from one to the other. Swapping them stops translation.
+  - c: nat-pat
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      R1#show ip nat translations
+      Pro  Inside global      Inside local       Outside local      Outside global
+      tcp  203.0.113.2:1029   192.168.1.51:1029  8.8.8.8:443        8.8.8.8:443
+      tcp  203.0.113.2:1030   192.168.1.52:1029  8.8.8.8:443        8.8.8.8:443
+      ```
+      What kind of NAT is in use?
+    a: "PAT, with two hosts sharing 203.0.113.2 on different ports"
+    x:
+      - "Static NAT, with two permanent one-to-one mappings"
+      - "Dynamic NAT, with one public pool address handed to each host"
+      - "Outside NAT, translating Google's address"
+    why: |
+      Two inside hosts share one inside global address, distinguished by ports 1029 and 1030; the router changed the second host's source port because 1029 was already in use. Dynamic NAT without overload would give each host its own global address.
+  - c: nat-pat
+    d: 2
+    f: troubleshooting
+    q: |
+      PAT is configured with `ip nat inside source list 1 interface g0/0/1 overload` and `access-list 1 permit 192.168.1.0 0.0.0.255`. Users in 192.168.2.0/24, behind the same inside interface, cannot reach the Internet. What is the fix?
+    a: Add access-list 1 permit 192.168.2.0 0.0.0.255
+    x:
+      - Add ip nat inside on the outside interface
+      - Create a second overload rule using interface g0/0/0
+      - Add a static route to 192.168.2.0/24 on the ISP router
+    why: |
+      Only sources permitted by the NAT ACL are translated; 192.168.2.0/24 leaves with private addresses and replies never return. The ISP does not need, and will not accept, routes to private space.
+  - c: nat-pat
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      R1#show ip nat statistics
+      Total active translations: 4 (0 static, 4 dynamic; 0 extended)
+      Outside interfaces: GigabitEthernet0/0/1
+      Inside interfaces: GigabitEthernet0/0/0
+      Hits: 1532  Misses: 87
+      Dynamic mappings:
+      -- Inside Source
+      [Id: 1] access-list 1 pool PUB refcount 4
+       pool PUB: netmask 255.255.255.248
+              start 203.0.113.3 end 203.0.113.6
+              type generic, total addresses 4, allocated 4 (100%), misses 87
+      ```
+      New users cannot reach the Internet while four users can. What is the cause?
+    a: "The dynamic pool is exhausted because overload is not configured"
+    x:
+      - "The inside and outside interfaces are swapped"
+      - "The ACL does not match the inside addresses that need translating"
+      - "The router has no default route toward the ISP"
+    why: |
+      All 4 pool addresses are allocated and new sessions count as misses; without overload each host needs its own address. Adding `overload` lets everyone share the pool, and the existing hits show the interfaces and ACL work.
+  - c: nat-pat
+    d: 2
+    f: command-choice
+    q: |
+      An internal web server 192.168.1.20 listens on TCP 80. It must be reachable from the Internet at the router's single public address 203.0.113.2 on port 8080. Which command does that?
+    a: ip nat inside source static tcp 192.168.1.20 80 203.0.113.2 8080
+    x:
+      - ip nat inside source static tcp 203.0.113.2 8080 192.168.1.20 80
+      - ip nat inside source static 192.168.1.20 203.0.113.2
+      - ip nat outside source static tcp 192.168.1.20 80 203.0.113.2 8080
+    why: |
+      Static PAT (port forwarding) lists protocol, inside local IP and port, then inside global IP and port. A full static NAT would claim the whole public address, which the router needs for PAT.
+  - c: nat-pat
+    d: 2
+    f: concept-check
+    q: |
+      For a packet going from an inside host to the Internet, in which order does an IOS router perform routing and NAT?
+    a: "It routes the packet first, then translates it as it leaves the outside interface"
+    x:
+      - "It translates the source first, then routes the packet using the new address"
+      - "It translates and routes at the same time with one table lookup"
+      - "It routes using the inside global address as the source"
+    why: |
+      Inside-to-outside traffic is routed first, which is why a default route toward the ISP is required, and the source is translated on egress. Outside-to-inside traffic is translated first, then routed.
+  - c: nat-pat
+    d: 3
+    f: troubleshooting
+    q: |
+      After a NAT change, `show ip nat translations` is empty, and hosts cannot reach the Internet. Config: `interface g0/0/0` (LAN 10.1.0.1/16) `ip nat outside`; `interface g0/0/1` (ISP 203.0.113.2/30) `ip nat inside`; `ip nat inside source list 1 interface g0/0/1 overload`; ACL 1 permits 10.1.0.0 0.0.255.255. What is wrong?
+    a: The inside and outside interface roles are swapped
+    x:
+      - The ACL wildcard should be 255.255.0.0
+      - The overload rule must name the LAN interface
+      - PAT cannot be used with a /30 outside address
+    why: |
+      LAN traffic arrives on an interface marked outside, so the inside source rule never applies and no translation is created. Mark G0/0/0 inside and G0/0/1 outside; the ACL wildcard is already correct.
+  - c: nat-pat
+    d: 3
+    f: troubleshooting
+    q: |
+      Static NAT maps 192.168.1.20 to 203.0.113.5, and `show ip nat translations` lists the static entry. Outside clients that connect to 203.0.113.5 get no response, and the NAT hit counter does not increase. The ISP routes only 203.0.113.0/30 (the router's link, .2) to the company. What is the most likely cause?
+    a: "The ISP does not route 203.0.113.5 to the company, so requests never arrive"
+    x:
+      - "Static NAT works only for outbound connections from inside"
+      - "The server needs the public address configured on its NIC"
+      - "The router must use PAT, not static NAT, to accept inbound connections"
+    why: |
+      The inside global address must be routed to the company's outside interface, or the clients' packets are never delivered to the router, which is why the hit counter stays still. 203.0.113.5 is outside the /30 the ISP routes, so use an address the ISP routes to you, or port-forward on 203.0.113.2. Static NAT handles inbound connections fine.
+  - c: nat-pat
+    d: 3
+    f: concept-check
+    q: |
+      A host 192.168.1.50 sends to 8.8.8.8 through a PAT router whose outside address is 203.0.113.2. What does 8.8.8.8 see as the source address, and what destination does its reply carry?
+    a: "Source 203.0.113.2; the reply goes to 203.0.113.2 and the router translates it back"
+    x:
+      - "Source 192.168.1.50; the reply goes to 192.168.1.50 directly"
+      - "Source 203.0.113.2; the reply goes straight to 192.168.1.50 because PAT records it"
+      - "Source 192.168.1.50; the router rewrites only the destination of the reply"
+    why: |
+      PAT rewrites the private source to the inside global address (and a port), so the server replies to 203.0.113.2. The router matches the port in its translation table and rewrites the destination back to 192.168.1.50. Private addresses never appear on the Internet.
+
+  # ── dns-records ──────────────────────────────────────────
+  - c: dns-records
+    d: 1
+    f: concept-check
+    q: |
+      Which DNS record type maps a name to an IPv6 address?
+    a: AAAA
+    x: [A, PTR, CNAME]
+    why: |
+      AAAA records hold IPv6 addresses, A records IPv4. PTR maps an address back to a name, and CNAME creates an alias.
+  - c: dns-records
+    d: 1
+    f: concept-check
+    q: |
+      What does an MX record specify?
+    a: "The mail server name for a domain, with a preference value"
+    x:
+      - "The IPv4 address of the domain's web server"
+      - "The authoritative name servers for the domain"
+      - "The reverse lookup name for the mail server's IP address"
+    why: |
+      MX records list the hosts that accept mail for a domain, each with a preference, where lower is preferred. NS lists authoritative servers, and PTR handles reverse lookups.
+  - c: dns-records
+    d: 1
+    f: concept-check
+    q: |
+      Which record type is used for reverse lookups, such as finding the name for 203.0.113.80?
+    a: PTR
+    x: [NS, CNAME, SOA]
+    why: |
+      PTR records in the `in-addr.arpa` zone (here 80.113.0.203.in-addr.arpa) map addresses to names. NS, CNAME and SOA serve other purposes.
+  - c: dns-records
+    d: 1
+    f: concept-check
+    q: |
+      Which transport does DNS normally use for ordinary name queries?
+    a: UDP port 53
+    x: [TCP port 25, UDP port 69, TCP port 443 only]
+    why: |
+      Standard queries use UDP 53; TCP 53 is used for zone transfers and large responses. TCP 25 is SMTP and UDP 69 is TFTP.
+  - c: dns-records
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      C:\> nslookup -type=mx example.com
+      example.com  MX preference = 20, mail exchanger = mx-b.example.com
+      example.com  MX preference = 10, mail exchanger = mx-a.example.com
+      ```
+      Which server do sending mail servers try first?
+    a: mx-a.example.com, because preference 10 is lower
+    x:
+      - mx-b.example.com, because preference 20 is higher
+      - mx-b.example.com, because it is listed first
+      - Both equally, because MX records load-balance
+    why: |
+      Senders try the MX with the lowest preference value first and fall back to higher values; the order in the output does not matter. Equal preferences would share the load.
+  - c: dns-records
+    d: 2
+    f: troubleshooting
+    q: |
+      `www.example.com` loads, but `shop.example.com` returns NXDOMAIN. The zone has `shop CNAME ww.example.com.` and `www A 203.0.113.80`. What is the fix?
+    a: Point the CNAME at www.example.com.
+    x:
+      - Add an MX record for shop.example.com
+      - Add a PTR record for 203.0.113.80
+      - Change the A record's TTL to 0
+    why: |
+      The alias points to a misspelled name that does not exist, so resolution of the target fails. MX and PTR records do not affect web name resolution.
+  - c: dns-records
+    d: 2
+    f: troubleshooting
+    q: |
+      External mail to `@example.com` is not delivered. The zone contains `example.com. MX 10 203.0.113.25`. What is wrong?
+    a: An MX record must point to a host name, not an IP address
+    x:
+      - The preference value must be 0 for a single mail server
+      - MX records must be paired with a CNAME
+      - The MX record needs a TTL of at least one day
+    why: |
+      MX targets are host names that must have their own A or AAAA records; an IP address in the MX field is invalid. Point it at, say, mail.example.com with an A record for 203.0.113.25.
+  - c: dns-records
+    d: 2
+    f: output-reading
+    q: |
+      ```text
+      $ dig api.example.com AAAA +noall +comments
+      ;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4120
+      ;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+      ```
+      What does this response mean?
+    a: The name exists but has no AAAA record
+    x:
+      - The name does not exist in the zone
+      - The DNS server could not reach the authoritative servers
+      - The query timed out and returned an empty answer
+    why: |
+      NOERROR with zero answers (NODATA) means the name exists but there is no record of the requested type. A non-existent name returns NXDOMAIN, and resolver failures return SERVFAIL.
+  - c: dns-records
+    d: 2
+    f: troubleshooting
+    q: |
+      A web server moved from 203.0.113.80 to 203.0.113.90 and its A record was updated an hour ago. Some users still reach the old address while others reach the new one. The record's TTL was 86400. What explains this?
+    a: "Resolvers cached the old record and will keep it until the TTL expires"
+    x:
+      - "The PTR record still points to the old address"
+      - "The NS records for the zone point to the wrong servers"
+      - "The CNAME for the server was not updated at the same time as the A record"
+    why: |
+      Caches may hold the old A record for up to 24 hours (86400 s) after they fetched it. Lower the TTL well before a planned change.
+  - c: dns-records
+    d: 3
+    f: troubleshooting
+    q: |
+      Dual-stack laptops take 20 seconds to open `portal.example.com`, while IPv4-only laptops open it instantly. `dig` shows an A record of 203.0.113.70 and an AAAA record of 2001:db8:70::70, and the server has no IPv6 address configured anymore. What is the fix?
+    a: Remove or correct the stale AAAA record
+    x:
+      - Add a PTR record for 203.0.113.70
+      - Replace the A record with a CNAME
+      - Lower the MX preference for portal.example.com
+    why: |
+      Dual-stack clients try the AAAA address first and wait for it to fail before falling back to IPv4. Fixing the stale AAAA record removes the delay; PTR, CNAME and MX changes do not affect this lookup.
+  - c: dns-records
+    d: 3
+    f: troubleshooting
+    q: |
+      `intranet.corp.local` resolves on desktops but not on Wi-Fi laptops, which can reach the intranet server by IP. `ipconfig /all` on a laptop shows DNS server 8.8.8.8, while desktops show 10.10.10.53. Where should the fix be made?
+    a: "The DNS server option in the Wi-Fi DHCP scope, pointing at 10.10.10.53"
+    x:
+      - "An A record for intranet.corp.local on 8.8.8.8"
+      - "A PTR record for the intranet server's address in the reverse zone"
+      - "The MX record for corp.local on the internal server"
+    why: |
+      The laptops are told to use a public resolver that cannot know the private zone, so the client setting from DHCP is the problem. You cannot add records to Google's DNS, and PTR or MX records do not affect forward lookups.
+  - c: dns-records
+    d: 3
+    f: troubleshooting
+    q: |
+      An outbound mail server's messages are rejected by several recipients with "cannot resolve your address to a name". The server's public IP is 198.51.100.25, and its A and MX records are correct. What is missing?
+    a: "A PTR record for 198.51.100.25 in the reverse zone"
+    x:
+      - "A second MX record with a higher preference value"
+      - "An AAAA record for the mail server"
+      - "A CNAME from mail to the domain apex"
+    why: |
+      Many mail servers perform a reverse lookup on the connecting IP and reject senders without a matching PTR (25.100.51.198.in-addr.arpa). Forward records such as MX, A and AAAA do not satisfy a reverse check.

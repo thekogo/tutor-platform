@@ -1,0 +1,29 @@
+type: calculator
+title: "ลองปรับ: จ่าย premium ได้สูงสุดเท่าไร"
+description: >-
+  ดีลซื้อบริษัทที่มีมูลค่าเดี่ยว 800 ล้านบาท ปรับราคาเสนอ synergy ต่อปี และอัตราคิดลด แล้วดูว่า synergy คุ้ม premium กับค่าดีลหรือไม่
+config:
+  inputs:
+    - {id: bid, kind: range, label: ราคาเสนอ, min: 800, max: 1400, step: 20, default: 1040, unit: " ล้านบาท"}
+    - {id: syn, kind: range, label: synergy ต่อปีหลังภาษี, min: 0, max: 80, step: 5, default: 40, unit: " ล้านบาท"}
+    - {id: k, kind: range, label: อัตราคิดลด, min: 6, max: 16, step: 1, default: 10, unit: "%"}
+  values:
+    - {id: pv, label: PV ของ synergy, formula: syn / (k / 100), unit: " ล้านบาท"}
+    - {id: prem, label: premium, formula: bid - 800, unit: " ล้านบาท"}
+    - {id: npv, label: NPV ของผู้ซื้อ, formula: pv - prem - 60, unit: " ล้านบาท"}
+    - {id: top, label: ราคาสูงสุดที่ควรเสนอ, formula: 740 + pv, unit: " ล้านบาท"}
+  chart:
+    kind: bar
+    label: สิ่งที่ได้เทียบกับสิ่งที่จ่ายเพิ่ม
+    unit: " ล้านบาท"
+    highlight: จ่ายเพิ่ม
+    bars:
+      - {label: PV ของ synergy, to: pv}
+      - {label: premium + ค่าดีล 60, to: prem + 60, highlight: 1}
+  messages:
+    - {when: npv < 0, tone: error, text: "ผู้ซื้อเสีย {{npv}} มูลค่าย้ายไปอยู่กับผู้ถือหุ้นของเป้าหมายหมด ไม่ควรเสนอเกิน {{top}}"}
+    - {when: npv < 50, tone: info, text: "แทบไม่เหลือให้ผู้ซื้อ synergy พลาดเป้าเล็กน้อยดีลก็ติดลบ"}
+    - {tone: ok, text: "ดีลเพิ่มมูลค่าให้ผู้ซื้อ {{npv}} ถ้า synergy เกิดจริงตามคาด ลองลดเหลือ 25 ล้านบาทแล้วดูผล"}
+cases:
+  - {values: {pv: 400, prem: 240, npv: 100, top: 1140}, tone: ok}
+  - {with: {syn: 25}, values: {pv: 250, npv: -50}, tone: error}

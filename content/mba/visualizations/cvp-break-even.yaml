@@ -1,0 +1,38 @@
+type: calculator
+title: "ลองปรับ: จุดคุ้มทุนขยับอย่างไร"
+description: >-
+  กราฟรายได้รวมกับต้นทุนรวมตามจำนวนขวดที่ขาย ปรับราคา ต้นทุนผันแปร ต้นทุนคงที่ และจำนวนที่ขายได้
+  แล้วดูจุดคุ้มทุน กำไร ส่วนเผื่อความปลอดภัย และ DOL ตัวเลขเริ่มต้นเป็นของครัวบ้านสวนในตัวอย่าง
+config:
+  inputs:
+    - {id: price, kind: range, label: ราคาขายต่อขวด, min: 90, max: 150, step: 5, default: 120, unit: " บาท"}
+    - {id: vc, kind: range, label: ต้นทุนผันแปรต่อขวด, min: 40, max: 85, step: 1, default: 72, unit: " บาท"}
+    - {id: fixed, kind: range, label: ต้นทุนคงที่ทั้งปี, min: 200000, max: 600000, step: 20000, default: 360000, unit: " บาท"}
+    - {id: sold, kind: range, label: จำนวนที่ขายได้, min: 2000, max: 16000, step: 500, default: 10000, unit: " ขวด"}
+  values:
+    - {id: cm, label: CM ต่อขวด, formula: price - vc, unit: " บาท"}
+    - {id: ratio, label: อัตราส่วน CM, formula: cm / price * 100, digits: 1, unit: "%"}
+    - {id: be, label: จุดคุ้มทุน, formula: fixed / cm, unit: " ขวด"}
+    - {id: profit, label: กำไร, formula: cm * sold - fixed, unit: " บาท"}
+    - {id: mos, label: ส่วนเผื่อความปลอดภัย, formula: (sold - be) / sold * 100, digits: 1, unit: "%"}
+    - {id: dol, label: DOL, formula: "if(profit > 0, cm * sold / profit, 0 / 0)", digits: 1, unit: " เท่า", none: ไม่มี เพราะยังไม่มีกำไร}
+  chart:
+    kind: line
+    x: {label: จำนวนที่ขาย, unit: " ขวด", min: 0, max: 16000}
+    y: {label: รายได้และต้นทุน, unit: " บาท", max: 2000000}
+    series:
+      - {label: รายได้รวม, formula: price * x}
+      - {label: ต้นทุนรวม, formula: fixed + vc * x}
+    marks:
+      - {x: be, y: price * be, label: จุดคุ้มทุน}
+      - {x: sold, label: ขายได้}
+  messages:
+    - {when: profit < 0, tone: error, text: "ขาย {{sold}} ยังไม่ถึงจุดคุ้มทุน {{be}} จึงขาดทุน ต้นทุนคงที่ยังจ่ายไม่ครบ"}
+    - {when: profit > 0 and mos < 20, tone: info, text: "มีกำไรแต่เผื่อไว้แค่ {{mos}} ถ้ายอดขายลดเกินนี้จะขาดทุน และ DOL {{dol}} บอกว่ากำไรแกว่งแรงกว่ายอดขายมาก"}
+    - {when: profit > 0, tone: ok, text: "ทุกขวดที่เกินจุดคุ้มทุนเพิ่มกำไรขวดละ {{cm}} ยอดขายเปลี่ยนกี่เปอร์เซ็นต์ กำไรเปลี่ยนมากกว่านั้น {{dol}}"}
+    - {tone: info, text: "ขายเท่าจุดคุ้มทุนพอดี กำไรเป็นศูนย์"}
+cases:
+  - {values: {cm: 48, ratio: 40, be: 7500, profit: 120000, dol: 4}, tone: ok}
+  - {with: {sold: 9000}, values: {mos: 16.7}}
+  - {with: {sold: 11000}, values: {profit: 168000}}
+  - {with: {sold: 7500}, values: {profit: 0, dol: none}}

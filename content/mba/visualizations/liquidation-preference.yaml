@@ -1,0 +1,29 @@
+type: calculator
+title: "ลองปรับราคาขายกิจการ: บุริมสิทธิกินไปเท่าไร"
+description: >-
+  เงินที่ผู้ลงทุน Series A ได้เมื่อขายกิจการ ลงทุน 25 ล้านบาทถือ 25% บุริมสิทธิ 1 เท่า ปรับมูลค่าขายแล้วเทียบแบบ non-participating กับ participating
+config:
+  inputs:
+    - {id: e, kind: range, label: ขายกิจการได้, min: 0, max: 200, step: 5, default: 60, unit: " ล้านบาท"}
+  values:
+    - {id: np, label: non-participating ได้, formula: "max(min(e, 25), 0.25 * e)", digits: 2, unit: " ล้านบาท"}
+    - {id: part, label: participating ได้, formula: "min(e, 25) + 0.25 * max(e - 25, 0)", digits: 2, unit: " ล้านบาท"}
+    - {id: rest, label: คนอื่นได้ (non-participating), formula: e - np, digits: 2, unit: " ล้านบาท"}
+    - {id: rest2, label: คนอื่นได้ (participating), formula: e - part, digits: 2, unit: " ล้านบาท"}
+  chart:
+    kind: line
+    x: {label: มูลค่าขายกิจการ, unit: " ล้านบาท", min: 0, max: 200}
+    y: {label: ผู้ลงทุน Series A ได้, unit: " ล้านบาท", digits: 1, min: 0, max: 80}
+    series:
+      - {label: participating, formula: "min(x, 25) + 0.25 * max(x - 25, 0)"}
+      - {label: non-participating, formula: "max(min(x, 25), 0.25 * x)"}
+      - {label: "ถือ 25% เฉย ๆ", formula: 0.25 * x}
+    marks: [{x: e, label: ขายได้}, {x: 100, y: 25, label: เริ่มแปลงหุ้น}]
+  messages:
+    - {when: e <= 25, tone: error, text: "ขายได้ไม่เกินเงินลงทุน ผู้ลงทุน Series A ได้ไปทั้งหมด ผู้ก่อตั้งได้ศูนย์"}
+    - {when: e < 100, tone: info, text: "แบบ non-participating รับ 25 ล้านบาทคงที่ ดีกว่าแปลงเป็นหุ้น แบบ participating ได้ถึง {{part}} คนอื่นจึงเหลือแค่ {{rest2}}"}
+    - {when: e == 100, tone: info, text: "จุดที่ non-participating ได้เท่ากันไม่ว่าจะแปลงหรือไม่ เกินนี้ไปจะเลือกแปลง"}
+    - {tone: ok, text: "ขายได้สูงพอ non-participating แปลงเป็นหุ้นได้ {{np}} เท่าสัดส่วนที่ถือ แต่ participating ยังได้เกินสัดส่วนเสมอ"}
+cases:
+  - {values: {np: 25, part: 33.75, rest: 35, rest2: 26.25}, tone: info}
+  - {with: {e: 200}, values: {np: 50, part: 68.75}, tone: ok}

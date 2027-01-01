@@ -1,0 +1,38 @@
+type: calculator
+title: "ลองปรับ: จุดมุมที่ดีที่สุดของร้านเบเกอรี่"
+description: >-
+  ข้อจำกัดเตาอบและแรงงานของร้านเบเกอรี่ในตัวอย่าง ปรับชั่วโมงและกำไรต่อชิ้นของเค้ก แล้วดูส่วนผสมที่กำไรสูงสุด
+  ผลิตได้เฉพาะจุดที่อยู่ใต้ทั้งสองเส้น
+config:
+  inputs:
+    - {id: oven, kind: range, label: เตาอบ, min: 60, max: 140, step: 1, default: 100, unit: " ชม."}
+    - {id: labor, kind: range, label: แรงงาน, min: 60, max: 140, step: 1, default: 80, unit: " ชม."}
+    - {id: pc, kind: range, label: กำไรต่อเค้กหนึ่งชิ้น, min: 10, max: 100, step: 5, default: 50, unit: " บาท"}
+  values:
+    - {id: cx, formula: (2 * oven - labor) / 3}
+    - {id: cy, formula: (2 * labor - oven) / 3}
+    - {id: both, formula: "if(cx >= 0 and cy >= 0, pc * cx + 40 * cy, 0)"}
+    - {id: allcake, formula: "pc * min(oven / 2, labor)"}
+    - {id: allcookie, formula: "40 * min(oven, labor / 2)"}
+    - {id: best, label: กำไรสูงสุด, formula: "max(both, allcake, allcookie)", unit: " บาท"}
+    - {id: mix, formula: both >= best}
+    - {id: bx, label: เค้ก, formula: "if(mix, cx, if(allcake >= best, min(oven / 2, labor), 0))", digits: 1, unit: " ชิ้น"}
+    - {id: by, label: คุกกี้, formula: "if(mix, cy, if(allcake >= best, 0, min(oven, labor / 2)))", digits: 1, unit: " กล่อง"}
+  chart:
+    kind: line
+    x: {label: เค้ก, unit: " ชิ้น", digits: 1, min: 0, max: 80}
+    y: {label: คุกกี้, unit: " กล่อง", digits: 1, min: 0, max: 100}
+    series:
+      - {label: เตาอบเต็ม, formula: oven - 2 * x}
+      - {label: แรงงานเต็ม, formula: (labor - x) / 2}
+      - {label: เส้นกำไรเท่ากับค่าสูงสุด, formula: (best - pc * x) / 40}
+    marks: [{x: bx, y: by, label: ดีที่สุด}]
+  messages:
+    - {when: mix, tone: ok, text: "จุดตัดดีที่สุด ใช้เตาและแรงงานหมดพอดี ลองเพิ่มเตา 1 ชั่วโมงแล้วดูกำไรที่เพิ่ม นั่นคือ shadow price"}
+    - {when: by == 0, tone: info, text: "เค้กกำไรดีจนควรทำเค้กอย่างเดียว แรงงานที่เหลือไม่มีค่าเพิ่ม shadow price ของมันจึงเป็น 0"}
+    - {tone: info, text: "ควรทำคุกกี้อย่างเดียว เตาอบเหลือ เพิ่มเตาอีกก็ไม่ได้กำไรเพิ่ม"}
+cases:
+  - {values: {best: 2800, bx: 40, by: 20}, tone: ok}
+  - {with: {oven: 101}, values: {best: 2820, bx: 40.7, by: 19.7}}
+  - {with: {labor: 81}, values: {best: 2810}}
+  - {with: {pc: 100}, values: {best: 5000, by: 0}, tone: info}
