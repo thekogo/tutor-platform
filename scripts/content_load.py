@@ -1,10 +1,13 @@
 """Validate authored Course JSON files and (with --write) push them via MCP.
 
-Usage: COURSE=cu-best-business python3 scripts/content_load.py <topic.json>... [--write]
+Usage: COURSE=cu-best-business python3 scripts/content_load.py <topic.json>... [--write [--lessons-only]]
        LABELS=ABCD for Courses whose Questions have 4 choices (default ABCDE).
 
 Checks each authored file against content/<course>/authoring-brief.md rules; with --write,
 upserts the Lessons and creates the Questions as Draft via MCP (scripts/mcp_call.py).
+--lessons-only upserts the Lessons and skips the Questions (safe to re-run; Questions are created
+on every --write run, so load them once).
+A {{visualization: <slug>}} line in a Lesson is replaced by that Visualization (scripts/visualizations.py).
 """
 import json
 import os
@@ -14,6 +17,8 @@ import sys
 from collections import Counter
 
 import yaml
+
+from visualizations import expand
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 COURSE = os.environ.get("COURSE", "cu-best-business")
@@ -87,6 +92,10 @@ def validate(path):
     if sorted(lc) != sorted(concepts_in_topic):
         errs.append(f"lessons {lc} != concepts {concepts_in_topic}")
     for l in lessons:
+        try:
+            l["body_md"] = expand(COURSE, l["body_md"])
+        except ValueError as e:
+            errs.append(f"lesson {l['concept']}: {e}")
         for th, en in (("## แนวคิดหลัก", "## Key ideas"), ("## ตัวอย่าง", "## Example"), ("## ข้อผิดพลาดที่พบบ่อย", "## Common mistakes")):
             if th not in l["body_md"] and en not in l["body_md"]:
                 warns.append(f"lesson {l['concept']}: missing {th} / {en}")
@@ -96,6 +105,7 @@ def validate(path):
 def main():
     files = [a for a in sys.argv[1:] if not a.startswith("--")]
     write = "--write" in sys.argv
+    lessons_only = "--lessons-only" in sys.argv
     bad = False
     for f in files:
         d, topic, errs, warns = validate(f)
@@ -107,6 +117,9 @@ def main():
         if write:
             for l in d["lessons"]:
                 mcp("upsert_lesson", {"course": COURSE, "concept": l["concept"], "body_md": l["body_md"]})
+            if lessons_only:
+                print(f"  wrote {len(d['lessons'])} lessons (questions skipped)")
+                continue
             out = mcp("create_questions", {"course": COURSE, "questions": d["questions"]})
             n = len(json.loads(out).get("question_ids", [])) if out.strip().startswith("{") else out[:200]
             print(f"  wrote {len(d['lessons'])} lessons, created drafts: {n}")

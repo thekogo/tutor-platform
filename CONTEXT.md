@@ -93,6 +93,10 @@ A record that a Concept needs more Questions or Lesson material (e.g. its Questi
 The teaching material attached to one Concept: an explanation and worked examples.
 _Avoid_: Content, material, chapter
 
+**Visualization**:
+An interactive figure inside a Lesson that the Learner manipulates to see how a Concept behaves (e.g. sending a request through a Gateway). Authored by the Content Admin as part of the Lesson. Never graded or recorded, so it does not affect Mastery.
+_Avoid_: Simulation, interactive example, widget, artifact
+
 ## Weakness tracking
 
 **Mastery**:

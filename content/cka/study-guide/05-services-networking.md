@@ -496,6 +496,8 @@ spec:
 
 ## 5.6 Gateway API [`gateway-api`]
 
+> The Lesson on the platform is written in [../lessons/gateway-api.md](../lessons/gateway-api.md), with interactive Visualizations.
+
 ### Key ideas
 Gateway API (`gateway.networking.k8s.io/v1`) is the successor to Ingress. It is role-oriented, more expressive, and installed as **CRDs** plus a controller (Envoy Gateway, NGINX Gateway Fabric, Istio, Cilium, Traefik, cloud providers…).
 
@@ -611,7 +613,7 @@ k explain httproute.spec.rules.matches
 ### Pitfalls
 - Route in namespace `shop`, Gateway in `infra` with the default `allowedRoutes: Same` → the route is not accepted. Use `from: All` or `Selector`.
 - `sectionName` must match a listener `name`.
-- Gateway API CRDs come in "standard" and "experimental" channels. TCPRoute/TLSRoute are experimental; HTTPRoute, GRPCRoute, Gateway, GatewayClass and ReferenceGrant are standard.
+- Gateway API CRDs come in "standard" and "experimental" channels. All route types are standard in recent releases (checked in v1.7.1); older installs have TLSRoute, TCPRoute and UDPRoute only in the experimental channel.
 
 ### Check questions
 

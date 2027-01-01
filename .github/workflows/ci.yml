@@ -47,9 +47,12 @@ jobs:
             frontend:
               - *shared
               - 'frontend/**'
+              - 'content/*/visualizations/**'
             content:
               - 'content/**'
               - 'scripts/graph_check.py'
+              - 'scripts/visualizations.py'
+              - 'scripts/lesson_load.py'
               - '.github/workflows/ci.yml'
             e2e:
               - *shared
@@ -215,6 +218,9 @@ jobs:
             echo "::error::content/*/graph.md is out of date. Run 'make graph-check' and commit."
             exit 1
           fi
+
+      - name: Check that Lessons and their Visualizations fit together
+        run: python scripts/lesson_load.py content/*/lessons/*.md
 
   docker:
     name: Docker image (${{ matrix.service }})

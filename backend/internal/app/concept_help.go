@@ -46,7 +46,7 @@ func (s *Service) AskConceptHelp(ctx context.Context, a Actor, in AskConceptHelp
 	}
 	var lesson string
 	if l, err := s.q.GetLesson(ctx, c.ID); err == nil {
-		lesson = l.BodyMd
+		lesson = describeVisualizations(l.BodyMd)
 	} else if !store.IsNotFound(err) {
 		return "", err
 	}

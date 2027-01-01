@@ -458,7 +458,7 @@ func (s *Service) writerContextFor(ctx context.Context, g *CourseGraph, conceptI
 		wc.Formats = append(wc.Formats, formatChoice{Slug: f.Slug, Name: f.Name})
 	}
 	if l, err := s.q.GetLesson(ctx, c.ID); err == nil {
-		wc.Lesson = clampRunes(l.BodyMd, conceptHelpMaxLessonRunes)
+		wc.Lesson = clampRunes(describeVisualizations(l.BodyMd), conceptHelpMaxLessonRunes)
 	} else if !store.IsNotFound(err) {
 		return nil, err
 	}

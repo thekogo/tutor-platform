@@ -1,0 +1,189 @@
+# The manifests behind gateway-api-routing.yaml: keep the two in step.
+type: annotated-code
+title: The manifests behind the simulator
+description: >-
+  The GatewayClass, Gateway, HTTPRoutes and ReferenceGrant that the simulator models, with a note beside each part.
+  Highlighted parts are where one resource refers to another, which is where most mistakes happen.
+config:
+  tabs:
+    - label: Gateway
+      language: yaml
+      blocks:
+        - code: |
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: Gateway
+            metadata:
+              name: shop-gateway
+              namespace: infra
+            spec:
+        - code: |2
+              gatewayClassName: shared
+          note: Required, and must be the name of a GatewayClass. There is no default class.
+          highlight: true
+        - code: |2
+              listeners:
+              - name: http
+                protocol: HTTP
+                port: 80
+          note: Without `allowedRoutes`, only routes from the Gateway's own namespace may attach (the default is `Same`).
+        - code: |2
+              - name: https
+                protocol: HTTPS
+                port: 443
+                hostname: "*.shop.example.com"
+          note: Matches every subdomain, but not `shop.example.com` itself.
+        - code: |2
+                tls:
+                  mode: Terminate
+                  certificateRefs:
+                  - name: shop-tls
+          note: TLS ends at the Gateway, with the Secret `shop-tls` in namespace `infra`.
+        - code: |2
+                allowedRoutes:
+                  namespaces:
+                    from: Selector
+                    selector:
+                      matchLabels:
+                        shared-gateway: "true"
+          note: Only namespaces with this label may attach routes. `from` can also be `All`.
+          highlight: true
+    - label: store-route
+      language: yaml
+      blocks:
+        - code: |
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: store-route
+              namespace: store
+            spec:
+        - code: |2
+              parentRefs:
+              - name: shop-gateway
+                namespace: infra
+                sectionName: https
+          note: Which Gateway to attach to, and which listener (`sectionName` is the listener's `name`).
+          highlight: true
+        - code: |2
+              hostnames: ["www.shop.example.com"]
+          note: Must fit the listener's hostname, or the route gets `NoMatchingListenerHostname`.
+          highlight: true
+        - code: |2
+              rules:
+              - matches:
+                - path: {type: PathPrefix, value: /cart}
+                backendRefs:
+                - {name: cart, port: 80}
+        - code: |2
+              - matches:
+                - path: {type: PathPrefix, value: /checkout}
+                backendRefs:
+                - {name: pay, namespace: payments, port: 80}
+          note: The Service is in another namespace, so a ReferenceGrant is needed there.
+          highlight: true
+        - code: |2
+              - matches:
+                - path: {type: PathPrefix, value: /}
+                  headers:
+                  - {name: x-canary, value: "true"}
+                backendRefs:
+                - {name: web-v2, port: 80}
+          note: Path and header are in the same `matches` item, so both must match (AND). Separate items mean OR.
+        - code: |2
+              - matches:
+                - path: {type: PathPrefix, value: /}
+                backendRefs:
+                - {name: web-v1, port: 80, weight: 90}
+                - {name: web-v2, port: 80, weight: 10}
+          note: Weights are proportions. They do not have to add up to 100.
+    - label: api-route
+      language: yaml
+      blocks:
+        - code: |
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: api-route
+              namespace: api
+          note: 'Namespace `api` needs the label `shared-gateway: "true"` too.'
+          highlight: true
+        - code: |
+            spec:
+              parentRefs:
+              - name: shop-gateway
+                namespace: infra
+                sectionName: https
+          note: A second team shares the Gateway without touching the first team's route.
+        - code: |2
+              hostnames: ["api.shop.example.com"]
+              rules:
+              - matches:
+                - path: {type: PathPrefix, value: /v1}
+                backendRefs:
+                - {name: api, port: 80}
+    - label: redirect-route
+      language: yaml
+      blocks:
+        - code: |
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: redirect-route
+              namespace: infra
+            spec:
+              parentRefs:
+              - name: shop-gateway
+        - code: |2
+                sectionName: http
+          note: Attach to port 80 only. Without this, the route could also attach to port 443 and redirect in a loop.
+          highlight: true
+        - code: |2
+              rules:
+              - filters:
+                - type: RequestRedirect
+                  requestRedirect:
+                    scheme: https
+                    statusCode: 301
+          note: No `backendRefs`, because the Gateway answers by itself. The default `statusCode` is 302.
+    - label: ReferenceGrant
+      language: yaml
+      blocks:
+        - code: |
+            apiVersion: gateway.networking.k8s.io/v1
+          note: "`v1` needs Gateway API v1.5 or later. Older installs use `v1beta1`; check with `k api-resources`."
+        - code: |
+            kind: ReferenceGrant
+            metadata:
+              name: allow-store
+        - code: |2
+              namespace: payments
+          note: In the namespace of the Service being referred to. Its owner gives the permission.
+          highlight: true
+        - code: |
+            spec:
+              from:
+              - group: gateway.networking.k8s.io
+                kind: HTTPRoute
+                namespace: store
+          note: Who may refer to it.
+        - code: |2
+              to:
+              - group: ""
+                kind: Service
+                name: pay
+          note: What they may refer to. The empty group is the core API. Leave out `name` to allow every Service here.
+    - label: GatewayClass
+      language: yaml
+      blocks:
+        - code: |
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: GatewayClass
+            metadata:
+        - code: |2
+              name: shared
+          note: The name a Gateway refers to. GatewayClass is cluster-scoped, so it has no namespace.
+          highlight: true
+        - code: |
+            spec:
+              controllerName: example.com/gateway-controller
+          note: Use the value from your controller's documentation.
