@@ -184,15 +184,72 @@ const barChart = z.strictObject({
   max: z.number().optional(),
 });
 
+/** A named point of the figure, or a position of its own. */
+const spot = z.union([z.string(), z.tuple([formula, formula])]);
+const tone = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+/** `when`: drawn only while this holds. `tone`: a series colour; without one it is neutral. */
+const shapeBase = { when: formula.optional(), tone: tone.optional() };
+const SIDES = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+/** Where a label goes; without it, away from the middle of the figure. */
+const side = z.enum(SIDES).optional();
+
+const shape = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("polygon"), ...shapeBase, at: z.array(spot).min(3), fill: z.boolean().optional(), dashed: z.boolean().optional(), label: text.optional() }),
+  /** May leave the window, where it is cut off: a line on a coordinate plane. */
+  z.strictObject({ kind: z.literal("line"), ...shapeBase, at: z.array(spot).min(2), dashed: z.boolean().optional(), arrow: z.boolean().optional(), label: text.optional(), side }),
+  z.strictObject({ kind: z.literal("circle"), ...shapeBase, at: spot, r: formula, fill: z.boolean().optional(), dashed: z.boolean().optional() }),
+  /** Counter-clockwise from `from` to `to`, in degrees from the x axis. */
+  z.strictObject({ kind: z.literal("sector"), ...shapeBase, at: spot, r: formula, from: formula, to: formula, label: text.optional() }),
+  /** The angle at the middle one of three points; a right angle gets a square. */
+  z.strictObject({ kind: z.literal("angle"), ...shapeBase, at: z.tuple([spot, spot, spot]), label: text.optional() }),
+  z.strictObject({ kind: z.literal("dot"), ...shapeBase, at: spot, label: text.optional(), side }),
+  z.strictObject({ kind: z.literal("text"), ...shapeBase, at: spot, text, strong: z.boolean().optional() }),
+]);
+
+/** A drawing to scale: geometry, a coordinate plane, a Venn diagram, things that move. */
+const figureChart = z.strictObject({
+  kind: z.literal("figure"),
+  label: text,
+  /** The window, in the figure's own units; the same scale both ways. */
+  x: z.tuple([z.number(), z.number()]),
+  y: z.tuple([z.number(), z.number()]),
+  /** Draws the coordinate axes and a grid. */
+  axes: z.boolean().optional(),
+  points: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_']*$/, "use letters and digits"), z.tuple([formula, formula])).default({}),
+  /** In drawing order: later ones cover earlier ones. Labels may contain {{id}}. */
+  shapes: z.array(shape).min(1),
+});
+
 const calcMessage = z.strictObject({ when: formula.optional(), tone: z.enum(["ok", "info", "error"]), text });
 
 const calcConfig = z.strictObject({
   inputs: z.array(calcInput).min(1),
   /** In order: a formula may use the inputs and the values above it. */
   values: z.array(calcValue).min(1),
-  chart: z.discriminatedUnion("kind", [lineChart, barChart]).optional(),
+  chart: z.discriminatedUnion("kind", [lineChart, barChart, figureChart]).optional(),
   /** What the numbers mean. The first one whose `when` holds is shown. */
   messages: z.array(calcMessage).min(1),
+});
+
+// ── Annotated Passage ───────────────────────────────────────────────────
+
+const passageConfig = z.strictObject({
+  /** What a part of the text can be, e.g. a reason or a conclusion. */
+  roles: z.array(z.strictObject({ id, label: text })).min(1).max(4),
+  /** Names for the two verdicts on a statement. */
+  verdicts: z.strictObject({ yes: text, no: text }).optional(),
+  passages: z
+    .array(
+      z.strictObject({
+        label: text,
+        /** In reading order; joined with nothing between them, so write the spaces. */
+        parts: z.array(z.strictObject({ id: id.optional(), text: z.string().min(1), role: id.optional(), note: text.optional() })).min(1),
+        /** Claims about the text to judge; `from` names the parts that decide it. */
+        question: text.optional(),
+        statements: z.array(z.strictObject({ text, verdict: z.enum(["yes", "no"]), because: text, from: z.array(id).optional() })).optional(),
+      }),
+    )
+    .min(1),
 });
 
 // ── The block ───────────────────────────────────────────────────────────
@@ -204,6 +261,7 @@ export const visualizationSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("annotated-code"), ...meta, config: codeConfig }),
   z.strictObject({ type: z.literal("option-switcher"), ...meta, config: optionConfig }),
   z.strictObject({ type: z.literal("calculator"), ...meta, config: calcConfig }),
+  z.strictObject({ type: z.literal("annotated-passage"), ...meta, config: passageConfig }),
 ]);
 
 /** An expected outcome, authored beside a Flow Simulator. Omitted inputs keep their defaults. */
@@ -244,3 +302,8 @@ export type CalcMessage = z.infer<typeof calcMessage>;
 export type CalcCase = z.infer<typeof calcCaseSchema>;
 export type LineChart = z.infer<typeof lineChart>;
 export type BarChart = z.infer<typeof barChart>;
+export type FigureChart = z.infer<typeof figureChart>;
+export type Shape = z.infer<typeof shape>;
+export type Spot = z.infer<typeof spot>;
+export type Side = (typeof SIDES)[number];
+export type PassageConfig = z.infer<typeof passageConfig>;

@@ -2,13 +2,14 @@
  * Formulas for the Calculator: a small parser, so that a Lesson's text is never run as code.
  *
  * Numbers, names, + - * / ^, comparisons (1 or 0), `and`, `or`, `if(test, a, b)`,
- * `sum(i, from, to, term)`, `root(r, from, to, f)` (where f crosses 0) and the functions below. Anything undefined is NaN, never an exception.
+ * `pi`, `sum(i, from, to, term)`, `root(r, from, to, f)` (where f crosses 0) and the functions below. Anything undefined is NaN, never an exception.
  */
 export type Scope = Record<string, number>;
 type Node = (scope: Scope) => number;
 export type Formula = { value: Node; /** Names it reads from outside itself. */ names: string[] };
 
 const MAX_TERMS = 1000;
+const DEGREE = Math.PI / 180;
 
 const FUNCTIONS: Record<string, { args: number | "many"; fn: (...xs: number[]) => number }> = {
   min: { args: "many", fn: Math.min },
@@ -22,8 +23,38 @@ const FUNCTIONS: Record<string, { args: number | "many"; fn: (...xs: number[]) =
   round: { args: 1, fn: Math.round },
   mod: { args: 2, fn: (a, b) => a - b * Math.floor(a / b) },
   normcdf: { args: 1, fn: normcdf },
+  // Angles are in degrees, as Learners read them.
+  sin: { args: 1, fn: (a) => Math.sin(a * DEGREE) },
+  cos: { args: 1, fn: (a) => Math.cos(a * DEGREE) },
+  tan: { args: 1, fn: (a) => Math.tan(a * DEGREE) },
+  asin: { args: 1, fn: (v) => Math.asin(v) / DEGREE },
+  acos: { args: 1, fn: (v) => Math.acos(v) / DEGREE },
+  atan2: { args: 2, fn: (y, x) => Math.atan2(y, x) / DEGREE },
+  gcd: { args: 2, fn: gcd },
+  lcm: { args: 2, fn: (a, b) => (a * b) / gcd(a, b) },
+  /** Ways to choose k of n. */
+  comb: { args: 2, fn: comb },
+  fact: { args: 1, fn: (n) => (n >= 0 && Number.isInteger(n) ? product(n, 1) : NaN) },
 };
-export const RESERVED = new Set([...Object.keys(FUNCTIONS), "if", "sum", "root", "and", "or"]);
+export const RESERVED = new Set([...Object.keys(FUNCTIONS), "if", "sum", "root", "and", "or", "pi"]);
+
+/** n × (n − 1) × … × from; 1 when there is nothing to multiply. */
+function product(n: number, from: number): number {
+  let p = 1;
+  for (let k = n; k >= from && Number.isFinite(p); k--) p *= k;
+  return p;
+}
+
+function comb(n: number, k: number): number {
+  if (!Number.isInteger(n) || !Number.isInteger(k) || n < 0) return NaN;
+  return k < 0 || k > n ? 0 : Math.round(product(n, n - k + 1) / product(k, 1));
+}
+
+function gcd(a: number, b: number): number {
+  if (!Number.isInteger(a) || !Number.isInteger(b)) return NaN;
+  while (b !== 0) [a, b] = [b, a % b];
+  return Math.abs(a);
+}
 
 /** Standard normal P(Z < z), Zelen & Severo's approximation (error < 1e-7). */
 function normcdf(z: number): number {
@@ -152,6 +183,7 @@ class Parser {
       return x;
     }
     if (!/^[a-z]/.test(t) || t === "and" || t === "or") throw new Error(`unexpected "${t}"`);
+    if (t === "pi") return () => Math.PI;
     if (this.tokens[this.at] === "(") return this.call(t);
     if (RESERVED.has(t)) throw new Error(`"${t}" needs (...)`);
     if (!this.bound.includes(t)) this.names.add(t);

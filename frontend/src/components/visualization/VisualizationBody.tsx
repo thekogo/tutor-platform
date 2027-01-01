@@ -2,6 +2,7 @@
 
 import { useMemo, type ReactNode } from "react";
 import { AnnotatedCode } from "./AnnotatedCode";
+import { AnnotatedPassage } from "./AnnotatedPassage";
 import { Calculator } from "./Calculator";
 import { FlowSimulator } from "./FlowSimulator";
 import { OptionSwitcher } from "./OptionSwitcher";
@@ -21,5 +22,7 @@ export default function VisualizationBody({ raw, fallback }: { raw: unknown; fal
       return <OptionSwitcher config={v.config} />;
     case "calculator":
       return <Calculator config={v.config} />;
+    case "annotated-passage":
+      return <AnnotatedPassage config={v.config} />;
   }
 }

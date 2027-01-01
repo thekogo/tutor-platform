@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { btn, cn } from "@/lib/ui";
 import { BarChart } from "./BarChart";
 import { calcDefaults, compute, display, interpolate, pickMessage } from "./calc-engine";
+import { Figure } from "./Figure";
 import { Field, GroupHeading, type FieldProps } from "./Field";
 import { InlineCode } from "./InlineCode";
 import { LineChart } from "./LineChart";
@@ -49,6 +50,7 @@ export function Calculator({ config }: { config: CalcConfig }) {
         )}
         {chart?.kind === "line" && <LineChart chart={chart} scope={scope} />}
         {chart?.kind === "bar" && <BarChart chart={chart} scope={scope} />}
+        {chart?.kind === "figure" && <Figure chart={chart} scope={scope} text={(s) => interpolate(config, s, scope)} />}
         {message && (
           <p className={cn("rounded-lg border px-3 py-2 text-sm", TONE[message.tone].className)} aria-live="polite" data-testid="calc-message">
             <span aria-hidden="true" className="font-bold">
