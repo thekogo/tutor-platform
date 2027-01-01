@@ -487,7 +487,7 @@ lessons:
       | FlexConnect / branch | — | **trunk**: client traffic is switched locally to VLANs at the branch |
       | Cloud | Meraki: APs managed from the cloud dashboard; usually trunk for multiple SSIDs | |
 
-      The WLC itself connects to the switch with a trunk (often a LAG/EtherChannel; WLC LAG requires mode `on`, not LACP). APs are commonly powered by **PoE**.
+      The WLC itself connects to the switch with a trunk (often a LAG/EtherChannel; on AireOS controllers the LAG requires mode `on`, not LACP; the Catalyst 9800 supports LACP too). APs are commonly powered by **PoE**.
 
       ## Example
 

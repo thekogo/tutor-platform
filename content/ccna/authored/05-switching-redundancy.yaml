@@ -88,7 +88,7 @@ lessons:
       | `RU` | Layer 3 channel in use: healthy |
       | `SD` | Layer 2 channel down: no member is bundled |
       | `P` on a member | bundled, carrying traffic |
-      | `I` | stand-alone: no LACP partner answered (other end not configured, or passive–passive); the port runs as an individual link |
+      | `I` | stand-alone: no LACP partner answered (other end not configured, or passive–passive); the port runs as an individual link. Some switches suspend such a port instead (`s`) |
       | `s` | suspended: settings mismatch |
       | `D` | member physically down |
       | `H` | LACP hot-standby (more than 8 members) |
@@ -272,7 +272,7 @@ lessons:
       | 100 Mbps | 19 | 200,000 |
       | 1 Gbps | 4 | 20,000 |
       | 10 Gbps | 2 | 2,000 |
-      | 100 Gbps | 2 (no distinction) | 200 |
+      | 100 Gbps | 1 or 2, depending on the platform | 200 |
 
       Catalyst switches use short costs by default (newer IOS XE may default to long). A port's cost can be set manually (`spanning-tree vlan 10 cost 10`). The root path cost a switch advertises = cost it received + the cost of the port it received it on.
 

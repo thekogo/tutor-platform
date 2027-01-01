@@ -179,7 +179,7 @@ lessons:
       | 1002–1005 | Reserved legacy (FDDI/Token Ring); cannot be deleted |
       | 1006–4094 | Extended range |
 
-      VLANs are stored in `flash:vlan.dat` (normal range), not in the running-config, on switches in VTP server/transparent mode.
+      Normal-range VLANs are stored in `flash:vlan.dat`. On switches in VTP server or client mode they do not appear in the running-config; in **transparent** mode they are in the running-config as well.
 
       ### Access ports
 
@@ -266,7 +266,10 @@ lessons:
       SW1#show vlan brief
       VLAN Name                 Status    Ports
       ---- -------------------- --------- -------------------------------
-      1    default              active    Gi0/1, Gi0/2
+      1    default              active    Fa0/7, Fa0/8, Fa0/9, Fa0/10
+                                          Fa0/11, Fa0/12, Fa0/13, Fa0/14
+                                          Fa0/15, Fa0/16, Fa0/17, Fa0/18
+                                          Fa0/19, Gi0/1, Gi0/2
       10   USERS                active    Fa0/1, Fa0/2, Fa0/3, Fa0/4, Fa0/5
       20   PRINTERS             active    Fa0/6
       110  VOICE                active    Fa0/5
@@ -638,7 +641,7 @@ lessons:
       2. At least one port in that VLAN is **up and forwarding** (an access port in the VLAN, or a trunk carrying it in STP forwarding state).
       3. The SVI is not `shutdown`.
 
-      An SVI for a VLAN with no active ports shows `down/down`; one for a VLAN that was never created stays down too.
+      An SVI whose VLAN exists but has no active port shows `up/down` (status up, protocol down). If the VLAN was never created, the SVI shows `down/down`. Either way it does not route.
 
       ### Routed ports (Layer 3 physical interfaces)
 
@@ -673,7 +676,7 @@ lessons:
       DSW1#show ip interface brief | include Vlan
       Vlan10     10.0.10.1   YES manual up    up
       Vlan20     10.0.20.1   YES manual up    up
-      Vlan30     10.0.30.1   YES manual down  down
+      Vlan30     10.0.30.1   YES manual up    down
       DSW1#show vlan brief | include 30
       30   GUEST            active
       DSW1#show ip route | begin Gateway
@@ -682,7 +685,7 @@ lessons:
       C    10.0.20.0/24 is directly connected, Vlan20
       ```
 
-      Vlan30 is down/down although VLAN 30 exists: no ports are listed in VLAN 30 (`show vlan brief` shows none after "active"), and no trunk forwards it. Once a guest PC plugs into a VLAN 30 access port (or a trunk carries VLAN 30 in forwarding state), Vlan30 comes up and 10.0.30.0/24 appears as connected. The routing table also proves `ip routing` is on (an L2-only switch would show "Default gateway is ...").
+      Vlan30 is up/down: VLAN 30 exists, but no ports are listed in VLAN 30 (`show vlan brief` shows none after "active"), and no trunk forwards it. Once a guest PC plugs into a VLAN 30 access port (or a trunk carries VLAN 30 in forwarding state), Vlan30 comes up and 10.0.30.0/24 appears as connected. The routing table also proves `ip routing` is on (an L2-only switch would show "Default gateway is ...").
 
       Try it: compare the two designs, then give both the same kind of fault.
 
@@ -773,7 +776,7 @@ lessons:
 
       1. R1 now expects VLAN 30 tags on .20, so frames tagged 20 from SW1 match no subinterface and PC2 cannot reach its gateway. Restore `encapsulation dot1Q 20`.
       2. Without `ip routing` the routing table disappears ("Default gateway is not set") and DSW1 stops forwarding between SVIs. Re-enable it (static routes may need re-entering on some versions).
-      3. Vlan20 goes down/down because no port in VLAN 20 is up: an SVI needs at least one active port in its VLAN. `no shutdown` brings it back.
+      3. Vlan20 goes up/down (protocol down) because no port in VLAN 20 is up: an SVI needs at least one active port in its VLAN. `no shutdown` brings it back.
 
       ## Common mistakes
 

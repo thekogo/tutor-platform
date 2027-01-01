@@ -188,7 +188,7 @@ lessons:
 
       ### Fix
 
-      1. With /24, PC-B1 believes every 10.10.0.x is local, so it ARPs for 10.10.0.126 and 10.10.0.222 directly instead of sending to the gateway; nobody on LAN-B answers and the pings fail. Restore 255.255.255.192.
+      1. With /24, PC-B1 believes every 10.10.0.x is local, so it ARPs for 10.10.0.126 and 10.10.0.222 directly instead of sending to the gateway. No host on LAN-B answers. What happens next depends on R1: with **proxy ARP** (on by default on Cisco IOS) R1 answers with its own MAC, so the pings can still work and hide the wrong mask; with `no ip proxy-arp` on R1 G0/0/1 they fail. `arp -a` on PC-B1 gives the fault away: it lists 10.10.0.126, an address outside its real subnet. Restore 255.255.255.192.
       2. 10.10.0.129 is not in PC-C1's /27 (192–223), so PC-C1 cannot ARP for it: local pings work, remote ones fail. Set the gateway back to 10.10.0.193.
 
       ## Common mistakes
@@ -830,7 +830,7 @@ lessons:
       1. IP pings work, names fail, `nslookup` shows server 8.8.8.8 = wrong DNS server from DHCP. Fix the pool.
       2. No association at all (the passphrase is case-sensitive) = security parameter. Correct it.
       3. Laptop1 associates but receives a 10.1.10.x address: the AP port is in the wrong VLAN. Clients get addresses from the wrong subnet; restore VLAN 20.
-      4. With /16 PC1 thinks 10.1.20.101 is local and ARPs for it directly, which fails. A wrong mask breaks reachability to "nearby" subnets. Restore /24 (or DHCP).
+      4. With /16 PC1 thinks 10.1.20.101 is local and ARPs for it directly. Without proxy ARP on R1 this fails, so a wrong mask breaks reachability to "nearby" subnets. With proxy ARP (the Cisco IOS default) R1 answers and the ping can work; then `arp -a` shows 10.1.20.101 with R1's MAC address. Restore /24 (or DHCP).
 
       ## Common mistakes
 

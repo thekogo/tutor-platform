@@ -276,12 +276,12 @@ lessons:
       R2#show access-lists 10
       Standard IP access list 10
           10 permit 10.1.1.61 (0 matches)
-      R2#show snmp | include packets
-          0 SNMP packets input
-          41 Bad community name
+      R2#show snmp | include packets input|Unknown
+      41 SNMP packets input
+          41 Unknown community name
       ```
 
-      Two possibilities appear: the ACL allows 10.1.1.61, but the NMS is 10.1.1.60, so polls are refused; and "Bad community name" counts suggest the NMS also uses a different community string. Fix the ACL to permit 10.1.1.60 and make the community identical on both sides (or, better, migrate to SNMPv3).
+      Two possibilities appear: the ACL allows 10.1.1.61, but the NMS is 10.1.1.60, so polls are refused; and the "Unknown community name" counter suggests the NMS also uses a different community string. Fix the ACL to permit 10.1.1.60 and make the community identical on both sides (or, better, migrate to SNMPv3).
 
       Try it: the ACL has the fault of the example. Correct it, then try a Set and the other communities.
 
@@ -342,7 +342,7 @@ lessons:
       Community Index: N3tM0n-RO
       Community SecurityName: N3tM0n-RO
       storage-type: nonvolatile        active access-list: 10
-      R1#show snmp | include input|output|Bad
+      R1#show snmp | include input|output|Bad|Unknown
           27 SNMP packets input
               0 Bad SNMP version errors
               0 Unknown community name
@@ -644,12 +644,12 @@ lessons:
             cisco.ios.ios_config:
               lines:
                 - logging host 10.1.1.50
-                - logging trap informational
+                - logging trap notifications
                 - service timestamps log datetime msec
 
           - name: Harden VTY lines
             cisco.ios.ios_config:
-              parents: line vty 0 15
+              parents: line vty 0 4
               lines:
                 - transport input ssh
                 - exec-timeout 10 0
@@ -659,7 +659,7 @@ lessons:
               save_when: modified
       ```
 
-      `parents` enters the sub-mode first (here `line vty 0 15`). `save_when: modified` copies the running config to startup only if something changed.
+      `parents` enters the sub-mode first (here `line vty 0 4`). Write lines **as the running config shows them**, because `ios_config` compares text: IOS usually stores the VTY lines as `line vty 0 4` and `line vty 5 15`, so add a second task for 5 15, and do not list defaults that the running config hides (such as `logging trap informational`), or every run reports `changed`. `save_when: modified` copies the running config to startup only if something changed.
 
       YAML rules to remember: **indentation with spaces** (never tabs) defines structure; `-` starts a list item; `key: value` pairs; strings with special characters (`:`, `{`) should be quoted; `---` marks the start of a document.
 
@@ -693,7 +693,7 @@ lessons:
       | **unreachable** | could not connect at all (network, SSH port) |
       | **skipped** | a `when:` condition was false |
 
-      Run the same playbook again: r1 now reports `ok` instead of `changed` (idempotency).
+      Run the same playbook again: r1 now reports `ok` instead of `changed` (idempotency), because every line is now in the running config.
 
       ### Where Ansible sits
 
@@ -725,6 +725,8 @@ lessons:
       - asw1: VLAN 30 GUEST did not exist, so it was created (`changed`).
       - asw2: it already existed with that name (`ok`, nothing pushed).
       - asw3: Ansible could not connect (`unreachable`): check reachability, SSH and the inventory address. No task ran there, so asw3 still lacks VLAN 30; re-run with `--limit asw3` after fixing it.
+
+      This works when VLANs are in the running config (VTP transparent mode). In VTP server mode they are not, so `ios_config` would push them on every run; `cisco.ios.ios_vlans` avoids that.
 
       Try it: run the task on each device, run it again, and then do a dry run.
 
