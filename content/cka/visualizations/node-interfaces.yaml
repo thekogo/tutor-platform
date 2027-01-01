@@ -1,0 +1,50 @@
+type: flow-simulator
+title: "Try it: which interface is missing?"
+description: >-
+  The kubelet starts a Pod by using three interfaces: CSI to mount a volume, CRI to run containers, and CNI (called by the
+  container runtime) to give the Pod an IP. Choose whether the Pod uses a CSI volume and break one of the three, to see
+  the symptom that points to each.
+config:
+  inputs:
+    - {id: volume, kind: toggle, label: The Pod uses a CSI volume, default: true}
+    - id: broken
+      kind: select
+      label: Broken part
+      options: [none, containerd is stopped (CRI), no config in /etc/cni/net.d (CNI), CSI driver not on this node]
+  rows:
+    - [{id: kubelet, label: kubelet, note: a Pod for this node}]
+    - [{id: csi, label: CSI driver, note: mounts the volume}]
+    - [{id: cri, label: containerd, note: over the CRI socket}]
+    - [{id: cni, label: CNI plugin, note: gives the Pod an IP}]
+    - [{id: run, label: Container starts}]
+  edges: [[kubelet, csi], [csi, cri], [kubelet, cri], [cri, cni], [cni, run]]
+  rules:
+    - when: {broken: containerd is stopped (CRI)}
+      go: [cri]
+      steps: [{problem: true, text: "The kubelet cannot open `/run/containerd/containerd.sock`."}]
+      result: {status: Node NotReady, tone: error, at: cri, summary: "The whole node is affected. On the node: `systemctl status containerd`, and `crictl ps` fails too."}
+    - when: {broken: no config in /etc/cni/net.d (CNI)}
+      go: [cri, cni]
+      steps: [{problem: true, text: "containerd finds no CNI config, so it reports that the network is not ready."}]
+      result: {status: Node NotReady, tone: error, at: cni, summary: "`k describe node` says `cni plugin not initialized`. Normal on a new cluster until you install a CNI."}
+    - when: {volume: true}
+      go: [csi]
+      steps: ["Volumes come first. The kubelet asks the CSI driver on this node to mount the volume."]
+    - when: {volume: true, broken: CSI driver not on this node}
+      steps: [{problem: true, text: "The driver is not registered with this kubelet, so the mount fails."}]
+      result: {status: ContainerCreating, tone: error, at: csi, summary: "Only Pods with such a volume are stuck. The event is `FailedMount`. Look at the driver's DaemonSet and `k get csinodes`."}
+    - when: {volume: false}
+      steps: ["No CSI volume, so the CSI driver is not needed, working or not."]
+    - go: [cri]
+      steps: ["The kubelet asks containerd, over CRI, for a Pod sandbox."]
+    - go: [cni]
+      steps: ["containerd calls the CNI plugin, which gives the sandbox an IP. The kubelet does not call the CNI itself."]
+    - go: [run]
+      steps: ["containerd pulls the image and starts the container."]
+      result: {status: Running, tone: ok, summary: "Storage, then sandbox, then network, then containers."}
+cases:
+  - {with: {}, status: Running, reaches: run}
+  - {with: {broken: containerd is stopped (CRI)}, status: Node NotReady, at: cri}
+  - {with: {broken: no config in /etc/cni/net.d (CNI)}, status: Node NotReady, at: cni}
+  - {with: {broken: CSI driver not on this node}, status: ContainerCreating, at: csi}
+  - {with: {broken: CSI driver not on this node, volume: false}, status: Running}

@@ -1,0 +1,58 @@
+type: flow-simulator
+title: "Try it: how many members can etcd lose?"
+description: >-
+  Choose the number of etcd members (1 to 5) and how many have failed, to see whether a majority is left and the cluster
+  still accepts writes. It shows that 4 members tolerate no more failures than 3.
+config:
+  inputs:
+    - {id: members, kind: select, label: etcd members, options: ["1", "2", "3", "4", "5"], default: "3"}
+    - {id: failed, kind: range, label: Failed members, min: 0, max: 3, step: 1, default: 1}
+  rows:
+    - [{id: api, label: kube-apiserver, note: wants to write}]
+    - [{id: etcd, label: etcd members still up}]
+    - [{id: ok, label: Majority agrees, note: the write is stored}]
+  edges: [[api, etcd], [etcd, ok]]
+  rules:
+    - go: [etcd]
+    - when: {members: "1"}
+      steps: ["Quorum for 1 member is 1."]
+    - when: {members: "2"}
+      steps: ["Quorum for 2 members is 2: half is not a majority."]
+    - when: {members: "3"}
+      steps: ["Quorum for 3 members is 2."]
+    - when: {members: "4"}
+      steps: ["Quorum for 4 members is 3: half is not a majority."]
+    - when: {members: "5"}
+      steps: ["Quorum for 5 members is 3."]
+    - when: {failed: 0, members: ["1", "2"]}
+      go: [ok]
+      steps: ["All members are up."]
+      result: {status: Writes work, tone: info, summary: "But not one member may fail. With 2 members there are even two machines that can each stop the cluster."}
+    - when: {failed: 0}
+      go: [ok]
+      steps: ["All members are up."]
+      result: {status: Writes work, tone: ok, summary: "Now let members fail, one at a time."}
+    - when: {members: ["3", "4"], failed: 1}
+      go: [ok]
+      steps: ["One has failed, and the others are still a majority."]
+      result: {status: Writes work, tone: info, summary: "No more failures allowed. 3 and 4 members both tolerate exactly one, so the fourth adds nothing."}
+    - when: {members: "5", failed: 1}
+      go: [ok]
+      steps: ["4 of 5 are up."]
+      result: {status: Writes work, tone: ok, summary: "One more may fail."}
+    - when: {members: "5", failed: 2}
+      go: [ok]
+      steps: ["3 of 5 are up, which is exactly the quorum."]
+      result: {status: Writes work, tone: info, summary: "No more failures allowed."}
+    - steps: [{problem: true, text: "Too few members are left for a majority."}]
+      result: {status: No quorum, tone: error, at: etcd, summary: "etcd refuses to work rather than risk two different versions of the data. kubectl fails, but running containers keep running."}
+cases:
+  - {with: {members: "1", failed: 0}, status: Writes work}
+  - {with: {members: "1", failed: 1}, status: No quorum}
+  - {with: {members: "2", failed: 1}, status: No quorum}
+  - {with: {members: "3", failed: 1}, status: Writes work}
+  - {with: {members: "3", failed: 2}, status: No quorum}
+  - {with: {members: "4", failed: 1}, status: Writes work}
+  - {with: {members: "4", failed: 2}, status: No quorum}
+  - {with: {members: "5", failed: 2}, status: Writes work}
+  - {with: {members: "5", failed: 3}, status: No quorum}

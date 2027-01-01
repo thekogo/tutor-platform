@@ -1,0 +1,97 @@
+# Node names and labels are this figure's own. Every outcome was tried on a v1.37 cluster with the same labels and taints.
+type: flow-simulator
+title: "Try it: which node does the Pod get?"
+description: >-
+  Three nodes: cp with the control-plane taint, w1 with the label disk=ssd, and w2 with the label gpu=true and the taint
+  dedicated=gpu:NoSchedule. Change the Pod's nodeSelector, toleration and nodeName, or fill w1, to see where the Pod can
+  run. It shows that a toleration allows a node but does not attract the Pod, and that nodeName skips the scheduler.
+config:
+  inputs:
+    - {id: selector, kind: select, label: nodeSelector, options: [none, "disk: ssd", "gpu: \"true\""]}
+    - {id: tol, kind: select, label: Toleration, options: [none, "dedicated=gpu", control-plane]}
+    - {id: full, kind: toggle, label: "`w1` has no CPU left for this Pod's request"}
+    - {id: name, kind: toggle, label: "Set `nodeName: w2`"}
+  rows:
+    - [{id: pod, label: Pod}]
+    - [{id: sched, label: Scheduler, note: "filter, then score"}]
+    - - {id: cp, label: cp, note: tainted}
+      - {id: w1, label: w1, note: "`disk=ssd`"}
+      - {id: w2, label: w2, note: "`gpu=true`, tainted"}
+  edges:
+    - {from: pod, to: sched, brokenWhen: {name: true}}
+    - {from: sched, to: cp, brokenWhen: {tol: {not: control-plane}}}
+    - {from: sched, to: w1, brokenWhen: {full: true}}
+    - {from: sched, to: w2, brokenWhen: {tol: {not: "dedicated=gpu"}}}
+    - {from: pod, to: w2, brokenWhen: {name: false}}
+  rules:
+    - when: {name: true}
+      go: [w2]
+      steps: ["`nodeName` is already set, so the scheduler never looks at this Pod. The kubelet on `w2` picks it up."]
+    - when: {name: true, selector: "disk: ssd"}
+      steps: [{problem: true, text: "The kubelet checks the nodeSelector itself. `w2` does not have `disk=ssd`."}]
+      result: {status: NodeAffinity, tone: error, at: w2, summary: "The Pod fails on the node and is not tried anywhere else."}
+    - when: {name: true}
+      steps: ["The `NoSchedule` taint does not matter here: it is a rule for the scheduler."]
+      result: {status: Runs on w2, tone: ok, summary: "`nodeName` goes past every `NoSchedule` taint. Useful in a lab, rarely right in production."}
+
+    - go: [sched]
+    - when: {selector: "disk: ssd"}
+      steps: ["Only `w1` has the label `disk=ssd`. `cp` and `w2` are filtered out."]
+    - when: {selector: "disk: ssd", full: true}
+      steps: [{problem: true, text: "`w1` cannot fit the Pod's CPU request."}]
+      result: {status: Pending, tone: error, at: w1, summary: "The only node that matches is full. The event says `Insufficient cpu` for it."}
+    - when: {selector: "disk: ssd"}
+      go: [w1]
+      result: {status: Runs on w1, tone: ok, summary: "The label picks the node. `w1` has no taint, so no toleration is needed."}
+
+    - when: {selector: "gpu: \"true\""}
+      steps: ["Only `w2` has the label `gpu=true`. `cp` and `w1` are filtered out."]
+    - when: {selector: "gpu: \"true\"", tol: "dedicated=gpu"}
+      go: [w2]
+      steps: ["The Pod tolerates the taint on `w2`."]
+      result: {status: Runs on w2, tone: ok, summary: "The label attracts and the toleration allows. To pin a Pod to a tainted node you need both."}
+    - when: {selector: "gpu: \"true\""}
+      steps: [{problem: true, text: "`w2` has the taint `dedicated=gpu:NoSchedule`, and the Pod does not tolerate it."}]
+      result: {status: Pending, tone: error, at: w2, summary: "The label matches, but the taint keeps the Pod out. The event says `untolerated taint(s)`."}
+
+    - when: {tol: none}
+      steps: ["`cp` and `w2` have taints that the Pod does not tolerate. `w1` is left."]
+    - when: {tol: none, full: true}
+      steps: [{problem: true, text: "`w1` cannot fit the Pod's CPU request."}]
+      result: {status: Pending, tone: error, at: w1, summary: "Two nodes are tainted and one is full, so no node is left."}
+    - when: {tol: none}
+      go: [w1]
+      result: {status: Runs on w1, tone: ok, summary: "With no rules on the Pod, the taints alone decide."}
+    - when: {tol: "dedicated=gpu"}
+      steps: ["The Pod tolerates the taint on `w2`, so `w2` is now possible."]
+    - when: {tol: "dedicated=gpu", full: true}
+      go: [w2]
+      result: {status: Runs on w2, tone: ok, summary: "Only because `w1` is full."}
+    - when: {tol: control-plane}
+      steps: ["The Pod tolerates the taint on `cp`, so `cp` is now possible."]
+    - when: {tol: control-plane, full: true}
+      go: [cp]
+      result: {status: Runs on cp, tone: ok, summary: "Only because `w1` is full."}
+    - when: {tol: "dedicated=gpu"}
+      steps: ["Both `w1` and `w2` pass the filter. Scoring picks one, and it can be either. Equal chances are assumed here."]
+      split:
+        - {weight: 1, label: w1, go: [w1], result: {status: Runs on w1, tone: info, summary: "A toleration allows `w2` but does not attract the Pod to it. Add the nodeSelector to pin it."}}
+        - {weight: 1, label: w2, go: [w2], result: {status: Runs on w2, tone: info, summary: "On `w2` this time, but only by chance. Add the nodeSelector to pin it."}}
+    - steps: ["Both `w1` and `cp` pass the filter. Scoring picks one, and it can be either. Equal chances are assumed here."]
+      split:
+        - {weight: 1, label: w1, go: [w1], result: {status: Runs on w1, tone: info, summary: "A toleration allows `cp` but does not attract the Pod to it."}}
+        - {weight: 1, label: cp, go: [cp], result: {status: Runs on cp, tone: info, summary: "On `cp` this time, but only by chance."}}
+cases:
+  - {with: {}, status: Runs on w1}
+  - {with: {full: true}, status: Pending}
+  - {with: {selector: "disk: ssd", tol: "dedicated=gpu"}, status: Runs on w1}
+  - {with: {selector: "disk: ssd", full: true}, status: Pending}
+  - {with: {selector: "gpu: \"true\""}, status: Pending, at: w2}
+  - {with: {selector: "gpu: \"true\"", tol: control-plane}, status: Pending, at: w2}
+  - {with: {selector: "gpu: \"true\"", tol: "dedicated=gpu"}, status: Runs on w2}
+  - {with: {tol: "dedicated=gpu"}, split: {w1: 50, w2: 50}}
+  - {with: {tol: "dedicated=gpu", full: true}, status: Runs on w2}
+  - {with: {tol: control-plane}, split: {w1: 50, cp: 50}}
+  - {with: {name: true}, status: Runs on w2}
+  - {with: {name: true, selector: "gpu: \"true\""}, status: Runs on w2}
+  - {with: {name: true, selector: "disk: ssd"}, status: NodeAffinity, at: w2}

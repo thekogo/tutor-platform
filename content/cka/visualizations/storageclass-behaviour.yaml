@@ -1,0 +1,71 @@
+type: flow-simulator
+title: "Try it: binding mode and reclaim policy"
+description: >-
+  A PVC that uses a StorageClass in a cluster with zones a and b. Choose volumeBindingMode (Immediate or
+  WaitForFirstConsumer), whether a Pod uses the PVC, whether that Pod can only run in zone a, and whether the Pod and PVC
+  are deleted afterwards with reclaimPolicy Delete or Retain, to see when the disk is made, where, and what is left.
+config:
+  inputs:
+    - {id: bind, kind: select, label: volumeBindingMode, options: [WaitForFirstConsumer, Immediate]}
+    - {id: pod, kind: toggle, label: A Pod uses the PVC}
+    - {id: zone, kind: toggle, label: "That Pod can only run in zone `a`"}
+    - {id: delete, kind: toggle, group: Afterwards, label: Delete the Pod and the PVC}
+    - {id: reclaim, kind: select, group: Afterwards, label: reclaimPolicy, options: [Delete, Retain]}
+  rows:
+    - [{id: pvc, label: PVC}]
+    - [{id: sc, label: StorageClass, note: "when to make the disk?"}]
+    - [{id: pv, label: PV and its disk}]
+    - [{id: pod, label: Pod, note: uses the disk}]
+    - [{id: after, label: After deleting the PVC}]
+  edges:
+    - [pvc, sc]
+    - [sc, pv]
+    - {from: pv, to: pod, brokenWhen: {pod: false}}
+    - [pv, after]
+    - [pod, after]
+  rules:
+    - go: [sc]
+    - when: {bind: WaitForFirstConsumer, pod: false}
+      steps: ["The class waits for a Pod, and there is none yet."]
+      result: {status: Pending, tone: info, summary: "Not an error. The event says `waiting for first consumer to be created before binding`."}
+    - when: {bind: WaitForFirstConsumer}
+      go: [pv]
+      steps: ["The scheduler picks a node for the Pod first. The disk is then made in that node's zone."]
+    - when: {bind: Immediate}
+      go: [pv]
+      steps: ["The disk is made at once, before anybody knows where the Pod will run."]
+    - when: {bind: Immediate, pod: true, zone: true}
+      steps: ["The Pod must run in zone `a`, but the disk's zone was picked without asking. Equal chances are assumed here."]
+      split:
+        - weight: 1
+          label: disk in zone b
+          steps: [{problem: true, text: "The disk is in zone `b`, and a disk cannot be used from another zone."}]
+          result: {status: Pod Pending, tone: error, at: pv, summary: "The PVC is `Bound` and looks fine. The Pod's event says that the node did not match the PV's node affinity."}
+        - weight: 1
+          label: disk in zone a
+          go: [pod]
+          steps: ["The disk happens to be in zone `a`."]
+          result: {status: Running, tone: info, summary: "Luck. Use `WaitForFirstConsumer` and it always fits."}
+    - when: {pod: true}
+      go: [pod]
+      steps: ["The Pod runs and uses the disk."]
+    - when: {delete: false, pod: true}
+      result: {status: Running, tone: ok, summary: "The PVC is `Bound`. Now delete the Pod and the PVC."}
+    - when: {delete: false}
+      result: {status: Bound, tone: ok, summary: "Bound without any Pod. Fine when every node can reach the storage."}
+    - go: [after]
+    - when: {reclaim: Delete}
+      steps: [{problem: true, text: "The PV is deleted together with the disk."}]
+      result: {status: Data gone, tone: error, at: after, summary: "`Delete` is the default for a StorageClass. Patch the PV to `Retain` before you delete a PVC you may need."}
+    - steps: ["The PV stays and turns `Released`. The disk and its data are still there."]
+      result: {status: Data kept, tone: ok, summary: "A new PVC does not get it by itself. An admin has to clear `claimRef` or copy the data."}
+cases:
+  - {with: {}, status: Pending}
+  - {with: {delete: true}, status: Pending}
+  - {with: {pod: true}, status: Running}
+  - {with: {pod: true, zone: true}, status: Running}
+  - {with: {bind: Immediate}, status: Bound, reaches: pv}
+  - {with: {bind: Immediate, pod: true, zone: true}, split: {disk in zone a: 50, disk in zone b: 50}}
+  - {with: {pod: true, delete: true}, status: Data gone}
+  - {with: {pod: true, delete: true, reclaim: Retain}, status: Data kept, reaches: after}
+  - {with: {bind: Immediate, delete: true, reclaim: Retain}, status: Data kept}

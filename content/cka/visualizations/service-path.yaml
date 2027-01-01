@@ -1,0 +1,70 @@
+type: flow-simulator
+title: "Try it: follow a request through a Service"
+description: >-
+  A Service web with one Pod on node w1. Send a request from a Pod inside the cluster or from outside through node w1 or
+  w2, as ClusterIP or NodePort, with externalTrafficPolicy Cluster or Local. Then break the selector, the readiness or the
+  targetPort to see which one leaves the Service without endpoints and which one does not.
+config:
+  inputs:
+    - {id: from, kind: select, label: Client, options: [Pod in the cluster, "outside, via node w1", "outside, via node w2"]}
+    - {id: type, kind: select, label: Service type, options: [ClusterIP, NodePort], default: NodePort}
+    - {id: local, kind: toggle, label: "`externalTrafficPolicy: Local`"}
+    - {id: selector, kind: toggle, group: Break it, label: "The selector does not match the Pod's labels"}
+    - {id: unready, kind: toggle, group: Break it, label: The readiness probe fails}
+    - {id: port, kind: toggle, group: Break it, label: "`targetPort` is 8080, but the app listens on 80"}
+  rows:
+    - [{id: client, label: Client}]
+    - [{id: w1, label: "w1:30080", note: has the Pod}, {id: w2, label: "w2:30080", note: no Pod here}]
+    - [{id: svc, label: Service web, note: "`port: 80`"}]
+    - [{id: eps, label: EndpointSlice, note: IPs of ready Pods}]
+    - [{id: pod, label: Pod web, note: "on w1, listens on 80"}]
+  edges:
+    - [client, svc]
+    - {from: client, to: w1, brokenWhen: {type: ClusterIP}}
+    - {from: client, to: w2, brokenWhen: {type: ClusterIP}}
+    - [w1, svc]
+    - {from: w2, to: svc, brokenWhen: {local: true}}
+    - {from: svc, to: eps, brokenWhen: {selector: true}}
+    - {from: eps, to: pod, brokenWhen: {port: true}}
+  rules:
+    - when: {from: ["outside, via node w1", "outside, via node w2"], type: ClusterIP}
+      steps: [{problem: true, text: "A ClusterIP Service opens no port on the nodes, and its virtual IP only works inside the cluster."}]
+      result: {status: Unreachable, tone: error, at: client, summary: "Use a NodePort or LoadBalancer Service, or an Ingress or Gateway in front."}
+    - when: {from: "outside, via node w1"}
+      go: [w1]
+    - when: {from: "outside, via node w2"}
+      go: [w2]
+    - when: {from: ["outside, via node w1", "outside, via node w2"]}
+      steps: ["A NodePort opens the same port, 30080, on every node, also on nodes without a Pod."]
+    - when: {from: "outside, via node w2", local: true}
+      steps: [{problem: true, text: "`Local` only sends to Pods on the node that got the request. `w2` has none, so the packet is dropped."}]
+      result: {status: Timeout, tone: error, at: w2, summary: "`Local` keeps the client's IP, but only nodes with a ready Pod answer."}
+    - when: {from: Pod in the cluster}
+      steps: ["The name `web` gives the ClusterIP. It is a virtual IP: the rules on the client's own node translate it."]
+    - go: [svc]
+    - when: {selector: true}
+      steps: [{problem: true, text: "No Pod has the labels in `spec.selector`, so the EndpointSlice is empty."}]
+      result: {status: No endpoints, tone: error, at: eps, summary: "Compare `k get svc -o wide` with `k get pods --show-labels`. The Pod itself looks healthy."}
+    - when: {unready: true}
+      steps: [{problem: true, text: "The labels match, but the Pod is `0/1 READY`, so it gets no traffic."}]
+      result: {status: No endpoints, tone: error, at: eps, summary: "Look at the Pod's readiness probe, not at the Service."}
+    - go: [eps, pod]
+      steps: ["The EndpointSlice lists the Pod's IP. The request goes to it on `targetPort`."]
+    - when: {port: true}
+      steps: [{problem: true, text: "Nothing listens on 8080 in the Pod."}]
+      result: {status: Connection refused, tone: error, at: pod, summary: "There are endpoints, so selector and readiness are fine. Check `targetPort`."}
+    - when: {from: "outside, via node w2"}
+      steps: ["`w2` passes the request on to `w1`. The Pod sees the node's IP instead of the client's."]
+      result: {status: 200, tone: ok, summary: "Any node works as the entrance with the default policy, `Cluster`."}
+    - result: {status: 200, tone: ok, summary: Answered by the Pod.}
+cases:
+  - {with: {}, status: 200, reaches: pod}
+  - {with: {from: "outside, via node w1", type: ClusterIP}, status: Unreachable}
+  - {with: {from: "outside, via node w1"}, status: 200}
+  - {with: {from: "outside, via node w2"}, status: 200}
+  - {with: {from: "outside, via node w2", local: true}, status: Timeout, at: w2}
+  - {with: {from: "outside, via node w1", local: true}, status: 200}
+  - {with: {local: true}, status: 200}
+  - {with: {selector: true, port: true}, status: No endpoints, at: eps}
+  - {with: {unready: true}, status: No endpoints, at: eps}
+  - {with: {port: true}, status: Connection refused, at: pod}

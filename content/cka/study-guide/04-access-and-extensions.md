@@ -182,7 +182,7 @@ helm pull podinfo/podinfo --untar               # inspect the chart files locall
 
 ### Pitfalls
 - Forgetting `-n <ns>` on `helm list/upgrade/rollback`: Helm looks in the current namespace and reports "release not found".
-- `helm upgrade` **without** `--reuse-values` or `-f` resets the values you set earlier to the chart defaults.
+- `helm upgrade` with `--set` or `-f` but **without** `--reuse-values` drops the values you set earlier: whatever you do not pass again goes back to the chart default.
 - A task that says "install version X" needs `--version X`.
 
 ### Check questions

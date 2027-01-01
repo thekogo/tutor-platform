@@ -1,0 +1,49 @@
+# The three errors were read from a v1.37 cluster with the Backup CRD of this Lesson.
+type: flow-simulator
+title: "Try it: what a CRD does, and what its controller does"
+description: >-
+  Applies a Backup custom resource. Change whether the CRD is installed, whether the operator's controller runs, and the
+  spec (valid, schedule missing, retention 0), to see who reacts: the API server stores and validates, but only the
+  controller makes anything happen.
+config:
+  inputs:
+    - {id: spec, kind: select, label: "`spec` of the Backup", options: ["schedule, retention: 7", "schedule missing", "retention: 0"]}
+    - {id: crd, kind: toggle, label: The CRD is installed, default: true}
+    - {id: operator, kind: toggle, label: "The operator's controller is running", default: false}
+  rows:
+    - [{id: apply, label: kubectl apply, note: "kind: Backup"}]
+    - [{id: crd, label: CRD, note: knows the kind and its schema}]
+    - [{id: etcd, label: etcd, note: the object is stored}]
+    - [{id: controller, label: Controller, note: watches Backups}]
+    - [{id: work, label: CronJob, note: the real work}]
+  edges:
+    - {from: apply, to: crd, brokenWhen: {crd: false}}
+    - [crd, etcd]
+    - {from: etcd, to: controller, brokenWhen: {operator: false}}
+    - [controller, work]
+  rules:
+    - when: {crd: false}
+      steps: [{problem: true, text: "The API server has never heard of `Backup`: `no matches for kind \"Backup\"`."}]
+      result: {status: Unknown kind, tone: error, at: crd, summary: "Install the CRD first and wait until it is `Established`."}
+    - go: [crd]
+      steps: ["The CRD adds `Backup` to the API, so the request is understood and checked against `openAPIV3Schema`."]
+    - when: {spec: schedule missing}
+      steps: [{problem: true, text: "`spec.schedule: Required value`"}]
+      result: {status: Invalid, tone: error, at: crd, summary: "`required: [schedule]` in the schema refuses it. No controller is needed for this."}
+    - when: {spec: "retention: 0"}
+      steps: [{problem: true, text: "`spec.retention` should be greater than or equal to 1."}]
+      result: {status: Invalid, tone: error, at: crd, summary: "`minimum: 1` in the schema refuses it. No controller is needed for this."}
+    - go: [etcd]
+      steps: ["The object is valid and stored. `k get bk` shows it."]
+    - when: {operator: false}
+      steps: [{problem: true, text: "Nobody watches Backups, so nothing else happens."}]
+      result: {status: "Stored, nothing runs", tone: info, at: controller, summary: "A CRD alone is only data. This is what you have after step 1 of the lab."}
+    - go: [controller, work]
+      steps: ["The controller sees the new Backup and creates what it describes. In this example, a CronJob."]
+      result: {status: Working, tone: ok, summary: "CRD + controller = operator. cert-manager works the same way: a Certificate goes in, a Secret comes out."}
+cases:
+  - {with: {crd: false, operator: true}, status: Unknown kind}
+  - {with: {spec: schedule missing}, status: Invalid, at: crd}
+  - {with: {spec: "retention: 0", operator: true}, status: Invalid, at: crd}
+  - {with: {}, status: "Stored, nothing runs"}
+  - {with: {operator: true}, status: Working, reaches: work}

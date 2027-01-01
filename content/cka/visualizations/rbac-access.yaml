@@ -1,0 +1,75 @@
+# Every outcome was tried with `kubectl auth can-i --as` on a v1.37 cluster.
+type: flow-simulator
+title: "Try it: what does this binding allow?"
+description: >-
+  User jane is given a role that allows get and list on pods and nodes. Choose the kind of role (Role or ClusterRole), the
+  kind of binding (none, RoleBinding in namespace dev, or ClusterRoleBinding) and what jane asks for, to see whether RBAC
+  allows it. It shows that the binding, not the role, decides in which namespaces the permission works.
+config:
+  inputs:
+    - {id: role, kind: select, label: Role, options: [Role in dev, ClusterRole]}
+    - {id: binding, kind: select, label: Binding, options: [None, RoleBinding in dev, ClusterRoleBinding], default: RoleBinding in dev}
+    - {id: ask, kind: select, label: jane runs, options: [get pods -n dev, get pods -n prod, get pods -A, get nodes, delete pod web -n dev]}
+  rows:
+    - [{id: user, label: jane, note: User}]
+    - [{id: rb, label: RoleBinding, note: "ns: dev"}, {id: crb, label: ClusterRoleBinding, note: whole cluster}]
+    - [{id: role, label: Role, note: "ns: dev"}, {id: cr, label: ClusterRole, note: no namespace}]
+    - [{id: ok, label: Allowed, note: "get, list: pods, nodes"}]
+  edges:
+    - {from: user, to: rb, brokenWhen: {binding: {not: RoleBinding in dev}}}
+    - {from: user, to: crb, brokenWhen: {binding: {not: ClusterRoleBinding}}}
+    - [rb, role]
+    - [rb, cr]
+    - [crb, cr]
+    - [role, ok]
+    - [cr, ok]
+  rules:
+    - when: {binding: None}
+      steps: [{problem: true, text: "No binding names jane. A role on its own gives nobody anything."}]
+      result: {status: Forbidden, tone: error, at: user, summary: "RBAC starts from nothing allowed. Only a binding adds permissions."}
+    - when: {binding: ClusterRoleBinding, role: Role in dev}
+      go: [crb]
+      steps: [{problem: true, text: "The API server rejects this binding: `roleRef.kind: Unsupported value: \"Role\"`."}]
+      result: {status: Invalid, tone: error, at: crb, summary: "A ClusterRoleBinding can only point to a ClusterRole."}
+    - when: {binding: RoleBinding in dev}
+      go: [rb]
+      steps: ["A RoleBinding in `dev` names jane. Whatever it points to, it only counts inside `dev`."]
+    - when: {binding: ClusterRoleBinding}
+      go: [crb]
+      steps: ["A ClusterRoleBinding names jane. It counts in every namespace and for cluster-scoped resources."]
+    - when: {role: Role in dev}
+      go: [role]
+    - when: {role: ClusterRole}
+      go: [cr]
+    - when: {binding: RoleBinding in dev, role: ClusterRole}
+      steps: ["It points to a ClusterRole. That only reuses the list of rules: the permission still stops at `dev`."]
+    - when: {ask: delete pod web -n dev}
+      steps: [{problem: true, text: "The role allows the verbs `get` and `list`. This request needs `delete`."}]
+      result: {status: Forbidden, tone: error, summary: "The binding reaches `dev`, but no rule has the verb."}
+    - when: {binding: RoleBinding in dev, ask: get pods -n prod}
+      steps: [{problem: true, text: "The request is for namespace `prod`. The binding is in `dev`."}]
+      result: {status: Forbidden, tone: error, at: rb, summary: "To allow `prod` as well, add a RoleBinding in `prod`."}
+    - when: {binding: RoleBinding in dev, ask: get pods -A}
+      steps: [{problem: true, text: "`-A` is one request for all namespaces at once, not one per namespace. It needs a cluster-wide permission."}]
+      result: {status: Forbidden, tone: error, at: rb, summary: "jane can list Pods in `dev`, but not with `-A`."}
+    - when: {binding: RoleBinding in dev, ask: get nodes}
+      steps: [{problem: true, text: "Nodes have no namespace, so a RoleBinding can never grant them, even though the role lists `nodes`."}]
+      result: {status: Forbidden, tone: error, at: rb, summary: "Cluster-scoped resources need a ClusterRoleBinding."}
+    - go: [ok]
+      steps: ["The role has a rule with this verb and resource."]
+      result: {status: Allowed, tone: ok, summary: "`kubectl {{ask}}` works."}
+cases:
+  - {with: {}, status: Allowed}
+  - {with: {binding: None}, status: Forbidden, at: user}
+  - {with: {ask: get pods -n prod}, status: Forbidden}
+  - {with: {ask: get nodes}, status: Forbidden}
+  - {with: {ask: delete pod web -n dev}, status: Forbidden}
+  - {with: {role: ClusterRole}, status: Allowed}
+  - {with: {role: ClusterRole, ask: get pods -n prod}, status: Forbidden}
+  - {with: {role: ClusterRole, ask: get nodes}, status: Forbidden}
+  - {with: {role: ClusterRole, ask: get pods -A}, status: Forbidden}
+  - {with: {role: Role in dev, binding: ClusterRoleBinding}, status: Invalid}
+  - {with: {role: ClusterRole, binding: ClusterRoleBinding}, status: Allowed}
+  - {with: {role: ClusterRole, binding: ClusterRoleBinding, ask: get pods -A}, status: Allowed}
+  - {with: {role: ClusterRole, binding: ClusterRoleBinding, ask: get nodes}, status: Allowed}
+  - {with: {role: ClusterRole, binding: ClusterRoleBinding, ask: delete pod web -n dev}, status: Forbidden}

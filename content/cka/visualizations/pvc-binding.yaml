@@ -1,0 +1,56 @@
+type: flow-simulator
+title: "Try it: will this PVC bind?"
+description: >-
+  The cluster has one PV (pv-data: 1Gi, ReadWriteOnce, class manual) and a default StorageClass. Change the PVC's
+  storageClassName (manual, left out, or empty), access mode and size, or make the PV Released, to see whether the claim
+  binds, to which PV, and why it stays Pending.
+config:
+  inputs:
+    - {id: class, kind: select, label: "`storageClassName` in the PVC", options: [manual, left out, "\"\" (empty)"]}
+    - {id: mode, kind: select, label: Access mode, options: [ReadWriteOnce, ReadWriteMany]}
+    - {id: size, kind: select, label: Request, options: [500Mi, 5Gi]}
+    - {id: released, kind: toggle, group: Break it, label: "`pv-data` was used before by a PVC that is now deleted (Retain)"}
+  rows:
+    - [{id: pvc, label: PVC}]
+    - [{id: class, label: Class, note: "manual, default or none?"}]
+    - [{id: pv, label: pv-data, note: "1Gi, RWO, manual"}, {id: dyn, label: New PV, note: made by the default class}]
+  edges:
+    - [pvc, class]
+    - {from: class, to: pv, brokenWhen: {released: true}}
+    - [class, dyn]
+  rules:
+    - go: [class]
+    - when: {class: "\"\" (empty)"}
+      steps: [{problem: true, text: "`\"\"` means: only a PV without a class. `pv-data` has the class `manual`."}]
+      result: {status: Pending, tone: error, at: class, summary: "Nothing is made for it either, because `\"\"` also turns off dynamic provisioning."}
+    - when: {class: left out}
+      steps: ["No class given, so the default StorageClass is filled in. `pv-data` is not looked at any more."]
+    - when: {class: left out, mode: ReadWriteMany}
+      steps: [{problem: true, text: "The default class here makes disks for one node, so its provisioner refuses `ReadWriteMany`."}]
+      result: {status: Pending, tone: error, at: dyn, summary: "This depends on the provisioner. NFS or CephFS would work. The PVC's events give the reason."}
+    - when: {class: left out}
+      go: [dyn]
+      steps: ["The provisioner makes a new PV of {{size}}. With `WaitForFirstConsumer` it does that when a Pod uses the claim."]
+      result: {status: Bound to a new PV, tone: info, summary: "It works, but not with `pv-data`. If the task says \"use the PV\", this is the classic mistake."}
+    - steps: ["The class is `manual`, and so is that of `pv-data`."]
+    - when: {released: true}
+      steps: [{problem: true, text: "`pv-data` is `Released`: its `claimRef` still names the old PVC."}]
+      result: {status: Pending, tone: error, at: pv, summary: "Even a PVC with the same name does not get it. Remove `spec.claimRef` and the PV is `Available` again."}
+    - when: {mode: ReadWriteMany}
+      steps: [{problem: true, text: "The PVC wants `ReadWriteMany`, and the PV only offers `ReadWriteOnce`."}]
+      result: {status: Pending, tone: error, at: pv, summary: "Access modes are compared as labels. Kubernetes does not test what the storage can really do."}
+    - when: {size: 5Gi}
+      steps: [{problem: true, text: "The PVC wants 5Gi, and the PV has 1Gi."}]
+      result: {status: Pending, tone: error, at: pv, summary: "A PV must be at least as big as the request. Two small PVs are never put together."}
+    - go: [pv]
+      steps: ["Access mode and size fit too."]
+      result: {status: Bound to pv-data, tone: ok, summary: "`k get pvc` shows 1Gi, not 500Mi: the claim gets the whole PV."}
+cases:
+  - {with: {}, status: Bound to pv-data, reaches: pv}
+  - {with: {class: left out}, status: Bound to a new PV, reaches: dyn}
+  - {with: {class: left out, released: true, size: 5Gi}, status: Bound to a new PV}
+  - {with: {class: left out, mode: ReadWriteMany}, status: Pending, at: dyn}
+  - {with: {class: "\"\" (empty)"}, status: Pending, at: class}
+  - {with: {mode: ReadWriteMany}, status: Pending, at: pv}
+  - {with: {size: 5Gi}, status: Pending, at: pv}
+  - {with: {released: true}, status: Pending, at: pv}

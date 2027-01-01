@@ -1,0 +1,71 @@
+type: flow-simulator
+title: "Try it: what do requests and limits change?"
+description: >-
+  A Pod goes through admission, the scheduler and then runs on a node with 2 free CPUs. Choose what its resources field
+  says (nothing, requests only, limits only, requests below limits, a request of 8 CPUs), what the app does (normal, busy
+  CPU, memory leak) and whether the namespace has a ResourceQuota on requests.cpu, to see the QoS class and whether the Pod
+  is rejected, Pending, throttled, OOMKilled or evicted.
+config:
+  inputs:
+    - id: res
+      kind: select
+      label: resources
+      options: [nothing set, requests only, limits only, requests below limits, requests 8 CPU]
+      default: requests below limits
+    - {id: app, kind: select, label: The app, options: [behaves, uses all the CPU it gets, leaks memory]}
+    - {id: quota, kind: toggle, label: "The namespace has a ResourceQuota on `requests.cpu`"}
+  rows:
+    - [{id: create, label: Create the Pod}]
+    - [{id: adm, label: Admission, note: ResourceQuota}]
+    - [{id: sched, label: Scheduler, note: looks at requests only}]
+    - [{id: run, label: Running on the node, note: limits apply here}]
+  edges: [[create, adm], [adm, sched], [sched, run]]
+  rules:
+    - go: [adm]
+    - when: {quota: true, res: nothing set}
+      steps: [{problem: true, text: "The quota counts `requests.cpu`, and this Pod has none: `must specify requests.cpu`."}]
+      result: {status: Rejected, tone: error, at: adm, summary: "With a Deployment you find this message in the ReplicaSet's events. A LimitRange with `defaultRequest` fixes it."}
+    - when: {quota: true, res: requests 8 CPU}
+      steps: ["Assume that the quota has room for it."]
+    - when: {res: limits only}
+      steps: ["Only limits are given, so the requests become equal to them."]
+    - go: [sched]
+    - when: {res: requests 8 CPU}
+      steps: [{problem: true, text: "No node has 8 unreserved CPUs: `Insufficient cpu`."}]
+      result: {status: Pending, tone: error, at: sched, summary: "The scheduler compares requests with what other Pods requested, not with what they use. An idle node can still be full."}
+    - go: [run]
+    - when: {res: nothing set}
+      steps: ["No request, so it fits anywhere. QoS class: `BestEffort`."]
+    - when: {res: requests only}
+      steps: ["The request is reserved on the node. There is no upper limit. QoS class: `Burstable`."]
+    - when: {res: limits only}
+      steps: ["Requests equal limits for CPU and memory. QoS class: `Guaranteed`."]
+    - when: {res: requests below limits}
+      steps: ["The request is reserved, and the app may use more, up to the limit. QoS class: `Burstable`."]
+    - when: {app: behaves}
+      result: {status: Running, tone: ok, summary: "Now let the app use more CPU or memory."}
+    - when: {app: uses all the CPU it gets, res: [limits only, requests below limits]}
+      steps: ["At the CPU limit the container has to wait for its next turn."]
+      result: {status: Throttled, tone: info, summary: "Slow, but never killed: no restart and no event. Compare `k top pod` with the limit."}
+    - when: {app: uses all the CPU it gets}
+      steps: ["No CPU limit, so it may use every idle CPU of the node."]
+      result: {status: Running, tone: info, summary: "When other Pods want CPU too, it is shared in proportion to the requests. Without a request, this Pod gets almost nothing then."}
+    - when: {res: [limits only, requests below limits]}
+      steps: [{problem: true, text: "Memory cannot be throttled. Over the limit, the kernel kills the process."}]
+      result: {status: OOMKilled, tone: error, at: run, summary: "Exit code 137. The container is restarted in the same Pod, and `-p` shows the logs from before."}
+    - when: {res: nothing set}
+      steps: [{problem: true, text: "No limit, so it grows until the node itself runs short of memory."}]
+      result: {status: Evicted first, tone: error, at: run, summary: "The kubelet evicts Pods to save the node. One with no request is always over its request, so it is among the first."}
+    - steps: [{problem: true, text: "No limit, so it grows far past its request until the node itself runs short of memory."}]
+      result: {status: Evicted, tone: error, at: run, summary: "Pods that use more than they requested go first. If memory runs out too fast, the kernel kills a process before the kubelet can act."}
+cases:
+  - {with: {}, status: Running}
+  - {with: {res: nothing set, quota: true}, status: Rejected, at: adm}
+  - {with: {res: limits only, quota: true}, status: Running}
+  - {with: {res: requests 8 CPU}, status: Pending, at: sched}
+  - {with: {app: uses all the CPU it gets}, status: Throttled}
+  - {with: {app: uses all the CPU it gets, res: requests only}, status: Running}
+  - {with: {app: leaks memory}, status: OOMKilled}
+  - {with: {app: leaks memory, res: limits only}, status: OOMKilled}
+  - {with: {app: leaks memory, res: nothing set}, status: Evicted first}
+  - {with: {app: leaks memory, res: requests only}, status: Evicted}

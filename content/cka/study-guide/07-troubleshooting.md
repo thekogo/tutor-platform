@@ -432,8 +432,8 @@ k get pods -A -o wide | grep -Ei 'calico|cilium|flannel'
 | Symptom | Likely cause |
 |---|---|
 | `nslookup` times out for every name | CoreDNS down or broken Corefile; egress NetworkPolicy blocks 53; kube-dns Service has no endpoints |
-| Name resolves, connection to Service IP hangs | no endpoints (selector mismatch, Pods not Ready); NetworkPolicy; kube-proxy broken |
-| Connection refused | wrong targetPort; the app listens on another port or on 127.0.0.1 only |
+| Name resolves, connection to Service IP hangs | NetworkPolicy; kube-proxy broken; CNI |
+| Connection refused | no endpoints (kube-proxy refuses at once; some CNIs that replace it drop instead, which looks like a hang); wrong targetPort; the app listens on another port or on 127.0.0.1 only. `k get endpointslices` tells them apart |
 | Works by Pod IP, not by Service IP | kube-proxy (DaemonSet down, wrong mode or config) |
 | Works on the same node, not across nodes | CNI (overlay or routing between nodes, a CNI Pod down on one node) |
 | NodePort works on one node only | `externalTrafficPolicy: Local` with Pods on a single node; firewall |

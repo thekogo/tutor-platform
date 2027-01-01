@@ -1,0 +1,50 @@
+# Each result was read with `helm get values --all` after the command, with a chart made by `helm create`.
+type: option-switcher
+title: Which values are left after helm upgrade?
+description: >-
+  A release was installed with replicaCount=2 and service.type=NodePort; the chart's own defaults are 1 and ClusterIP. Compares
+  the values after five ways to run helm upgrade, to show when earlier values are kept and when they fall back to the defaults.
+config:
+  options:
+    - id: set
+      label: "--set"
+      code: helm upgrade web ./chart --set replicaCount=3
+      points:
+        - {label: replicaCount, text: "`3`, from this command"}
+        - {label: service.type, text: "`ClusterIP`, back to the default"}
+        - {label: What happened, text: "As soon as you pass any value, the values from earlier commands are dropped. NodePort is gone."}
+        - {label: Use it when, text: You pass every value each time.}
+    - id: reuse
+      label: "--reuse-values"
+      code: helm upgrade web ./chart --reuse-values --set replicaCount=3
+      points:
+        - {label: replicaCount, text: "`3`, from this command"}
+        - {label: service.type, text: "`NodePort`, kept"}
+        - {label: What happened, text: The earlier values are kept and the new one goes on top.}
+        - {label: Watch out, text: "With a newer chart version, new defaults of that version are not picked up. `--reset-then-reuse-values` does both."}
+    - id: file
+      label: "-f values.yaml"
+      code: |
+        # values.yaml has only:  replicaCount: 3
+        helm upgrade web ./chart -f values.yaml
+      points:
+        - {label: replicaCount, text: "`3`, from the file"}
+        - {label: service.type, text: "`ClusterIP`, back to the default"}
+        - {label: What happened, text: "The same as with `--set`: what is not in the file falls back to the default."}
+        - {label: Use it when, text: "The file holds all your values. Then the file is the truth and nothing depends on history."}
+    - id: none
+      label: No values
+      code: helm upgrade web ./chart
+      points:
+        - {label: replicaCount, text: "`2`, kept"}
+        - {label: service.type, text: "`NodePort`, kept"}
+        - {label: What happened, text: "No new values at all, so Helm keeps the earlier ones. Add one `--set` and this changes."}
+        - {label: Use it when, text: You only want a new chart version.}
+    - id: reset
+      label: "--reset-values"
+      code: helm upgrade web ./chart --reset-values
+      points:
+        - {label: replicaCount, text: "`1`, the default"}
+        - {label: service.type, text: "`ClusterIP`, the default"}
+        - {label: What happened, text: Every earlier value is dropped.}
+        - {label: Use it when, text: You want the chart exactly as it comes.}

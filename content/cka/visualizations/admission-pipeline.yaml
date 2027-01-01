@@ -1,0 +1,65 @@
+# Pod Security outcomes, 401 and 403 were tried on a v1.37 cluster.
+type: flow-simulator
+title: "Try it: follow a create request through the API server"
+description: >-
+  A kubectl create request passes authentication, authorization, mutating admission, schema validation and validating
+  admission before it is stored in etcd. Change the credentials, the RBAC permission, the object (plain nginx Pod, Pod with
+  hostNetwork, hardened Pod, or a Deployment of nginx) and the Pod Security level that the namespace enforces, to see which
+  stage stops it. A Deployment passes even when its Pods are refused.
+config:
+  inputs:
+    - {id: object, kind: select, label: Create, options: [Pod nginx, Pod with hostNetwork, Hardened Pod, Deployment nginx]}
+    - {id: level, kind: select, label: "Namespace label `enforce`", options: [privileged, baseline, restricted], default: baseline}
+    - {id: bad-login, kind: toggle, group: Break it, label: "The token is not valid"}
+    - {id: no-rbac, kind: toggle, group: Break it, label: "RBAC does not allow `create` here"}
+  rows:
+    - [{id: client, label: kubectl create}]
+    - [{id: authn, label: Authentication, note: "who are you?"}]
+    - [{id: authz, label: Authorization, note: "may you do this?"}]
+    - [{id: mutate, label: Mutating admission, note: fills in and changes}]
+    - [{id: schema, label: Schema validation, note: "is it well formed?"}]
+    - [{id: validate, label: Validating admission, note: accepts or refuses}]
+    - [{id: etcd, label: etcd, note: stored}]
+  edges: [[client, authn], [authn, authz], [authz, mutate], [mutate, schema], [schema, validate], [validate, etcd]]
+  rules:
+    - go: [authn]
+    - when: {bad-login: true}
+      steps: [{problem: true, text: "The API server cannot tell who sent the request."}]
+      result: {status: 401 Unauthorized, tone: error, at: authn, summary: "Nothing else is checked. Look at the kubeconfig user, its certificate or its token."}
+    - go: [authz]
+      steps: ["The credentials are valid, so the request now has a user name and groups."]
+    - when: {no-rbac: true}
+      steps: [{problem: true, text: "No Role or ClusterRole bound to this user allows `create`."}]
+      result: {status: 403 Forbidden, tone: error, at: authz, summary: "The message says `User ... cannot create resource`. That is RBAC, not admission."}
+    - go: [mutate, schema, validate]
+      steps:
+        - "RBAC allows it."
+        - "Mutating admission may change the object, for example `LimitRanger` adds default requests and limits."
+        - "The result is checked against the schema. This happens after the changes, so a bad change is caught too."
+    - when: {object: Deployment nginx}
+      go: [etcd]
+      steps: ["Pod Security Admission only refuses Pods. A Deployment is accepted, at most with a warning."]
+    - when: {object: Deployment nginx, level: restricted}
+      steps: [{problem: true, text: "Next the ReplicaSet tries to create the Pods. Each one is a new request, and `restricted` refuses it."}]
+      result: {status: "Created, 0 Pods", tone: error, summary: "`k get deploy` shows `0/1` and there is no Pod to describe. The reason is in the ReplicaSet's events."}
+    - when: {object: Deployment nginx}
+      result: {status: 201 Created, tone: ok, summary: "The ReplicaSet then creates the Pods, and `{{level}}` accepts them."}
+    - when: {object: Pod with hostNetwork, level: [baseline, restricted]}
+      steps: [{problem: true, text: "`{{level}}` does not allow host namespaces."}]
+      result: {status: 403 Forbidden, tone: error, at: validate, summary: "The message says `violates PodSecurity` and lists what to change."}
+    - when: {object: Pod nginx, level: restricted}
+      steps: [{problem: true, text: "`restricted` also wants `runAsNonRoot`, `allowPrivilegeEscalation: false`, all capabilities dropped and a seccomp profile."}]
+      result: {status: 403 Forbidden, tone: error, at: validate, summary: "The message says `violates PodSecurity` and lists the four missing settings."}
+    - go: [etcd]
+      steps: ["The Pod meets the level `{{level}}`."]
+      result: {status: 201 Created, tone: ok, summary: "The object is stored. Only now can the scheduler see it."}
+cases:
+  - {with: {}, status: 201 Created, reaches: etcd}
+  - {with: {bad-login: true, no-rbac: true}, status: 401 Unauthorized, at: authn}
+  - {with: {no-rbac: true, level: restricted}, status: 403 Forbidden, at: authz}
+  - {with: {object: Pod with hostNetwork}, status: 403 Forbidden, at: validate}
+  - {with: {object: Pod with hostNetwork, level: privileged}, status: 201 Created}
+  - {with: {level: restricted}, status: 403 Forbidden, at: validate}
+  - {with: {object: Hardened Pod, level: restricted}, status: 201 Created}
+  - {with: {object: Deployment nginx, level: restricted}, status: "Created, 0 Pods", reaches: etcd}
+  - {with: {object: Deployment nginx}, status: 201 Created}

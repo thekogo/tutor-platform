@@ -1,0 +1,80 @@
+type: flow-simulator
+title: "Try it: where does the Pod stop?"
+description: >-
+  A Pod goes through scheduling, volumes and network, image pull, container creation, running and readiness. Choose a mistake
+  to see at which stage the Pod stops, which STATUS kubectl shows, and where to look. The status tells you how far the Pod
+  got, so everything before that stage is fine.
+config:
+  inputs:
+    - id: fault
+      kind: select
+      label: The mistake
+      options:
+        - none
+        - CPU request bigger than any node
+        - PVC does not exist
+        - ConfigMap volume does not exist
+        - typo in the image tag
+        - env key missing in the ConfigMap
+        - the command exits with 1
+        - memory limit too low
+        - liveness probe on the wrong port
+        - readiness probe on the wrong path
+  rows:
+    - [{id: sched, label: 1. Scheduled, note: has a node}]
+    - [{id: vol, label: 2. Volumes and IP, note: "mounted, connected"}]
+    - [{id: pull, label: 3. Image pulled}]
+    - [{id: create, label: 4. Container created, note: with its environment}]
+    - [{id: run, label: 5. Process runs}]
+    - [{id: ready, label: 6. Ready, note: gets traffic}]
+  edges: [[sched, vol], [vol, pull], [pull, create], [create, run], [run, ready]]
+  rules:
+    - when: {fault: CPU request bigger than any node}
+      steps: [{problem: true, text: "No node passes the scheduler's filter."}]
+      result: {status: Pending, tone: error, at: sched, summary: "`k describe pod`: `0/3 nodes are available: ... Insufficient cpu`. There are no logs, because nothing ever ran."}
+    - when: {fault: PVC does not exist}
+      steps: [{problem: true, text: "The scheduler needs the PVC to know which nodes can use it."}]
+      result: {status: Pending, tone: error, at: sched, summary: "`persistentvolumeclaim \"...\" not found`. A missing PVC stops the Pod earlier than a missing ConfigMap does."}
+    - go: [vol]
+      steps: ["The Pod has a node."]
+    - when: {fault: ConfigMap volume does not exist}
+      steps: [{problem: true, text: "The kubelet cannot mount the volume, and keeps trying."}]
+      result: {status: ContainerCreating, tone: error, at: vol, summary: "Events: `FailedMount`. Normal for a few seconds, a problem after a minute."}
+    - go: [pull]
+      steps: ["The volumes are mounted and the Pod has an IP."]
+    - when: {fault: typo in the image tag}
+      steps: [{problem: true, text: "The registry does not know this tag."}]
+      result: {status: ImagePullBackOff, tone: error, at: pull, summary: "Shown in turn with `ErrImagePull`. The event has the full image name: read it letter by letter."}
+    - go: [create]
+      steps: ["The image is on the node."]
+    - when: {fault: env key missing in the ConfigMap}
+      steps: [{problem: true, text: "The environment cannot be built without the key."}]
+      result: {status: CreateContainerConfigError, tone: error, at: create, summary: "The event names the key and the ConfigMap. Still no logs."}
+    - go: [run]
+      steps: ["The container starts. From here on there are logs."]
+    - when: {fault: the command exits with 1}
+      steps: [{problem: true, text: "The process ends, is restarted and ends again, with a longer pause each time."}]
+      result: {status: CrashLoopBackOff, tone: error, at: run, summary: "`k logs -p` shows why the last one ended. `describe` shows the exit code."}
+    - when: {fault: memory limit too low}
+      steps: [{problem: true, text: "The kernel kills the process when it goes over the limit."}]
+      result: {status: OOMKilled, tone: error, at: run, summary: "Exit code 137, later `CrashLoopBackOff`. The logs just stop, so look at `Last State` in `describe`."}
+    - when: {fault: liveness probe on the wrong port}
+      steps: [{problem: true, text: "The app is fine, but the kubelet kills it after 3 failed probes."}]
+      result: {status: "Running, RESTARTS grows", tone: error, at: run, summary: "Events: `Liveness probe failed: ... connection refused`. The logs show a healthy app that is told to stop."}
+    - go: [ready]
+      steps: ["The process keeps running."]
+    - when: {fault: readiness probe on the wrong path}
+      steps: [{problem: true, text: "The probe gets a 404, so the Pod is never Ready."}]
+      result: {status: "Running, 0/1", tone: error, at: ready, summary: "No restarts, but the Service sends it nothing. The READY column gives it away, not STATUS."}
+    - result: {status: "Running, 1/1", tone: ok, summary: "Every stage passed. If it still does not work, the problem is in the app or in the Service."}
+cases:
+  - {with: {}, status: "Running, 1/1", reaches: ready}
+  - {with: {fault: CPU request bigger than any node}, status: Pending, at: sched}
+  - {with: {fault: PVC does not exist}, status: Pending, at: sched}
+  - {with: {fault: ConfigMap volume does not exist}, status: ContainerCreating, at: vol}
+  - {with: {fault: typo in the image tag}, status: ImagePullBackOff, at: pull}
+  - {with: {fault: env key missing in the ConfigMap}, status: CreateContainerConfigError, at: create}
+  - {with: {fault: the command exits with 1}, status: CrashLoopBackOff, at: run}
+  - {with: {fault: memory limit too low}, status: OOMKilled, at: run}
+  - {with: {fault: liveness probe on the wrong port}, status: "Running, RESTARTS grows", at: run}
+  - {with: {fault: readiness probe on the wrong path}, status: "Running, 0/1", at: ready}

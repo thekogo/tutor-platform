@@ -1,0 +1,87 @@
+type: flow-simulator
+title: "Try it: who can reach the database?"
+description: >-
+  Four client Pods (api and web in namespace prod, api and job in namespace team-a, which has the label team=a) connect to
+  db.prod on port 5432. Choose the ingress policy on db (none, deny all, podSelector, AND form, OR form) and the egress
+  policy on the client, to see who gets through. It shows the difference between one and two items in a from list, and why an
+  egress policy must also allow DNS.
+config:
+  inputs:
+    - {id: from, kind: select, label: Client Pod, options: [api in prod, web in prod, api in team-a, job in team-a]}
+    - id: ingress
+      kind: select
+      label: "Ingress policy on `db`"
+      options: [none, deny all, "podSelector app=api", "AND: namespace team=a + app=api", "OR: namespace team=a, app=api"]
+      default: "AND: namespace team=a + app=api"
+    - {id: egress, kind: select, label: Egress policy on the client, options: [none, allow only db, allow db and DNS]}
+  rows:
+    - [{id: client, label: Client Pod}]
+    - [{id: dns, label: "1. DNS lookup", note: "`db.prod` at kube-dns"}]
+    - [{id: in, label: "2. Ingress rules of db", note: "TCP 5432"}]
+    - [{id: db, label: db, note: "ns: prod"}]
+  edges:
+    - {from: client, to: dns, brokenWhen: {egress: allow only db}}
+    - [dns, in]
+    - {from: in, to: db, brokenWhen: {ingress: deny all}}
+  rules:
+    - when: {egress: allow only db}
+      steps:
+        - "The policy lists `Egress`, so everything that leaves the client is denied unless a rule allows it."
+        - {problem: true, text: "The rule allows `db`, but not port 53 to kube-dns. The name `db.prod` cannot be looked up."}
+      result: {status: DNS timeout, tone: error, at: dns, summary: "The rule for `db` is right, but the client never gets that far. Allow UDP and TCP 53 to kube-dns."}
+    - go: [dns]
+    - when: {egress: allow db and DNS}
+      steps: ["Egress is allowed to kube-dns on port 53 and to `db`. Replies need no rule: an allowed connection works both ways."]
+    - when: {egress: none}
+      steps: ["No policy selects the client for egress, so it may connect anywhere."]
+    - go: [in]
+    - when: {ingress: none}
+      steps: ["No policy selects `db`, so it accepts everyone."]
+    - when: {ingress: deny all}
+      steps: [{problem: true, text: "A policy selects `db` for ingress and has no rule. Nothing is allowed."}]
+      result: {status: Blocked, tone: error, at: in, summary: "The connection times out. It is not refused, because the packets are dropped."}
+    - when: {ingress: "podSelector app=api", from: api in prod}
+      steps: ["A `podSelector` alone looks in the policy's own namespace, `prod`. The client is there and has `app=api`."]
+    - when: {ingress: "podSelector app=api", from: api in team-a}
+      steps: [{problem: true, text: "The client has `app=api`, but it is in `team-a`. A `podSelector` alone only looks in `prod`."}]
+      result: {status: Blocked, tone: error, at: in, summary: "The same label in another namespace does not count."}
+    - when: {ingress: "podSelector app=api", from: [web in prod, job in team-a]}
+      steps: [{problem: true, text: "The client is not an `app=api` Pod in `prod`."}]
+      result: {status: Blocked, tone: error, at: in, summary: "No rule allows this client, so the connection times out."}
+    - when: {ingress: "AND: namespace team=a + app=api", from: api in team-a}
+      steps: ["One item with both selectors: the namespace must have `team=a` and the Pod must have `app=api`. Both are true."]
+    - when: {ingress: "AND: namespace team=a + app=api", from: job in team-a}
+      steps: [{problem: true, text: "The namespace matches, but the Pod does not have `app=api`. Both are needed."}]
+      result: {status: Blocked, tone: error, at: in, summary: "In the AND form, half a match is no match. Try the OR form with the same client."}
+    - when: {ingress: "AND: namespace team=a + app=api", from: [api in prod, web in prod]}
+      steps: [{problem: true, text: "The client is in `prod`, which does not have the label `team=a`."}]
+      result: {status: Blocked, tone: error, at: in, summary: "Pods in `db`'s own namespace are blocked too, even `api`, because both selectors must match."}
+    - when: {ingress: "OR: namespace team=a, app=api", from: [api in team-a, job in team-a]}
+      steps: ["Two items, and one is enough. The namespace has `team=a`, so every Pod in it is allowed."]
+    - when: {ingress: "OR: namespace team=a, app=api", from: api in prod}
+      steps: ["Two items, and one is enough. The second one allows `app=api` Pods in the policy's own namespace."]
+    - when: {ingress: "OR: namespace team=a, app=api", from: web in prod}
+      steps: [{problem: true, text: "Neither item matches: the namespace does not have `team=a` and the Pod does not have `app=api`."}]
+      result: {status: Blocked, tone: error, at: in, summary: "No rule allows this client, so the connection times out."}
+    - when: {ingress: "OR: namespace team=a, app=api", from: job in team-a}
+      go: [db]
+      result: {status: Connected, tone: info, summary: "Probably not what the author wanted: one extra `-` lets every Pod of `team-a` in."}
+    - go: [db]
+      result: {status: Connected, tone: ok, summary: The client can open a connection to `db` on 5432.}
+cases:
+  - {with: {ingress: none, from: web in prod}, status: Connected}
+  - {with: {ingress: deny all}, status: Blocked}
+  - {with: {ingress: "podSelector app=api", from: api in prod}, status: Connected}
+  - {with: {ingress: "podSelector app=api", from: web in prod}, status: Blocked}
+  - {with: {ingress: "podSelector app=api", from: api in team-a}, status: Blocked}
+  - {with: {ingress: "podSelector app=api", from: job in team-a}, status: Blocked}
+  - {with: {from: api in prod}, status: Blocked}
+  - {with: {from: web in prod}, status: Blocked}
+  - {with: {from: api in team-a}, status: Connected}
+  - {with: {from: job in team-a}, status: Blocked}
+  - {with: {ingress: "OR: namespace team=a, app=api", from: api in prod}, status: Connected}
+  - {with: {ingress: "OR: namespace team=a, app=api", from: web in prod}, status: Blocked}
+  - {with: {ingress: "OR: namespace team=a, app=api", from: api in team-a}, status: Connected}
+  - {with: {ingress: "OR: namespace team=a, app=api", from: job in team-a}, status: Connected}
+  - {with: {ingress: none, egress: allow only db}, status: DNS timeout, at: dns}
+  - {with: {ingress: none, egress: allow db and DNS}, status: Connected}

@@ -1,0 +1,101 @@
+# Generated numbers: desired = ceil(4 x usage / 50), with the default 10% tolerance and min 2, max 10.
+type: flow-simulator
+title: "Try it: the HPA formula with real numbers"
+description: >-
+  A Deployment with 4 replicas and an HPA with a CPU target of 50%, minReplicas 2 and maxReplicas 10. Change the average CPU
+  use per Pod, as a percentage of the request, to see how many replicas the HPA wants. Then remove metrics-server or the CPU
+  request to see why TARGETS shows unknown.
+config:
+  inputs:
+    - {id: cpu, kind: range, label: "Average CPU use, as a % of the request", min: 10, max: 200, step: 10, default: 90, unit: "%"}
+    - {id: no-ms, kind: toggle, group: Break it, label: metrics-server is not installed}
+    - {id: no-req, kind: toggle, group: Break it, label: The container has no CPU request}
+  rows:
+    - [{id: pods, label: 4 Pods, note: "kubelet measures CPU"}]
+    - [{id: ms, label: metrics-server, note: collects usage}]
+    - [{id: hpa, label: HPA, note: "target 50%, min 2, max 10"}]
+    - [{id: deploy, label: Deployment, note: new replica count}]
+  edges:
+    - {from: pods, to: ms, brokenWhen: {no-ms: true}}
+    - [ms, hpa]
+    - [hpa, deploy]
+  rules:
+    - when: {no-ms: true}
+      steps: [{problem: true, text: "Nobody answers the metrics API, so the HPA has nothing to calculate with."}]
+      result: {status: "TARGETS <unknown>", tone: error, at: ms, summary: "The replica count stays at 4. `k top pods` fails as well, which is the quick test."}
+    - go: [ms, hpa]
+    - when: {no-req: true}
+      steps: [{problem: true, text: "Utilization is usage ÷ request. There is no request to divide by: `missing request for cpu`."}]
+      result: {status: "TARGETS <unknown>", tone: error, at: hpa, summary: "The replica count stays at 4. `k top pods` does work here. Set `resources.requests.cpu`."}
+    - go: [deploy]
+    - when: {cpu: 10}
+      steps: ["`ceil(4 × 10 / 50) = ceil(0.8) = 1`. That is below `minReplicas`, so 2."]
+      result: {status: 4 → 2, tone: info, summary: "Not right away: by default the HPA waits until the lower number has held for 300 seconds."}
+    - when: {cpu: 20}
+      steps: ["`ceil(4 × 20 / 50) = ceil(1.6) = 2`"]
+      result: {status: 4 → 2, tone: info, summary: "Not right away: by default the HPA waits until the lower number has held for 300 seconds."}
+    - when: {cpu: 30}
+      steps: ["`ceil(4 × 30 / 50) = ceil(2.4) = 3`"]
+      result: {status: 4 → 3, tone: info, summary: "Not right away: by default the HPA waits until the lower number has held for 300 seconds."}
+    - when: {cpu: 40}
+      steps: ["`ceil(4 × 40 / 50) = ceil(3.2) = 4`"]
+      result: {status: Stays at 4, tone: ok, summary: "Less than the target, but 3 Pods would be over it. The result is always rounded up."}
+    - when: {cpu: 50}
+      steps: ["On target: `4 × 50 / 50 = 4`."]
+      result: {status: Stays at 4, tone: ok, summary: "Nothing to do."}
+    - when: {cpu: 60}
+      steps: ["`ceil(4 × 60 / 50) = ceil(4.8) = 5`"]
+      result: {status: 4 → 5, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 70}
+      steps: ["`ceil(4 × 70 / 50) = ceil(5.6) = 6`"]
+      result: {status: 4 → 6, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 80}
+      steps: ["`ceil(4 × 80 / 50) = ceil(6.4) = 7`"]
+      result: {status: 4 → 7, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 90}
+      steps: ["`ceil(4 × 90 / 50) = ceil(7.2) = 8`"]
+      result: {status: 4 → 8, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 100}
+      steps: ["`ceil(4 × 100 / 50) = ceil(8) = 8`"]
+      result: {status: 4 → 8, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 110}
+      steps: ["`ceil(4 × 110 / 50) = ceil(8.8) = 9`"]
+      result: {status: 4 → 9, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 120}
+      steps: ["`ceil(4 × 120 / 50) = ceil(9.6) = 10`"]
+      result: {status: 4 → 10, tone: ok, summary: "The same work over more Pods brings the average back to 50% or less."}
+    - when: {cpu: 130}
+      steps: ["`ceil(4 × 130 / 50) = ceil(10.4) = 11`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 140}
+      steps: ["`ceil(4 × 140 / 50) = ceil(11.2) = 12`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 150}
+      steps: ["`ceil(4 × 150 / 50) = ceil(12) = 12`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 160}
+      steps: ["`ceil(4 × 160 / 50) = ceil(12.8) = 13`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 170}
+      steps: ["`ceil(4 × 170 / 50) = ceil(13.6) = 14`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 180}
+      steps: ["`ceil(4 × 180 / 50) = ceil(14.4) = 15`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 190}
+      steps: ["`ceil(4 × 190 / 50) = ceil(15.2) = 16`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+    - when: {cpu: 200}
+      steps: ["`ceil(4 × 200 / 50) = ceil(16) = 16`. That is above `maxReplicas`, so 10."]
+      result: {status: 4 → 10, tone: info, summary: "The Pods stay above the target. If this lasts, raise `maxReplicas`."}
+cases:
+  - {with: {cpu: 10}, status: 4 → 2}
+  - {with: {cpu: 30}, status: 4 → 3}
+  - {with: {cpu: 40}, status: Stays at 4}
+  - {with: {cpu: 50}, status: Stays at 4}
+  - {with: {}, status: 4 → 8}
+  - {with: {cpu: 100}, status: 4 → 8}
+  - {with: {cpu: 120}, status: 4 → 10}
+  - {with: {cpu: 200}, status: 4 → 10}
+  - {with: {no-ms: true, no-req: true}, status: "TARGETS <unknown>", at: ms}
+  - {with: {no-req: true}, status: "TARGETS <unknown>", at: hpa}
